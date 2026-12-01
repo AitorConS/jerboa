@@ -297,7 +297,9 @@ func TestWorkerEndToEnd(t *testing.T) {
 		require.NotEmpty(t, token, "JERBOA_REGISTRY_E2E_TOKEN, or permissions: id-token: write in GitHub Actions")
 		require.NotEmpty(t, ns, "JERBOA_REGISTRY_E2E_NAMESPACE")
 		repo := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
-		runFlow(t, ctx, client.New(host), token, ns, repo, true)
+		cl := client.New(host)
+		sweepStaleRepos(t, ctx, cl, token, ns)
+		runFlow(t, ctx, cl, token, ns, repo, true)
 		return
 	}
 	gh := fakeGitHub(t)
@@ -480,6 +482,116 @@ func (r *requests) during(t *testing.T, name string, step func()) map[string]int
 	return made
 }
 
+// staleAfter is how old an e2e-* repository must be before a run removes it.
+// Runs take minutes and never overlap (the workflow's concurrency group), so
+// an older one is a run's leftover, not a run in progress.
+const staleAfter = time.Hour
+
+// sweepStaleRepos removes e2e-* repositories that earlier runs left in ns, for
+// instance when their cleanup failed. Each would otherwise stay a public page
+// on the hub until someone noticed.
+func sweepStaleRepos(t *testing.T, ctx context.Context, cl *client.Client, credential, ns string) {
+	t.Helper()
+	var listing struct {
+		Repos []struct {
+			Name    string `json:"name"`
+			Updated int64  `json:"updated"`
+		} `json:"repos"`
+	}
+	if err := getJSON(ctx, cl.Base+"/v2/"+ns, &listing); err != nil {
+		t.Errorf("list %s to sweep earlier runs' repositories: %v", ns, err)
+		return
+	}
+	for _, r := range listing.Repos {
+		if !strings.HasPrefix(r.Name, "e2e-") || time.Since(time.Unix(r.Updated, 0)) < staleAfter {
+			continue
+		}
+		t.Logf("removing %s/%s, left by an earlier run (updated %s)", ns, r.Name, time.Unix(r.Updated, 0).UTC().Format(time.RFC3339))
+		removeRepo(t, cl, credential, "", ns, r.Name)
+	}
+}
+
+// removeRepo deletes ns/repo. When the registry refuses to delete the
+// repository it deletes every tag the repository lists instead, since a
+// repository without tags is not shown, and fails the test if anything is
+// left, so the hourly job reports a leak instead of hiding it.
+func removeRepo(t *testing.T, cl *client.Client, credential, pushToken, ns, repo string) {
+	t.Helper()
+	ctx := context.Background()
+	del, err := cl.DeleteToken(ctx, credential, ns, repo)
+	if err != nil {
+		if pushToken == "" {
+			t.Errorf("delete token for %s/%s: %v", ns, repo, err)
+			return
+		}
+		// A registry without the delete action takes a push token.
+		del = pushToken
+	}
+	var lastErr error
+	for attempt := range 3 {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+		}
+		if lastErr = cl.DeleteRepo(ctx, del, ns, repo); lastErr == nil || client.IsStatus(lastErr, http.StatusNotFound) {
+			return
+		}
+	}
+	t.Logf("delete %s/%s: %v; deleting its tags instead", ns, repo, lastErr)
+	tags, err := repoTags(ctx, cl, ns, repo)
+	if err != nil {
+		t.Errorf("delete %s/%s: %v; listing its tags: %v", ns, repo, lastErr, err)
+		return
+	}
+	for _, tag := range tags {
+		if err := cl.DeleteTag(ctx, del, ns, repo, tag); err != nil && !client.IsStatus(err, http.StatusNotFound) {
+			t.Errorf("delete %s/%s:%s: %v", ns, repo, tag, err)
+		}
+	}
+	if left, err := repoTags(ctx, cl, ns, repo); err != nil || len(left) > 0 {
+		t.Errorf("%s/%s is still public after cleanup: tags %v, %v (delete error: %v)", ns, repo, left, err, lastErr)
+	}
+}
+
+// repoTags lists the tags the registry holds for ns/repo. A repository that
+// does not exist has none.
+func repoTags(ctx context.Context, cl *client.Client, ns, repo string) ([]string, error) {
+	var out struct {
+		Tags []struct {
+			Tag string `json:"tag"`
+		} `json:"tags"`
+	}
+	err := getJSON(ctx, cl.Base+"/v2/"+ns+"/"+repo+"/tags", &out)
+	if err != nil {
+		if strings.Contains(err.Error(), "404") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	tags := make([]string, 0, len(out.Tags))
+	for _, t := range out.Tags {
+		tags = append(tags, t.Tag)
+	}
+	return tags, nil
+}
+
+func getJSON(ctx context.Context, url string, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
 // runFlow pushes two versions of an app to ns/repo with credential, pulls
 // both into an empty store, and checks another user's namespace is refused.
 func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, ns, repo string, remote bool) {
@@ -494,19 +606,9 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	token, err := cl.PushToken(ctx, credential, ns, repo)
 	require.NoError(t, err)
 	if remote {
-		t.Cleanup(func() {
-			// The repository too, not only its tags, so runs leave nothing
-			// behind. A registry without the delete action takes a push token.
-			del, err := cl.DeleteToken(context.Background(), credential, ns, repo)
-			if err != nil {
-				del = token
-			}
-			if err := cl.DeleteRepo(context.Background(), del, ns, repo); err != nil {
-				for _, tag := range []string{"v1", "v2", "v2-arm64", "multi", "moving"} {
-					_ = cl.DeleteTag(context.Background(), del, ns, repo, tag)
-				}
-			}
-		})
+		// The repository too, not only its tags, so runs leave nothing behind:
+		// on a public registry a leftover repository is a public page.
+		t.Cleanup(func() { removeRepo(t, cl, credential, token, ns, repo) })
 	}
 	ref := func(tag string) naming.ImageReference { return refOf(t, cl, ns+"/"+repo+":"+tag) }
 
