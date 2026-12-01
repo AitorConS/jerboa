@@ -35,6 +35,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -492,6 +493,8 @@ const staleAfter = time.Hour
 // on the hub until someone noticed.
 func sweepStaleRepos(t *testing.T, ctx context.Context, cl *client.Client, credential, ns string) {
 	t.Helper()
+	// GET /v2/<namespace> is the hub's namespace listing (catalog.ts in the
+	// Worker); `updated` is in Unix seconds.
 	var listing struct {
 		Repos []struct {
 			Name    string `json:"name"`
@@ -502,13 +505,16 @@ func sweepStaleRepos(t *testing.T, ctx context.Context, cl *client.Client, crede
 		t.Errorf("list %s to sweep earlier runs' repositories: %v", ns, err)
 		return
 	}
+	swept := 0
 	for _, r := range listing.Repos {
 		if !strings.HasPrefix(r.Name, "e2e-") || time.Since(time.Unix(r.Updated, 0)) < staleAfter {
 			continue
 		}
 		t.Logf("removing %s/%s, left by an earlier run (updated %s)", ns, r.Name, time.Unix(r.Updated, 0).UTC().Format(time.RFC3339))
 		removeRepo(t, cl, credential, "", ns, r.Name)
+		swept++
 	}
+	t.Logf("sweep of %s: %d repositories listed, %d left by earlier runs removed", ns, len(listing.Repos), swept)
 }
 
 // removeRepo deletes ns/repo. When the registry refuses to delete the
@@ -534,6 +540,9 @@ func removeRepo(t *testing.T, cl *client.Client, credential, pushToken, ns, repo
 		}
 		if lastErr = cl.DeleteRepo(ctx, del, ns, repo); lastErr == nil || client.IsStatus(lastErr, http.StatusNotFound) {
 			return
+		}
+		if !retryable(lastErr) {
+			break
 		}
 	}
 	t.Logf("delete %s/%s: %v; deleting its tags instead", ns, repo, lastErr)
@@ -561,10 +570,11 @@ func repoTags(ctx context.Context, cl *client.Client, ns, repo string) ([]string
 		} `json:"tags"`
 	}
 	err := getJSON(ctx, cl.Base+"/v2/"+ns+"/"+repo+"/tags", &out)
+	var status httpStatusError
+	if errors.As(err, &status) && status.Code == http.StatusNotFound {
+		return nil, nil
+	}
 	if err != nil {
-		if strings.Contains(err.Error(), "404") {
-			return nil, nil
-		}
 		return nil, err
 	}
 	tags := make([]string, 0, len(out.Tags))
@@ -573,6 +583,25 @@ func repoTags(ctx context.Context, cl *client.Client, ns, repo string) ([]string
 	}
 	return tags, nil
 }
+
+// retryable reports whether a failed registry call may succeed if repeated:
+// anything but a 4xx refusal, which will not change (408 and 429 aside).
+func retryable(err error) bool {
+	for code := 400; code < 500; code++ {
+		if code != http.StatusRequestTimeout && code != http.StatusTooManyRequests && client.IsStatus(err, code) {
+			return false
+		}
+	}
+	return true
+}
+
+// httpStatusError is a non-200 answer to getJSON.
+type httpStatusError struct {
+	URL  string
+	Code int
+}
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.URL, e.Code) }
 
 func getJSON(ctx context.Context, url string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -587,7 +616,7 @@ func getJSON(ctx context.Context, url string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
+		return httpStatusError{URL: url, Code: resp.StatusCode}
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
