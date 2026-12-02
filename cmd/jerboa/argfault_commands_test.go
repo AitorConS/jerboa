@@ -79,8 +79,10 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"dns", "resolve"}, "accepts 1 arg(s), received 0"},
 		{[]string{"dns", "resolve-all"}, "accepts 1 arg(s), received 0"},
 
-		{[]string{"config", "set", "hypervisor"}, "accepts 2 arg(s), received 1"},
-		{[]string{"config", "set", "a", "b", "c"}, "accepts 2 arg(s), received 3"},
+		{[]string{"config", "set", "hypervisor"}, "config set hypervisor needs a value"},
+		{[]string{"config", "set", "a", "b", "c"}, "accepts between 1 and 2 arg(s), received 3"},
+		{[]string{"config", "unset"}, "accepts 1 arg(s), received 0"},
+		{[]string{"config", "list", "extra"}, `unknown command "extra" for "jerboa config list"`},
 		{[]string{"config", "get"}, "accepts 1 arg(s), received 0"},
 
 		{[]string{"system", "df", "extra"}, `unknown command "extra" for "jerboa system df"`},

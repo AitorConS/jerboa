@@ -818,11 +818,42 @@ Add `--channel beta` to query the beta channel instead of stable.
 
 ### `jerboa config get <key>`
 ### `jerboa config set <key> <value>`
+### `jerboa config unset <key>`
+### `jerboa config list`
 
-The command group currently exposes only one writable key:
+Read and change `~/.jerboa/config.toml`. `set` checks the value before it
+writes anything, `unset` removes a key so its default applies again, `get`
+prints one value (an empty line when it is not set) and `list` prints every
+key. Keys of the `[daemon]` table may be given without `daemon.`
+(`jerboa config set metrics_addr 127.0.0.1:9090`).
 
-- `hypervisor`: `auto`, `qemu`, or the microVM engine: `firecracker` on Linux
-  and Windows, `spark` on macOS
+| Key | Value |
+|---|---|
+| `hypervisor` | `auto` (the default), `qemu`, or the microVM engine: `firecracker` on Linux and Windows, `spark` on macOS |
+| `daemon.endpoint` | The daemon the CLI dials: `unix:///path/to.sock`, a bare socket path, or `tcp://host:port`. `JERBOA_HOST` and `--host` override it |
+| `daemon.token` | The token the CLI authenticates with, and gives a daemon it starts. `JERBOA_AUTH_TOKEN` overrides it. Secret |
+| `daemon.jerboad_path` | macOS: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
+| `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090` (the host may be empty: `:9090`) |
+| `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
+| `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
+| `daemon.log_format` | `text` or `json` |
+| `daemon.observability_token` | The token that scraping metrics and opening the dashboard require. Generated when `metrics_addr` or `ui_addr` is set, here or with `jerboa daemon start`. Secret |
+
+The two tokens are read from the first line of standard input, never from the
+command line, where other users and the shell history would see them. They are
+shown masked (`********` and, for a long token, its last four characters), and
+the file is written owner-only (`0600`):
+
+```sh
+openssl rand -hex 32 | jerboa config set daemon.token -
+```
+
+The `[daemon]` settings other than `endpoint` reach a daemon that jerboa
+starts (macOS, and Windows inside the WSL2 distro) the next time it starts it:
+`jerboa daemon restart`. The `--metrics-addr`, `--ui-addr`, `--trace-addr` and
+`--log-format` flags of `jerboa daemon start` write the same keys. A Linux
+daemon run by systemd takes its own flags instead. `[daemon] distro` is not
+read by this version: the daemon always runs in the `jerboa` WSL2 distro.
 
 Without a choice (`auto`, the default) the daemon runs the microVM engine
 wherever the host can and QEMU otherwise, and logs which and why when it
@@ -837,20 +868,6 @@ Firecracker; macOS still accepts `firecracker`, the name earlier releases used.
 QEMU remains for hosts without KVM and for x86 emulation on Apple Silicon; set
 `hypervisor` to `qemu` for those. A config file that already names a
 hypervisor keeps it.
-
-The config file supports more fields than the CLI subcommand currently edits. The underlying schema in `~/.jerboa/config.toml` also includes:
-
-- `[daemon] endpoint`
-- `[daemon] distro`
-- `[daemon] jerboad_path`
-- `[daemon] token`
-- `[daemon] metrics_addr`, `ui_addr`, `trace_addr`, `log_format`: what
-  `jerboa daemon start` passes to the daemon it manages. The flags of the same
-  names write them
-- `[daemon] observability_token`: generated when metrics or the dashboard are
-  enabled that way
-
-Those are read by the codepath even though `jerboa config set` does not edit them yet.
 
 With `hypervisor = "qemu"`, the daemon automatically enables KVM when
 `/dev/kvm` is accessible by adding `-enable-kvm -cpu host`. If KVM is not

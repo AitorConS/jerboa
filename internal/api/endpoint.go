@@ -41,6 +41,21 @@ func parseEndpoint(endpoint string) (network, address string, err error) {
 	}
 }
 
+// ValidateEndpoint reports whether endpoint is one the client can dial: a
+// unix:// socket path, a bare socket path, or a tcp:// host:port.
+func ValidateEndpoint(endpoint string) error {
+	network, address, err := parseEndpoint(endpoint)
+	if err != nil {
+		return err
+	}
+	if network == "tcp" {
+		if _, port, err := net.SplitHostPort(address); err != nil || port == "" {
+			return fmt.Errorf("api: tcp endpoint %q needs a host:port address", endpoint)
+		}
+	}
+	return nil
+}
+
 // Listen binds a net.Listener for the given endpoint, clearing a stale Unix
 // socket file first. Used by the server to accept connections.
 func Listen(endpoint string) (net.Listener, error) {

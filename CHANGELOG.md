@@ -24,6 +24,18 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **`jerboa config` manages every setting of `~/.jerboa/config.toml`**, not
+  only `hypervisor`: `daemon.endpoint`, `daemon.token`,
+  `daemon.jerboad_path`, `daemon.metrics_addr`, `daemon.ui_addr`,
+  `daemon.trace_addr`, `daemon.log_format` and
+  `daemon.observability_token`, each checked before it is written. New
+  `jerboa config unset <key>` and `jerboa config list`. The tokens are read
+  from standard input (`jerboa config set daemon.token -`) and shown masked.
+  `jerboa config get daemon.token` now prints the masked token instead of
+  failing with an unknown key. (#PR_C)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
