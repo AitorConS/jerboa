@@ -470,7 +470,7 @@ func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProj
 			return api.ComposeProject{}, fmt.Errorf("service %q: %w", name, err)
 		}
 		if info.Name != name {
-			return api.ComposeProject{}, fmt.Errorf("%q is not the VM of service %q", id, name)
+			return api.ComposeProject{}, fmt.Errorf("%q is not the ID of the VM of service %q", id, name)
 		}
 	}
 	if state.Services == nil {
