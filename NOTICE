@@ -19,8 +19,9 @@ modified by the Jerboa contributors: support for some platforms and cloud
 providers was removed, and parts of the filesystem, page cache, virtio drivers
 and networking were changed or added. Changed files carry the line "Modified
 by the Jerboa contributors; see NOTICE." (a few are still being marked), and
-the git history of this repository is the complete record of the changes. Fixes taken from later Nanos
-commits name the upstream commit in their commit message.
+the git history of this repository is the complete record of the changes.
+Fixes taken from later Nanos commits name the upstream commit in their commit
+message.
 
 The kernel and the tools built from it (kernel.img, kernel-fc.img, boot.img,
 mkfs, dump) include third-party components: lwIP, ACPICA, Mbed TLS and code
