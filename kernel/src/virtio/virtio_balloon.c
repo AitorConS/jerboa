@@ -82,7 +82,10 @@ struct virtio_balloon {
     struct list in_balloon;
     struct list free;
 
-    /* free page reporting */
+    /* Free page reporting. report_lock serializes the kick (bhqueue), the timer task (timer
+     * service, from the bhqueue) and the report completion (async_queue_1): all run from the
+     * runloop, never in interrupt context, so a plain spinlock cannot be taken twice on one CPU.
+     * The page heap notify, which may run in interrupt context, takes no lock. */
     struct spinlock report_lock;
     boolean report_busy;        /* report timer armed or report in flight */
     u32 report_kick_queued;

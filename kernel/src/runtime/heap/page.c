@@ -615,7 +615,9 @@ void pageheap_report_return(u64 *pages, u64 count, boolean reported)
                        reported);
         boolean was_empty;
         if (reported) {
-            /* Insert the page at the tail of the free list. */
+            /* Insert the page at the tail of the free list. The walk is bounded by the number of
+             * maximum-order pages in an area (PAGEHEAP_AREA_MAX_REPORT_PAGES, i.e. 128), and
+             * keeping a tail index would cost every allocation and free instead. */
             page_list_elem e = &area->free_pages[index];
             u16 last = area->first[order];
             was_empty = (last == PAGE_INDEX_INVALID);
