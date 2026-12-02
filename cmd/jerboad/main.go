@@ -79,6 +79,7 @@ func newRootCmd() *cobra.Command {
 		portPublish    string
 		nativePeering  string
 		vmLogMaxBytes  int64
+		memoryReclaim  bool
 		allowInsecure  bool
 		insecureClust  bool
 		authTokenFile  string
@@ -131,6 +132,7 @@ func newRootCmd() *cobra.Command {
 				return err
 			}
 			vm.SetVMLogMaxBytes(vmLogMaxBytes)
+			vm.SetMemoryReclaim(memoryReclaim)
 			var fcOpts []vm.FCOption
 			if fcSecurityPath != "" {
 				if runtime.GOOS != "darwin" {
@@ -218,6 +220,8 @@ func newRootCmd() *cobra.Command {
 		"VM state store backend: file (default) or sqlite")
 	root.Flags().Int64Var(&vmLogMaxBytes, "vm-log-max-bytes", 0,
 		"max in-memory serial log bytes retained per VM (0 uses the 4 MiB default)")
+	root.Flags().BoolVar(&memoryReclaim, "memory-reclaim", true,
+		"return the memory guests free to the host (virtio-balloon free page reporting; Firecracker and QEMU on Linux)")
 	root.Flags().StringVar(&metricsAddr, "metrics-addr", "",
 		"HTTP address for Prometheus metrics (e.g. :9090); empty disables metrics")
 	root.Flags().StringVar(&uiAddr, "ui-addr", "",

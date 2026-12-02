@@ -787,6 +787,7 @@ func (m *FirecrackerManager) writeFCConfig(id string, cfg Config, rootfsPath str
 			MemSizeMib: memMiB,
 			HugePages:  fcHugePages(memMiB),
 		},
+		Balloon: fcBalloonConfig(),
 	}
 
 	for i, vol := range cfg.Volumes {
@@ -1060,6 +1061,7 @@ type fcVMConfig struct {
 	NetworkInterfaces []fcNetworkInterface `json:"network-interfaces,omitempty"`
 	Vsock             *fcVsock             `json:"vsock,omitempty"`
 	Metrics           *fcMetrics           `json:"metrics,omitempty"`
+	Balloon           *fcBalloon           `json:"balloon,omitempty"`
 }
 
 // fcVsock is the Linux guest's virtio-vsock device. Firecracker listens on
