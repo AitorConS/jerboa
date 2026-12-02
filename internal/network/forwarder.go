@@ -41,7 +41,10 @@ type Forwarder struct {
 	// Empty with the userspace proxy only.
 	nat        portNAT
 	natEntries []natEntry
-	udpHolds   []net.PacketConn // reserve UDP ports translated by the kernel
+	// UDP ports, proxied per client address (forwarder_udp.go).
+	udp          []*udpProxy
+	udpFlows     int  // open flows across udp
+	udpCapWarned bool // the maxUDPFlows warning was logged
 }
 
 // dialTimeout bounds how long a proxied connection waits to reach the guest.
@@ -51,19 +54,18 @@ const dialTimeout = 10 * time.Second
 // further clients are closed until a slot frees up.
 const maxProxyConns = 4096
 
-// StartForwarder opens a TCP listener for each TCP port map and proxies accepted
-// connections to guestIP. UDP maps are not yet supported and are skipped with a
-// warning. The returned Forwarder must be closed when the VM stops.
+// StartForwarder opens a host socket for each port map and proxies TCP
+// connections and UDP datagrams to guestIP. The returned Forwarder must be
+// closed when the VM stops.
 func StartForwarder(guestIP string, ports []PortForward) (*Forwarder, error) {
 	return PublishPorts(guestIP, "", ports)
 }
 
 // PublishPorts publishes ports of a guest on bridge. It always opens the
 // userspace listeners: they reserve the ports and serve clients on other
-// hosts (and every client when kernel NAT is off). With kernel NAT active
-// (InitPortPublishing), connections made on this host go straight to the
-// guest, and UDP ports are published for them too. A bridge of "" means
-// proxy only.
+// hosts (and every client when kernel NAT is off), for TCP and UDP alike.
+// With kernel NAT active (InitPortPublishing), connections and datagrams sent
+// on this host go straight to the guest. A bridge of "" means proxy only.
 func PublishPorts(guestIP, bridge string, ports []PortForward) (*Forwarder, error) {
 	if guestIP == "" {
 		return nil, fmt.Errorf("guest IP is required for port forwarding")
@@ -75,18 +77,10 @@ func PublishPorts(guestIP, bridge string, ports []PortForward) (*Forwarder, erro
 	}
 	for _, pm := range ports {
 		if strings.EqualFold(pm.Protocol, "udp") {
-			if nat == nil {
-				slog.Warn("port forward: UDP needs kernel NAT (jerboad --port-publish), skipping", "host_port", pm.HostPort)
-				continue
-			}
-			pc, err := net.ListenPacket("udp", net.JoinHostPort(pm.BindAddr, strconv.Itoa(int(pm.HostPort))))
-			if err != nil {
+			if err := f.listenUDP(guestIP, pm); err != nil {
 				f.Close()
-				return nil, fmt.Errorf("listen on udp %s:%d: %w", pm.BindAddr, pm.HostPort, err)
+				return nil, err
 			}
-			f.mu.Lock()
-			f.udpHolds = append(f.udpHolds, pc)
-			f.mu.Unlock()
 			continue
 		}
 		listenAddr := net.JoinHostPort(pm.BindAddr, strconv.Itoa(int(pm.HostPort)))
@@ -110,8 +104,7 @@ func PublishPorts(guestIP, bridge string, ports []PortForward) (*Forwarder, erro
 }
 
 // startNAT installs kernel translations for ports already reserved by f. On
-// failure the ports stay on the userspace proxy (UDP ports then do not work,
-// as without kernel NAT).
+// failure the ports stay on the userspace proxy.
 func (f *Forwarder) startNAT(nat portNAT, guestIP, bridge string, ports []PortForward) {
 	entries, err := natEntries(guestIP, ports)
 	if err == nil && len(entries) > 0 {
@@ -197,7 +190,8 @@ func proxyConn(client net.Conn, target string) {
 	<-done
 }
 
-// Close stops all listeners and waits for in-flight connections to drain.
+// Close stops all listeners and waits for in-flight connections and UDP
+// flows to end.
 func (f *Forwarder) Close() {
 	if f == nil {
 		return
@@ -210,11 +204,17 @@ func (f *Forwarder) Close() {
 	f.closed = true
 	listeners := f.listeners
 	f.listeners = nil
-	nat, entries, holds := f.nat, f.natEntries, f.udpHolds
-	f.nat, f.natEntries, f.udpHolds = nil, nil, nil
+	nat, entries, udp := f.nat, f.natEntries, f.udp
+	f.nat, f.natEntries, f.udp = nil, nil, nil
 	clients := make([]net.Conn, 0, len(f.connections))
 	for client := range f.connections {
 		clients = append(clients, client)
+	}
+	var flows []*net.UDPConn
+	for _, p := range udp {
+		for _, fl := range p.flows {
+			flows = append(flows, fl.backend)
+		}
 	}
 	f.mu.Unlock()
 
@@ -224,8 +224,13 @@ func (f *Forwarder) Close() {
 			slog.Warn("port forward: remove kernel NAT", "err", err)
 		}
 	}
-	for _, pc := range holds {
-		_ = pc.Close()
+	// No flow opens once closed is set, so these are all of them; their
+	// reply goroutines end on the closed sockets.
+	for _, p := range udp {
+		_ = p.conn.Close()
+	}
+	for _, backend := range flows {
+		_ = backend.Close()
 	}
 	for _, ln := range listeners {
 		_ = ln.Close()

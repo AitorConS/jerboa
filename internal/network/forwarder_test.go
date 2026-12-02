@@ -117,19 +117,6 @@ func TestForwarderBindAddrRestrictsToLoopback(t *testing.T) {
 	}
 }
 
-func TestForwarderSkipsUDP(t *testing.T) {
-	// UDP is not supported yet: it is skipped, so no listener is opened and
-	// Start succeeds without error.
-	fwd, err := StartForwarder("127.0.0.1", []PortForward{{HostPort: freeTCPPort(t), GuestPort: 53, Protocol: "udp"}})
-	if err != nil {
-		t.Fatalf("StartForwarder: %v", err)
-	}
-	defer fwd.Close()
-	if len(fwd.listeners) != 0 {
-		t.Fatalf("expected no listeners for UDP-only map, got %d", len(fwd.listeners))
-	}
-}
-
 func TestForwarderCloseWithIdleConnection(t *testing.T) {
 	host, port, stop := startEchoServer(t)
 	defer stop()

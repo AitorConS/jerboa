@@ -339,7 +339,7 @@ Important (Linux and Windows):
 - TCP and UDP ports are published through kernel NAT (nftables), the default
   on Linux where it is available
 - On WSL2, with `jerboad --port-publish proxy`, or where kernel NAT is missing,
-  the userspace proxy forwards TCP only and skips UDP mappings with a warning
+  a userspace proxy forwards TCP and UDP
   (see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux))
 
 **macOS:** `-p` works without `--network`, and both TCP and UDP ports are

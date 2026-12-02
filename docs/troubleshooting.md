@@ -456,11 +456,22 @@ jerboa run web:latest --network app -p 8080:80
 
 ### UDP port mapping does not forward
 
-On Linux, UDP ports are published by kernel NAT, the default where nftables is
-available (`jerboad --port-publish auto`, `nat` or `nat-lan`). With
-`--port-publish proxy`, on WSL2, or when kernel NAT is unavailable, the
-userspace proxy skips UDP mappings with a warning in the daemon log. macOS
-forwards both TCP and UDP.
+Every port publishing mode forwards UDP: kernel NAT where nftables is
+available, and the userspace proxy with `--port-publish proxy`, on WSL2 or
+when kernel NAT is unavailable. Daemons before this change skipped UDP
+mappings on the proxy with the warning `UDP needs kernel NAT`; upgrade if the
+daemon log shows it.
+
+The proxy keeps one flow per client address and ends it after 90 seconds
+without a datagram either way; the next datagram opens a new one, from another
+source port toward the guest. It serves at most 1024 clients per VM at a time
+and drops datagrams from further ones until a flow ends (the daemon logs
+`too many udp clients` once). A guest that must see the client's own address
+needs kernel NAT with `--port-publish nat-lan`: through the proxy the source is
+the host.
+
+On Windows, see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux)
+for where a UDP port can be reached.
 
 ### Published port unreachable from other hosts with `--port-publish nat-lan`
 
