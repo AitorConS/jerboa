@@ -317,6 +317,7 @@ func TestUpFailureIsRecoverable(t *testing.T) {
 	require.Len(t, st.Services, 2)
 	require.Contains(t, st.Services, "db")
 	require.Contains(t, st.Services, "api")
+	require.NotContains(t, st.ServiceNetworks, "web", "a service that did not start has no network recorded")
 
 	_, err = up(t, o)
 	require.ErrorIs(t, err, compose.ErrExists, "a half-up project must be taken down before it comes up again")

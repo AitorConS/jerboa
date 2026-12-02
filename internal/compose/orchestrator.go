@@ -255,14 +255,16 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			// A declared static IP is reserved and conflict-checked by the
 			// daemon, which also allocates dynamic addresses.
 			params.StaticIP = svc.IP != ""
-			state.ServiceNetworks[name] = netName
-			state.ServiceIPs[name] = svc.IP
 		}
 		info, err := o.backend.Run(ctx, params)
 		if err != nil {
 			return events, fmt.Errorf("service %q: %w", name, err)
 		}
 		state.Services[name] = info.ID
+		if params.NetworkName != "" {
+			state.ServiceNetworks[name] = params.NetworkName
+			state.ServiceIPs[name] = params.IPAddress
+		}
 		if err := record(); err != nil {
 			return events, err
 		}
