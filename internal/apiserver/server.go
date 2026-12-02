@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
@@ -55,11 +56,13 @@ type Server struct {
 	shutdownFn func()
 	version    string
 	// hypervisor is what Daemon.Version says this daemon runs and why.
-	hypervisor   api.DaemonHypervisor
-	resolver     *scheduler.Resolver
-	cluster      ClusterMemberLister
-	imgStore     *image.Store
-	volStore     *volume.Store
+	hypervisor api.DaemonHypervisor
+	resolver   *scheduler.Resolver
+	cluster    ClusterMemberLister
+	imgStore   *image.Store
+	volStore   *volume.Store
+	// compose runs the Compose.* methods; nil disables them.
+	compose      *compose.Orchestrator
 	mkfsMu       sync.Mutex
 	mkfsResolver func(context.Context) (image.MkfsFunc, error)
 	mkfsCached   image.MkfsFunc
@@ -554,6 +557,10 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleVolumeRemove(req.Params)
 	case "Volume.Create", "Volume.Get", "Volume.List":
 		return s.handleVolume(req.Method, req.Params)
+	case "Compose.Up", "Compose.Down", "Compose.Get", "Compose.List", "Compose.Import":
+		// The caller travels with the request: a service image given as a
+		// path is accepted only from a local client that owns the file.
+		return s.handleCompose(withPeer(ctx, conn), req.Method, req.Params)
 	case "VM.Stats":
 		return s.handleStats(req.Params)
 	case "DNS.Resolve":

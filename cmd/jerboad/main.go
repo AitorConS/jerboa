@@ -22,6 +22,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/childproc"
 	"github.com/AitorConS/jerboa/internal/cluster"
+	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/dnsserver"
 	"github.com/AitorConS/jerboa/internal/httpauth"
@@ -567,6 +568,13 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 	} else {
 		vmSrv.SetVolumeStore(volStore)
 	}
+	// Compose projects are kept by the daemon, so every client (the CLI on
+	// either side of WSL, Jerboa Desktop) sees and takes down the same stacks.
+	if composeStore, err := compose.OpenStore(composeStorePath(storePath)); err != nil {
+		slog.Warn("jerboad: compose store unavailable; compose commands are disabled", "err", err)
+	} else {
+		vmSrv.SetComposeStore(composeStore)
+	}
 	// What `jerboa system df`, `system prune` and `doctor` measure, clean and
 	// check. VM records are directories only with the file store.
 	sysPaths := apiserver.SystemPaths{DataDir: filepath.Dir(storePath), VMDisks: vmDiskDir, Tools: toolsDir}
@@ -752,6 +760,12 @@ func splitCommaList(s string) []string {
 
 func volumeStorePath(storePath string) string {
 	return filepath.Join(filepath.Dir(storePath), "volumes")
+}
+
+// composeStorePath is where the daemon keeps compose projects. It is not the
+// CLI's own compose directory, which earlier clients used for their state.
+func composeStorePath(storePath string) string {
+	return filepath.Join(filepath.Dir(storePath), "compose-projects")
 }
 
 // minTCPTokenLength is the shortest token accepted on a TCP endpoint, which
