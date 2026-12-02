@@ -117,12 +117,12 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 	}
 	f := req.File
 	if err := ScopeResources(&f, req.Project); err != nil {
-		return nil, fmt.Errorf("compose up: %w", err)
+		return nil, err
 	}
 	ResolveImages(&f, req.Dir)
 	order, err := TopologicalSort(f.Services)
 	if err != nil {
-		return nil, fmt.Errorf("compose up: %w", err)
+		return nil, err
 	}
 	release, err := o.claim(req.Project)
 	if err != nil {
@@ -133,20 +133,24 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 	if _, err := o.store.Get(req.Project); err == nil {
 		return nil, ErrExists
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("compose up: %w", err)
+		return nil, err
 	}
 	state := State{Project: req.Project, Name: req.Name, Services: map[string]string{}, ServiceNetworks: map[string]string{}, ServiceIPs: map[string]string{}}
 	if err := o.store.Put(state); err != nil {
-		return nil, fmt.Errorf("compose up: %w", err)
+		return nil, err
 	}
 	defer func() {
 		if err := o.store.Put(state); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("compose up: record state: %w", err))
+			if retErr == nil {
+				retErr = fmt.Errorf("record state: %w", err)
+			} else {
+				retErr = fmt.Errorf("%w; record state: %w", retErr, err)
+			}
 		}
 	}()
 	record := func() error {
 		if err := o.store.Put(state); err != nil {
-			return fmt.Errorf("compose up: record state: %w", err)
+			return fmt.Errorf("record state: %w", err)
 		}
 		return nil
 	}
@@ -158,11 +162,11 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		volCfg := f.Volumes[volName]
 		exists, err := o.backend.VolumeExists(ctx, volName)
 		if err != nil {
-			return events, fmt.Errorf("compose up: volume %q: %w", volName, err)
+			return events, fmt.Errorf("volume %q: %w", volName, err)
 		}
 		if volCfg.External {
 			if !exists {
-				return events, fmt.Errorf("compose up: external volume %q does not exist", volName)
+				return events, fmt.Errorf("external volume %q does not exist", volName)
 			}
 			continue
 		}
@@ -179,10 +183,10 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		}
 		size, err := volume.ParseSize(volCfg.DefaultSize())
 		if err != nil {
-			return events, fmt.Errorf("compose up: volume %q: %w", volName, err)
+			return events, fmt.Errorf("volume %q: %w", volName, err)
 		}
 		if err := o.backend.CreateVolume(ctx, volName, size); err != nil {
-			return events, fmt.Errorf("compose up: create volume %q: %w", volName, err)
+			return events, fmt.Errorf("create volume %q: %w", volName, err)
 		}
 		state.CreatedVolumes = append(state.CreatedVolumes, volName)
 		if err := record(); err != nil {
@@ -195,11 +199,11 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		netCfg := f.Networks[netName]
 		_, getErr := o.backend.Network(ctx, netName)
 		if getErr != nil && !errors.Is(getErr, ErrNotFound) {
-			return events, fmt.Errorf("compose up: network %q: %w", netName, getErr)
+			return events, fmt.Errorf("network %q: %w", netName, getErr)
 		}
 		if netCfg.External {
 			if getErr != nil {
-				return events, fmt.Errorf("compose up: external network %q does not exist", netName)
+				return events, fmt.Errorf("external network %q does not exist", netName)
 			}
 			continue
 		}
@@ -217,7 +221,7 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			driver = "bridge"
 		}
 		if err := o.backend.CreateNetwork(ctx, netName, netCfg.Subnet, driver); err != nil {
-			return events, fmt.Errorf("compose up: create network %q: %w", netName, err)
+			return events, fmt.Errorf("create network %q: %w", netName, err)
 		}
 		state.CreatedNetworks = append(state.CreatedNetworks, netName)
 		if err := record(); err != nil {
@@ -230,17 +234,17 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		svc := f.Services[name]
 		params, err := ServiceRunParams(name, svc)
 		if err != nil {
-			return events, fmt.Errorf("compose up: service %q: %w", name, err)
+			return events, fmt.Errorf("service %q: %w", name, err)
 		}
 		if len(svc.Networks) > 0 {
 			netName := svc.Networks[0]
 			netInfo, err := o.backend.Network(ctx, netName)
 			if err != nil {
-				return events, fmt.Errorf("compose up: service %q network %q: %w", name, netName, err)
+				return events, fmt.Errorf("service %q network %q: %w", name, netName, err)
 			}
 			if svc.IP != "" {
 				if err := validateStaticIP(svc.IP, netInfo.Subnet); err != nil {
-					return events, fmt.Errorf("compose up: service %q: %w", name, err)
+					return events, fmt.Errorf("service %q: %w", name, err)
 				}
 			}
 			params.NetworkName = netName
@@ -256,7 +260,7 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 		}
 		info, err := o.backend.Run(ctx, params)
 		if err != nil {
-			return events, fmt.Errorf("compose up: service %q: %w", name, err)
+			return events, fmt.Errorf("service %q: %w", name, err)
 		}
 		state.Services[name] = info.ID
 		if err := record(); err != nil {
@@ -320,7 +324,7 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 	defer release()
 	state, err := o.store.Get(req.Project)
 	if err != nil {
-		return nil, fmt.Errorf("compose down: %w", err)
+		return nil, err
 	}
 	var events []api.ComposeEvent
 	var failures []error
@@ -345,7 +349,7 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 		delete(state.ServiceIPs, name)
 		delete(state.ServiceNetworks, name)
 		if err := o.store.Put(state); err != nil {
-			return events, fmt.Errorf("compose down: record state: %w", err)
+			return events, fmt.Errorf("record state: %w", err)
 		}
 		events = append(events, api.ComposeEvent{Kind: "service-stopped", Name: name, ID: id})
 	}
@@ -368,13 +372,13 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 	}
 	state.CreatedNetworks = remaining
 	if err := o.store.Put(state); err != nil {
-		return events, fmt.Errorf("compose down: record state: %w", err)
+		return events, fmt.Errorf("record state: %w", err)
 	}
 	if len(failures) > 0 {
-		return events, fmt.Errorf("compose down: %w", errors.Join(failures...))
+		return events, joinFailures(failures)
 	}
 	if err := o.store.Delete(req.Project); err != nil {
-		return events, fmt.Errorf("compose down: %w", err)
+		return events, err
 	}
 	return events, nil
 }
@@ -449,7 +453,7 @@ func (o *Orchestrator) describe(ctx context.Context, state State) api.ComposePro
 // no-op; importing anything else over an existing project is refused.
 func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProject, error) {
 	if err := CheckState(state); err != nil {
-		return api.ComposeProject{}, fmt.Errorf("compose import: %w", err)
+		return api.ComposeProject{}, err
 	}
 	release, err := o.claim(state.Project)
 	if err != nil {
@@ -463,10 +467,10 @@ func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProj
 			continue
 		}
 		if err != nil {
-			return api.ComposeProject{}, fmt.Errorf("compose import: service %q: %w", name, err)
+			return api.ComposeProject{}, fmt.Errorf("service %q: %w", name, err)
 		}
 		if info.Name != name {
-			return api.ComposeProject{}, fmt.Errorf("compose import: %q is not the VM of service %q", id, name)
+			return api.ComposeProject{}, fmt.Errorf("%q is not the VM of service %q", id, name)
 		}
 	}
 	if state.Services == nil {
@@ -476,14 +480,14 @@ func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProj
 	switch {
 	case err == nil:
 		if !sameState(existing, state) {
-			return api.ComposeProject{}, fmt.Errorf("compose import: the daemon already keeps a different state for this project; take it down first")
+			return api.ComposeProject{}, fmt.Errorf("the daemon already keeps a different state for this project; take it down first")
 		}
 		return o.describe(ctx, existing), nil
 	case !errors.Is(err, os.ErrNotExist):
-		return api.ComposeProject{}, fmt.Errorf("compose import: %w", err)
+		return api.ComposeProject{}, err
 	}
 	if err := o.store.Put(state); err != nil {
-		return api.ComposeProject{}, fmt.Errorf("compose import: %w", err)
+		return api.ComposeProject{}, err
 	}
 	return o.describe(ctx, state), nil
 }
@@ -543,4 +547,13 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// joinFailures reports every failure of a down on one line.
+func joinFailures(failures []error) error {
+	msgs := make([]string, len(failures))
+	for i, f := range failures {
+		msgs[i] = f.Error()
+	}
+	return errors.New(strings.Join(msgs, "; "))
 }
