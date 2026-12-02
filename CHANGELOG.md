@@ -30,7 +30,7 @@ Which versions exist, and where:
   `jerboad --port-publish auto` or `nat`**, as TCP ports already were: the
   userspace proxy now serves the clients kernel NAT does not translate. To
   keep a UDP port local, publish it on a loopback address
-  (`-p 127.0.0.1:5353:53/udp`). (#PR)
+  (`-p 127.0.0.1:5353:53/udp`). (#349)
 
 ### Fixed
 
@@ -39,7 +39,7 @@ Which versions exist, and where:
   to skip them with the warning `UDP needs kernel NAT`, so `-p 53:53/udp`
   published nothing. It now forwards datagrams per client address, ending a
   flow after 90 seconds without traffic and serving at most 1024 clients per
-  VM at a time. (#PR)
+  VM at a time. (#349)
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
