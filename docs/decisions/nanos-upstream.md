@@ -3,6 +3,9 @@ layout: default
 title: "Decision: Nanos upstream"
 description: "Whether jerboa's kernel keeps tracking Nanos upstream or becomes a permanent fork: base commit, upstream changes, divergence and options."
 nav_exclude: true
+# Kept in the repository but not published on the site: it lists upstream
+# fixes that jerboa has not taken yet. Drop this line once they have landed.
+published: false
 ---
 
 # Nanos upstream: track or fork?
