@@ -352,6 +352,11 @@ def verify_linux_versions(manifest, payload, expected):
                 shutil.copyfileobj(source, dest)
             if digest(target) != {'sha256': asset['sha256'], 'size': asset['size']}:
                 raise ValueError('Distro kernel differs from tested toolset: ' + name)
+        # The kernel contains lwIP, ACPICA and other third-party code whose
+        # licenses require their texts next to the binaries (distro/build.sh).
+        licenses = [m for m in archive.getmembers() if m.name.removeprefix('./') == 'root/.jerboa/tools/THIRD_PARTY_LICENSES']
+        if len(licenses) != 1 or not licenses[0].isfile() or licenses[0].size == 0:
+            raise ValueError('Distro kernel third-party license texts missing: root/.jerboa/tools/THIRD_PARTY_LICENSES')
         members = [m for m in archive.getmembers() if m.name.lstrip('./') == 'usr/local/bin/jerboad']
         if len(members) != 1 or not members[0].isfile():
             raise ValueError('Distro daemon missing, duplicated or non-regular')

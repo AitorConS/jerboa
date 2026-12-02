@@ -24,6 +24,15 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **The kernel's third-party license texts ship with it.** The macOS
+  distribution (`tools/THIRD_PARTY_LICENSES`, also inside Jerboa Desktop) and
+  the Windows (WSL) root filesystem (`/root/.jerboa/tools/THIRD_PARTY_LICENSES`)
+  now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
+  in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
+  (#PR)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables

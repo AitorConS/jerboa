@@ -191,7 +191,8 @@ def main() -> None:
     validate_input_tree(args.spark_package, "Spark input")
     for name in ("jerboa", "jerboad"):
         require_file(args.jerboa_dir / name, name)
-    for name in ("mkfs", "dump", "kernel.img", "boot.img", "platform.txt", "kernel-version.txt"):
+    for name in ("mkfs", "dump", "kernel.img", "boot.img", "platform.txt", "kernel-version.txt",
+                 "THIRD_PARTY_LICENSES"):
         require_file(args.tools_dir / name, f"tool {name}")
     for name in ("bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib", "manifest.json"):
         require_file(args.spark_package / name, f"Spark {name}")

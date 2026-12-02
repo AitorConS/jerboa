@@ -64,6 +64,9 @@ else
     cp "${root}/kernel/output/platform/pc/boot/boot.img" "${ctx}/tools/boot.img"
     cp "${root}/kernel/output/platform/pc/bin/kernel.img" "${ctx}/tools/kernel.img"
 fi
+# The kernel and mkfs contain lwIP, ACPICA and other third-party code whose
+# licenses require their texts to travel with the binaries.
+cp "${root}/kernel/THIRD_PARTY_LICENSES" "${ctx}/tools/THIRD_PARTY_LICENSES"
 
 echo "==> building distro image"
 docker build -t jerboa-distro:latest "${ctx}"
