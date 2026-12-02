@@ -26,6 +26,12 @@ Which versions exist, and where:
 
 ### Fixed
 
+- **Data written just before a guest exits, or before `sync()`, is on disk
+  when it returns.** The shutdown sync and `sync()` waited only for the
+  writes already in flight, while a file with many small dirty ranges (random
+  writes) is written back in several rounds: the guest could power off before
+  the later rounds, and the blocks at the end of such files read back as zeros
+  after the next boot. They now wait for all of it.
 - **A guest whose kernel fails now stops instead of hanging.** After a fatal
   kernel error (an assertion, or memory running out) the kernel no longer
   tries to sync its volumes, which could wait forever on a lock the failing

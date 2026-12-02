@@ -1176,6 +1176,25 @@ closure_function(5, 1, void, pagecache_commit_complete,
     closure_finish();
 }
 
+/* Node lock held: track whether pn has queued operations, for
+ * pagecache_sync_volume(). True if the volume's reference must be released
+ * once the node is no longer used. */
+static boolean pagecache_node_update_busy(pagecache_node pn)
+{
+    boolean busy = !list_empty(&pn->ops), release = false;
+    pagecache_volume pv = pn->pv;
+    pagecache_lock_volume(pv);
+    if (busy && !list_inserted(&pn->busy_l)) {
+        list_insert_before(&pv->busy_nodes, &pn->busy_l);
+        refcount_reserve(&pn->refcount);
+    } else if (!busy && list_inserted(&pn->busy_l)) {
+        list_delete(&pn->busy_l);
+        release = true;
+    }
+    pagecache_unlock_volume(pv);
+    return release;
+}
+
 static void commit_dirty_node_complete(pagecache_node pn, status_handler complete,
                  status s)
 {
@@ -1198,6 +1217,7 @@ static void commit_dirty_node_complete(pagecache_node pn, status_handler complet
             pagecache_lock_node(pn);
         }
     }
+    boolean release = pagecache_node_update_busy(pn);
     pagecache_unlock_node(pn);
     if (next != INVALID_ADDRESS)
         apply(next, STATUS_OK);
@@ -1205,6 +1225,8 @@ static void commit_dirty_node_complete(pagecache_node pn, status_handler complet
         async_apply_status_handler(complete, s);
     else if (!is_ok(s))
         timm_dealloc(s);
+    if (release)
+        refcount_release(&pn->refcount);
 }
 
 /* Release a queued commit's references for pages removed by truncation.
@@ -1429,6 +1451,7 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
     if (list_inserted(&pn->l))
         list_delete(&pn->l);
     pagecache_unlock_volume(pn->pv);
+    pagecache_node_update_busy(pn);     /* ops can only have grown here */
     pagecache_unlock_node(pn);
     if (!busy && sh)
         apply(sh, STATUS_OK);
@@ -1486,11 +1509,73 @@ static void pagecache_scan(pagecache pc)
     pagecache_commit_dirty_pages(pc);
 }
 
+/* Completes sh once the operations queued on pn so far have finished. */
+static void pagecache_node_wait_ops(pagecache_node pn, status_handler sh)
+{
+    pagecache_lock_node(pn);
+    if (list_empty(&pn->ops)) {
+        pagecache_unlock_node(pn);
+        apply(sh, STATUS_OK);
+        return;
+    }
+    struct pagecache_node_op_complete *op = allocate(pn->pv->pc->h, sizeof(*op));
+    if (op == INVALID_ADDRESS) {
+        pagecache_unlock_node(pn);
+        apply(sh, timm_oom);
+        return;
+    }
+    op->common.type = PAGECACHE_NODE_OP_COMPLETE;
+    op->sh = sh;
+    list_push_back(&pn->ops, &op->common.l);
+    pagecache_unlock_node(pn);
+}
+
+/* A commit writes a node's dirty ranges in waves, each issued when the
+ * previous one completes, so the writes in flight are not all of it: wait for
+ * every operation queued on the volume's nodes, including commits that a scan
+ * or background writeback started earlier. */
 void pagecache_sync_volume(pagecache_volume pv, status_handler complete)
 {
     pagecache_debug("%s: pv %p, complete %p (%F)\n", func_ss, pv, complete, complete);
-    pagecache_scan(pv->pc);         /* commit dirty pages */
-    pagecache_finish_pending_writes(pv->pc, pv, 0, complete);
+    pagecache pc = pv->pc;
+    pagecache_scan(pc);             /* commit dirty pages */
+    merge m = allocate_merge(pc->h, complete);
+    if (m == INVALID_ADDRESS) {
+        apply(complete, timm_oom);
+        return;
+    }
+    status_handler sh = apply_merge(m);
+    u64 n = 0;
+    pagecache_lock_volume(pv);
+    list_foreach(&pv->busy_nodes, l)
+        n++;
+    pagecache_unlock_volume(pv);
+    if (n) {
+        /* Nodes that become busy after the count were committed after this
+         * sync began. */
+        vector nodes = allocate_vector(pc->h, n);
+        if (nodes == INVALID_ADDRESS) {
+            merge_apply_status(m, timm_oom);
+        } else {
+            pagecache_lock_volume(pv);
+            list_foreach(&pv->busy_nodes, l) {
+                if (vector_length(nodes) == n)
+                    break;
+                pagecache_node pn = struct_from_list(l, pagecache_node, busy_l);
+                refcount_reserve(&pn->refcount);
+                vector_push(nodes, pn);
+            }
+            pagecache_unlock_volume(pv);
+            pagecache_node pn;
+            vector_foreach(nodes, pn) {
+                pagecache_node_wait_ops(pn, apply_merge(m));
+                refcount_release(&pn->refcount);
+            }
+            deallocate_vector(nodes);
+        }
+    }
+    pagecache_finish_pending_writes(pc, pv, 0, apply_merge(m));
+    apply(sh, STATUS_OK);
 }
 
 /* not quite sync; the caller takes care of committing dirty pages */
@@ -2458,6 +2543,7 @@ pagecache_node pagecache_allocate_node(pagecache_volume pv, sg_io fs_read, sg_io
     pn->fs_write = fs_write;
     pn->fs_reserve = fs_reserve;
     list_init(&pn->ops);
+    list_init_member(&pn->busy_l);
     pn->truncating = false;
     pn->bg_dirty_bytes = 0;
     pn->bg_seq_end = 0;
@@ -2495,6 +2581,7 @@ pagecache_volume pagecache_allocate_volume(u64 length, int block_order)
     list_insert_before(&pc->volumes, &pv->l);
     pagecache_unlock(pc);
     list_init(&pv->dirty_nodes);
+    list_init(&pv->busy_nodes);
     spin_lock_init(&pv->lock);
     if (!timer_is_active(&pc->scan_timer)) {
         timestamp t = seconds(PAGECACHE_SCAN_PERIOD_SECONDS);

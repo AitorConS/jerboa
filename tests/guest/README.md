@@ -25,6 +25,7 @@ cc -O2 -Wall -Wextra -static -pthread clock.c -o clock
 cc -O2 -Wall -Wextra -static -pthread concurrent_append.c -o concurrent-append
 cc -O2 -Wall -Wextra -static -pthread disk_pressure.c -o disk-pressure
 cc -O2 -Wall -Wextra -static -pthread random_write.c -o random-write
+cc -O2 -Wall -Wextra -static -pthread sparse_random_write.c -o sparse-random-write
 cc -O2 -Wall -Wextra -static -pthread tcp_stream.c -o tcp-stream
 cc -O2 -Wall -Wextra -static -pthread tcp_receive_small.c -o tcp-receive-small
 ```
@@ -190,6 +191,15 @@ counts as a clean exit (Firecracker on Linux exits 0 whatever the guest's
 code). Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
 shutdown synced `/note`. A kernel that skips the shutdown handlers and the
 sync fails both boots.
+
+`sparse_random_write.c` has four threads write 4 KiB blocks at scattered
+offsets of their own 1 GiB file, extended with ftruncate and never
+preallocated, then exit without syncing. Run it with `--cpus 4 --memory 2048
+--disk-size 6G` and expect `SPARSE RANDOM WRITE PASS`, then boot the same disk
+with `--reuse-disk` and expect `SPARSE RANDOM WRITE RESTART PASS`: every
+written block holds its data and every other block reads as zeros. A kernel
+whose shutdown sync returns while writeback of the many small dirty ranges is
+still in progress loses the blocks at the higher offsets.
 
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
