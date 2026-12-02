@@ -1,3 +1,4 @@
+; Modified by the Jerboa contributors; see NOTICE.
 default rel
 
 section .start

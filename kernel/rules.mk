@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 IMAGE=		$(OUTDIR)/image/disk.raw
 DEFAULT_KERNEL_TARGET= kernel
 

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef struct filesystem *filesystem;
 
 typedef u64 inode;

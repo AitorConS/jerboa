@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #if !(defined(KERNEL) || defined(BUILD_VDSO) || defined(BOOT))
 #error must be in kernel or VDSO or bootloader build
 #endif

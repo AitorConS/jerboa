@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <runtime.h>
 
 /* Copy by advancing memory addresses in forward direction. */

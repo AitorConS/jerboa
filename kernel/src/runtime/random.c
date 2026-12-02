@@ -25,6 +25,8 @@
  *
  */
 
+/* Modified by the Jerboa contributors; see NOTICE. */
+
 #ifdef KERNEL
 #include <kernel.h>
 #define chacha20_lock() do { mutex_lock(chacha20inst.m); } while (0)

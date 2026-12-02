@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef struct pagecache_volume *pagecache_volume;
 
 typedef struct pagecache_node *pagecache_node;

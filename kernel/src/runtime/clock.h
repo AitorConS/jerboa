@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* Number of fractional bits in fixed-point clock values. */
 #define CLOCK_FP_BITS   32
 #define CLOCK_RAW_UPDATE_SECONDS 30ull

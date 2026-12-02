@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 .PHONY: $(OBJDIR)/kconfig.h.tmp
 $(OBJDIR)/kconfig.h.tmp:
 	@$(MKDIR) $(dir $@)

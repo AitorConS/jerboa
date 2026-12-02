@@ -26,6 +26,8 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+/* Modified by the Jerboa contributors; see NOTICE. */
+
 #include <kernel.h>
 #include "virtio_internal.h"
 

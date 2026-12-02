@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* guard against double include of header file */
 #ifndef KMEM_BASE
 #include <kernel.h>

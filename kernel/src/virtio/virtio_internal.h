@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* VirtIO device IDs */
 #define VIRTIO_ID_NETWORK       1
 #define VIRTIO_ID_BLOCK         2

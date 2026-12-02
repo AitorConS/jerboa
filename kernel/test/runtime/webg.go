@@ -1,5 +1,7 @@
 //go:build ignore
 
+// Modified by the Jerboa contributors; see NOTICE.
+
 package main
 
 import (

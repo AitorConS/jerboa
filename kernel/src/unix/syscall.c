@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <unix_internal.h>
 #include <filesystem.h>
 #include <lwip.h>

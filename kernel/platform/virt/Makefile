@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 include ../../vars.mk
 
 ACPICA_DIR=	$(VENDORDIR)/acpica

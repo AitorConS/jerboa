@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* TODO
 
    - consider switching on blockq timeout

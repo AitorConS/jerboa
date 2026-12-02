@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #define VTMMIO_OFFSET_MAGIC             0x000
 #define VTMMIO_OFFSET_VERSION           0x004
 #define VTMMIO_OFFSET_DEVID             0x008

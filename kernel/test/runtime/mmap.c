@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* tests for mmap, munmap, mremap, and mincore */
 
 #define _GNU_SOURCE

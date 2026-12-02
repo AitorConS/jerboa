@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #ifdef KERNEL
 #include <kernel.h>
 #include <dma.h>

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* TODO:
    - keep refault stats
    - interface to physical free page list / shootdown epochs
