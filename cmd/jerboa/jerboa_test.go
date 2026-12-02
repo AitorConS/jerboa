@@ -537,11 +537,12 @@ func TestRun_PortWithoutNetworkJoinsTheDefaultNetwork(t *testing.T) {
 	var ips []string
 	for _, name := range []string{"web", "api"} {
 		out := execRoot(t, socketPath, storePath, "run",
-			"-p", fmt.Sprintf("%d:80", freeTCPPort(t)),
+			"-p", fmt.Sprintf("127.0.0.1:%d:80", freeTCPPort(t)),
 			"--name", name,
 			diskPath,
 		)
-		id := strings.TrimSpace(out)
+		// The VM id is the first line; a timing line may follow.
+		id := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
 		require.NotEmpty(t, id)
 
 		n, err := client.NetworkGet(context.Background(), "default")
