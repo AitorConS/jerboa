@@ -31,6 +31,17 @@ Which versions exist, and where:
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
 
+### Security
+
+- **The kernel takes nine fixes from upstream Nanos.** A guest program could
+  crash the kernel with a deep chain of symbolic links, or by closing a UDP
+  socket while packets arrive; a file deleted while its pages were being
+  unmapped could be freed too early. `PROT_NONE` memory is now really
+  inaccessible, `utime*()` and `setxattr()` fail with `EROFS` on a read-only
+  root, lwIP no longer zeroes a failed allocation, and on x86 the relocated
+  `.got` is read-only after boot. Images pick these up with the next kernel
+  toolset. (#PR)
+
 ## [0.63.0] - 2026-11-22
 
 ### Added
