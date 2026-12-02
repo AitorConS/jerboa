@@ -34,7 +34,7 @@ Which versions exist, and where:
   `jerboa config unset <key>` and `jerboa config list`. The tokens are read
   from standard input (`jerboa config set daemon.token -`) and shown masked.
   `jerboa config get daemon.token` now prints the masked token instead of
-  failing with an unknown key. (#PR_C)
+  failing with an unknown key. (#354)
 
 ### Fixed
 
