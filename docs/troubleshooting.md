@@ -466,7 +466,10 @@ The proxy keeps one flow per client address and ends it after 90 seconds
 without a datagram either way; the next datagram opens a new one, from another
 source port toward the guest. It serves at most 1024 clients per VM at a time
 and drops datagrams from further ones until a flow ends (the daemon logs
-`too many udp clients` once). A guest that must see the client's own address
+`too many udp clients`, at most once a minute). A sender that uses many source
+addresses or ports can hold all of those flows, and keep them by resending,
+which locks real clients out: publish UDP ports that only local clients need on
+`127.0.0.1`, and firewall the others to the clients that use them. A guest that must see the client's own address
 needs kernel NAT with `--port-publish nat-lan`: through the proxy the source is
 the host.
 

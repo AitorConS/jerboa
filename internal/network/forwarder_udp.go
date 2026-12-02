@@ -23,6 +23,9 @@ var udpFlowIdleTimeout = 90 * time.Second
 // client are dropped until a flow expires. A variable so tests can lower it.
 var maxUDPFlows = 1024
 
+// udpCapWarnInterval spaces the warnings logged while the flow cap is hit.
+const udpCapWarnInterval = time.Minute
+
 // maxUDPDatagram is the largest UDP payload over IPv4 or IPv6 (without
 // jumbograms); a smaller buffer would truncate datagrams silently.
 const maxUDPDatagram = 65535
@@ -133,8 +136,10 @@ func (p *udpProxy) flow(client netip.AddrPort) *udpFlow {
 		return fl
 	}
 	if f.udpFlows >= maxUDPFlows {
-		if !f.udpCapWarned {
-			f.udpCapWarned = true
+		// Warn on every saturation, but at most once per interval: a flood
+		// keeps the cap hit on nearly every datagram.
+		if now := time.Now(); now.Sub(f.udpCapWarned) >= udpCapWarnInterval {
+			f.udpCapWarned = now
 			slog.Warn("port forward: too many udp clients, dropping datagrams from new ones until a flow is idle",
 				"max_flows", maxUDPFlows, "idle_timeout", p.idle)
 		}

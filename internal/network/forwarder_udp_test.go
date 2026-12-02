@@ -3,7 +3,9 @@ package network
 import (
 	"bytes"
 	"fmt"
+	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -406,4 +408,53 @@ func TestPublishPortsProxiesUDPWhenKernelNATFails(t *testing.T) {
 	defer f.Close()
 	c := dialUDP(t, f.udp[0].conn.LocalAddr().String())
 	assert.Equal(t, "fallback", roundTrip(t, c, "fallback"))
+}
+
+func TestForwarderUDPFlowCapWarnsAgainLater(t *testing.T) {
+	withUDPLimits(t, udpFlowIdleTimeout, 1)
+	var logs syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	warnings := func() int { return strings.Count(logs.String(), "too many udp clients") }
+
+	g := startUDPGuest(t)
+	f, addr := startUDPForwarder(t, g)
+	a := dialUDP(t, addr)
+	require.Equal(t, "a", roundTrip(t, a, "a"))
+	// dropDatagram sends from a new client over the cap; a's next round trip
+	// proves the host socket has handled it.
+	dropDatagram := func() {
+		_, err := dialUDP(t, addr).Write([]byte("over the cap"))
+		require.NoError(t, err)
+		require.Equal(t, "a", roundTrip(t, a, "a"))
+	}
+
+	dropDatagram()
+	dropDatagram()
+	assert.Equal(t, 1, warnings(), "a flood must not log a warning per datagram")
+	// A later saturation is logged again once the interval has passed.
+	f.mu.Lock()
+	f.udpCapWarned = time.Now().Add(-udpCapWarnInterval)
+	f.mu.Unlock()
+	dropDatagram()
+	assert.Equal(t, 2, warnings())
+}
+
+// syncBuffer is a bytes.Buffer safe for the logger's goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

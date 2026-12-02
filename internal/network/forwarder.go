@@ -43,8 +43,8 @@ type Forwarder struct {
 	natEntries []natEntry
 	// UDP ports, proxied per client address (forwarder_udp.go).
 	udp          []*udpProxy
-	udpFlows     int  // open flows across udp
-	udpCapWarned bool // the maxUDPFlows warning was logged
+	udpFlows     int       // open flows across udp
+	udpCapWarned time.Time // when the maxUDPFlows warning was last logged
 }
 
 // dialTimeout bounds how long a proxied connection waits to reach the guest.

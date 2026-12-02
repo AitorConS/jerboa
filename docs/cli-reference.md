@@ -608,7 +608,8 @@ The userspace proxy forwards UDP per client address: each client gets its own
 socket to the guest, so the guest's replies go back to that client. A flow ends
 after 90 seconds without a datagram in either direction, and a VM serves at
 most 1024 UDP clients at a time; datagrams from further clients are dropped
-until a flow ends. The guest sees the host as the source of proxied datagrams,
+until a flow ends, so a sender with many source addresses can lock other
+clients out of a port published on all interfaces. The guest sees the host as the source of proxied datagrams,
 as it does for proxied TCP connections.
 
 On Windows the daemon runs in WSL2, where kernel NAT is off and the proxy
