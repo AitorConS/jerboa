@@ -742,7 +742,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 	// gets its own userspace network), one that publishes ports without
 	// naming a network joins the default network, created on first use.
 	// VMs that publish nothing stay without a network, as they always have:
-	// giving each of them outbound access and a neighbour on a shared bridge
+	// giving each of them outbound access and a neighbor on a shared bridge
 	// is not something a run without --network should do silently.
 	joinedDefault := false
 	if p.NetworkName == "" && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
@@ -1496,7 +1496,7 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 
 // portsJoinDefaultNetwork is whether a VM that publishes ports without naming
 // a network joins netconst.DefaultNetwork. macOS needs no network to publish
-// ports. A variable so tests on macOS can exercise the Linux behaviour.
+// ports. A variable so tests on macOS can exercise the Linux behavior.
 var portsJoinDefaultNetwork = runtime.GOOS != "darwin"
 
 // ensureDefaultNetwork creates the default network when it does not exist.

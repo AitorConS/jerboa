@@ -604,7 +604,7 @@ holds for every client of the daemon, not only the CLI.
   yourself first (`jerboa network create default --subnet ...`) to choose its
   subnet.
 - VMs that publish no ports and name no network get no network at all, as
-  before: no outbound access and no neighbours.
+  before: no outbound access and no neighbors.
 - The VMs on it can reach each other, as on any network. Give a VM its own
   network (`--network`) to keep it apart from the others.
 - It is subject to the same guest isolation as every network: without

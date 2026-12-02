@@ -24,7 +24,7 @@ import (
 // On Linux and WSL a VM reaches its published ports through a network. A run
 // that publishes ports without naming one joins the default network, which
 // the daemon creates on first use; a run that publishes nothing stays
-// without a network. These tests run the Linux behaviour on every host.
+// without a network. These tests run the Linux behavior on every host.
 
 func joinDefaultNetwork(t *testing.T, on bool) {
 	t.Helper()
