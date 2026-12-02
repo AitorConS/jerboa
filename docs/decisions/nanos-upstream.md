@@ -1,3 +1,10 @@
+---
+layout: default
+title: "Decision: Nanos upstream"
+description: "Whether jerboa's kernel keeps tracking Nanos upstream or becomes a permanent fork: base commit, upstream changes, divergence and options."
+nav_exclude: true
+---
+
 # Nanos upstream: track or fork?
 
 Status: **open, for the owner to decide.** This note gathers the facts the
