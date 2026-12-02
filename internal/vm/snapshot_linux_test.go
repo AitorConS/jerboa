@@ -717,3 +717,64 @@ func TestReadFCSnapshotHost(t *testing.T) {
 	require.NotEmpty(t, h.CPUFlags)
 	require.Regexp(t, `^\d+\.\d+$`, h.Kernel)
 }
+
+// A snapshot whose manifest config or compatibility record is malformed is
+// refused as an integrity failure before anything is launched.
+func TestLinuxSnapshotRestoreRejectsMalformedManifest(t *testing.T) {
+	m := NewFirecrackerManager("firecracker", "vmlinux", WithFCDiskDir(t.TempDir()))
+	v := &VM{ID: "0123456789ab", Cfg: Config{Memory: "256M", CPUs: 1, IPAddress: "172.30.0.5"}}
+	mac := snapshotGuestMAC(v)
+	components := map[string]snapshot.Component{fcSnapshotState: {}, fcSnapshotMemory: {}, fcSnapshotRootfs: {}}
+	for name, a := range map[string]snapshot.Artifact{
+		"config not JSON":       {Manifest: snapshot.Manifest{Components: components, Config: []byte(`{"drives":`)}},
+		"config wrong types":    {Manifest: snapshot.Manifest{Components: components, Config: []byte(`{"drives":"rootfs"}`)}},
+		"no network device":     {Manifest: snapshot.Manifest{Components: components, Config: []byte(`{"drives":[{"is_root_device":true,"path_on_host":"` + m.rootfsPath(v.ID) + `"}]}`)}},
+		"compat not JSON":       {Manifest: snapshot.Manifest{Components: components, Config: fcConfigJSON(m, v, mac), Compatibility: []byte(`[`)}},
+		"compat flags unsorted": {Manifest: snapshot.Manifest{Components: components, Config: fcConfigJSON(m, v, mac), Compatibility: []byte(`{"vmm":"firecracker","cpu_flags":["b","a"]}`)}},
+		"missing component":     {Manifest: snapshot.Manifest{Components: map[string]snapshot.Component{fcSnapshotState: {}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, m.checkRestoreArtifact(v, a, mac))
+		})
+	}
+}
+
+func fcConfigJSON(m *FirecrackerManager, v *VM, mac string) []byte {
+	return []byte(fmt.Sprintf(`{"machine-config":{"vcpu_count":1,"mem_size_mib":256},"drives":[{"is_root_device":true,"path_on_host":%q}],"network-interfaces":[{"iface_id":"eth0","guest_mac":%q}]}`, m.rootfsPath(v.ID), mac))
+}
+
+// FuzzParseCPUInfo: whatever /proc/cpuinfo holds, parsing never panics and
+// yields a sorted, duplicate-free feature list, which restore relies on.
+func FuzzParseCPUInfo(f *testing.F) {
+	f.Add("processor\t: 0\nvendor_id\t: GenuineIntel\nflags\t: b a a\n\n")
+	f.Add("Features\t: fp asimd\nCPU implementer\t: 0x41\nCPU part\t: 0xd0c\n")
+	f.Add(":\n::\nflags:\n\n\n")
+	f.Fuzz(func(t *testing.T, data string) {
+		var h fcSnapshotHost
+		parseCPUInfo(strings.NewReader(data), &h)
+		for i := 1; i < len(h.CPUFlags); i++ {
+			if h.CPUFlags[i-1] >= h.CPUFlags[i] {
+				t.Fatalf("flags not sorted and unique: %q", h.CPUFlags)
+			}
+		}
+		_ = kernelMajorMinor(data)
+	})
+}
+
+// FuzzFCSnapshotRecords: the compatibility record and config read back from
+// the store never panic the checks that use them.
+func FuzzFCSnapshotRecords(f *testing.F) {
+	f.Add([]byte(`{"vmm":"firecracker","arch":"amd64","cpu_vendor":"x","cpu_flags":["a","b"]}`), []byte(`{"drives":[],"network-interfaces":[]}`))
+	f.Add([]byte(`null`), []byte(`{"machine-config":{"huge_pages":"2M"}}`))
+	f.Fuzz(func(t *testing.T, compat, config []byte) {
+		m := NewFirecrackerManager("firecracker", "vmlinux", WithFCDiskDir("/disks"))
+		v := &VM{ID: "0123456789ab", Cfg: Config{Memory: "256M", IPAddress: "172.30.0.5"}}
+		if h, err := fcArtifactHost(compat); err == nil {
+			_ = checkFCSnapshotHost(h, fcSnapshotHost{VMM: "firecracker", Arch: "amd64", CPUFlags: []string{"a"}})
+		}
+		var cfg fcExportedConfig
+		if json.Unmarshal(config, &cfg) == nil {
+			_ = m.checkFCConfig(cfg, v, snapshotGuestMAC(v))
+		}
+	})
+}
