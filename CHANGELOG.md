@@ -33,7 +33,7 @@ Which versions exist, and where:
   gives up on the latest-release lookup after 5 seconds instead of 15 on a
   machine that is offline. The Windows distro now carries the kernel version
   marker; an older daemon or distro still shows the local toolset's version,
-  or `(unknown)`. (#PR_B)
+  or `(unknown)`. (#352)
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
