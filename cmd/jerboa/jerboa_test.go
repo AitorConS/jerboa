@@ -557,8 +557,10 @@ func TestRun_PortWithoutNetworkJoinsTheDefaultNetwork(t *testing.T) {
 	}
 	require.NotEqual(t, ips[0], ips[1])
 
-	out := execRoot(t, socketPath, storePath, "network", "ls")
-	require.Contains(t, out, "default")
+	nets, err := client.NetworkList(context.Background())
+	require.NoError(t, err)
+	require.Len(t, nets, 1, "both runs share one default network")
+	require.Equal(t, "default", nets[0].Name)
 }
 
 // freeTCPPort returns a loopback port nothing listens on.
