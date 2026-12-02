@@ -10,8 +10,15 @@ LICENSES = ROOT / 'kernel' / 'THIRD_PARTY_LICENSES'
 # Development helpers that are never built into an artifact.
 NOT_SHIPPED = {'kernel/LICENSE', 'kernel/scripts/apply-format', 'kernel/scripts/git-pre-commit-format'}
 
-# Every build that packages the kernel or mkfs must copy the license texts.
-PACKAGERS = ['distro/build.sh', 'scripts/build-macos.sh', 'scripts/build-macos-reproducible.py']
+# Every build that packages the kernel or mkfs must copy the license texts next
+# to them: the copy itself, on an uncommented line of its own.
+PACKAGERS = {
+    'distro/build.sh': r'^cp "\$\{root\}/kernel/THIRD_PARTY_LICENSES" "\$\{ctx\}/tools/THIRD_PARTY_LICENSES"$',
+    'scripts/build-macos.sh': r'^cp kernel/THIRD_PARTY_LICENSES "\$dest/tools/THIRD_PARTY_LICENSES"$',
+    'scripts/build-macos-reproducible.py':
+        r'^ +shutil\.copyfile\(jerboa / "kernel/THIRD_PARTY_LICENSES", tools / "THIRD_PARTY_LICENSES"\)$',
+    '.github/workflows/kernel-release.yml': r'^ +cp kernel/THIRD_PARTY_LICENSES +dist/THIRD_PARTY_LICENSES$',
+}
 
 
 class ThirdPartyLicensesTests(unittest.TestCase):
@@ -39,8 +46,9 @@ class ThirdPartyLicensesTests(unittest.TestCase):
                 self.assertTrue(name in self.text, f'{name} carries its own license: add it to kernel/THIRD_PARTY_LICENSES')
 
     def test_packaging_copies_the_license_texts(self):
-        for script in PACKAGERS:
-            self.assertIn('THIRD_PARTY_LICENSES', (ROOT / script).read_text(), f'{script} does not ship the kernel license texts')
+        for script, copy in PACKAGERS.items():
+            text = (ROOT / script).read_text().replace('\r\n', '\n')
+            self.assertRegex(text, re.compile(copy, re.MULTILINE), f'{script} does not ship the kernel license texts')
 
 
 if __name__ == '__main__':
