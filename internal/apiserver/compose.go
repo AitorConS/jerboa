@@ -53,10 +53,7 @@ func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawM
 			return nil, invalid(err)
 		}
 		events, err := s.compose.Up(ctx, compose.UpRequest{Project: p.Project, Name: p.Name, Dir: p.Dir, File: f})
-		if err != nil {
-			return nil, composeRPCError(err)
-		}
-		return api.ComposeResult{Events: nonNil(events)}, nil
+		return composeResult(events, err)
 	case "Compose.Down":
 		var p api.ComposeDownParams
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -66,10 +63,7 @@ func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawM
 			return nil, invalid(err)
 		}
 		events, err := s.compose.Down(ctx, compose.DownRequest{Project: p.Project, Force: p.Force, Volumes: p.Volumes})
-		if err != nil {
-			return nil, composeRPCError(err)
-		}
-		return api.ComposeResult{Events: nonNil(events)}, nil
+		return composeResult(events, err)
 	case "Compose.Get":
 		var p api.ComposeProjectParams
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -103,11 +97,20 @@ func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawM
 	return nil, &api.RPCError{Code: -32601, Message: "method not found: " + method}
 }
 
-func nonNil(events []api.ComposeEvent) []api.ComposeEvent {
-	if events == nil {
-		return []api.ComposeEvent{}
+// composeResult answers an up or a down: an RPC error when it failed before
+// taking any step, otherwise the steps it took and, if it then failed, why.
+func composeResult(events []api.ComposeEvent, err error) (any, *api.RPCError) {
+	if err != nil && len(events) == 0 {
+		return nil, composeRPCError(err)
 	}
-	return events
+	r := api.ComposeResult{Events: events}
+	if r.Events == nil {
+		r.Events = []api.ComposeEvent{}
+	}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	return r, nil
 }
 
 // composeBackend runs compose steps through the same handlers as the

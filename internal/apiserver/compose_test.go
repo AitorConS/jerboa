@@ -118,3 +118,28 @@ func TestComposeRPCsDisabledWithoutStore(t *testing.T) {
 	require.ErrorAs(t, err, &rpc)
 	require.Equal(t, -32601, rpc.Code)
 }
+
+// An up that fails part-way answers with the steps it took and the error,
+// and the half it started is recorded for down.
+func TestComposeUpFailsPartWay(t *testing.T) {
+	c, mgr, _ := startComposeServer(t, true)
+	ctx := context.Background()
+	disk := filepath.Join(t.TempDir(), "app.img")
+	require.NoError(t, os.WriteFile(disk, []byte("disk"), 0o600))
+	file := "services:\n  db:\n    image: " + disk + "\n  web:\n    image: missing:latest\n    depends_on: [db]\n"
+	res, err := c.ComposeUp(ctx, api.ComposeUpParams{Project: "p", File: file})
+	require.NoError(t, err)
+	require.Contains(t, res.Error, `service "web"`)
+	last := res.Events[len(res.Events)-1]
+	require.Equal(t, api.ComposeEvent{Kind: "service-started", Name: "db", ID: last.ID}, last)
+
+	p, err := c.ComposeGet(ctx, "p")
+	require.NoError(t, err)
+	require.Len(t, p.Services, 1)
+	require.Equal(t, last.ID, p.Services[0].ID)
+
+	res, err = c.ComposeDown(ctx, api.ComposeDownParams{Project: "p"})
+	require.NoError(t, err)
+	require.Empty(t, res.Error)
+	require.Empty(t, mgr.List(), "down removes the service that was started")
+}

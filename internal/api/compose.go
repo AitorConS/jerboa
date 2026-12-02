@@ -96,14 +96,18 @@ type ComposeEvent struct {
 	Message string `json:"message,omitempty"`
 }
 
-// ComposeResult is the answer to Compose.Up and Compose.Down.
+// ComposeResult is the answer to Compose.Up and Compose.Down. A call that
+// failed before it changed anything is an RPC error; one that failed after
+// some steps answers with the steps it took and Error set, so the client can
+// show both. A result with Error set is a failed call.
 type ComposeResult struct {
 	Events []ComposeEvent `json:"events"`
+	Error  string         `json:"error,omitempty"`
 }
 
 // ComposeUp brings a compose project up. The daemon records the project as it
 // goes, so after a failure ComposeGet shows what was started and ComposeDown
-// takes it down.
+// takes it down. Check the result's Error as well as the error returned.
 func (c *Client) ComposeUp(ctx context.Context, p ComposeUpParams) (ComposeResult, error) {
 	var r ComposeResult
 	err := c.call(ctx, "Compose.Up", p, &r)
@@ -112,7 +116,8 @@ func (c *Client) ComposeUp(ctx context.Context, p ComposeUpParams) (ComposeResul
 
 // ComposeDown stops and removes a project's VMs and networks, and with
 // Volumes its volumes. A project the daemon does not keep is a not-found
-// error (IsNotFound).
+// error (IsNotFound). Check the result's Error as well: what could not be
+// removed stays recorded for the next ComposeDown.
 func (c *Client) ComposeDown(ctx context.Context, p ComposeDownParams) (ComposeResult, error) {
 	var r ComposeResult
 	err := c.call(ctx, "Compose.Down", p, &r)
