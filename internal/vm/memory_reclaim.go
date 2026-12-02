@@ -3,11 +3,13 @@
 package vm
 
 import (
+	"context"
 	"log/slog"
 	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/AitorConS/jerboa/internal/childproc"
 )
@@ -64,25 +66,42 @@ func qemuBalloonArgs(qemuBin string) []string {
 	return []string{"-device", qemuBalloonDevice}
 }
 
+// qemuBalloonProbeTimeout bounds the capability probe, which runs on the VM
+// start path.
+const qemuBalloonProbeTimeout = 10 * time.Second
+
 // qemuFreePageReporting reports whether qemuBin's balloon device supports
-// free page reporting, asked once per daemon like the sandbox probe.
+// free page reporting. The answer QEMU gives is kept for the daemon's
+// lifetime; a probe that could not run (a timeout, a failed exec) is not, and
+// the next VM start asks again.
 var qemuFreePageReporting = func(qemuBin string) bool {
-	balloonProbe.Do(func() {
-		probe := exec.Command(qemuBin, "-device", "virtio-balloon-pci,help") //nolint:gosec,noctx // configured QEMU binary, short probe
-		probe.Env = childproc.Minimal()
-		out, err := probe.Output()
-		balloonProbeOK = parseQEMUBalloonHelp(string(out))
-		if err != nil || !balloonProbeOK {
-			slog.Warn("QEMU balloon device has no free page reporting; guests keep the memory they free", "qemu", qemuBin, "err", err)
-		}
-	})
-	return balloonProbeOK
+	balloonProbe.mu.Lock()
+	defer balloonProbe.mu.Unlock()
+	if balloonProbe.done {
+		return balloonProbe.ok
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), qemuBalloonProbeTimeout)
+	defer cancel()
+	probe := exec.CommandContext(ctx, qemuBin, "-device", "virtio-balloon-pci,help") //nolint:gosec // configured QEMU binary, short probe
+	probe.Env = childproc.Minimal()
+	out, err := probe.Output()
+	if err != nil {
+		slog.Warn("could not ask QEMU whether its balloon device has free page reporting; this VM keeps the memory it frees", "qemu", qemuBin, "err", err)
+		return false
+	}
+	balloonProbe.done = true
+	balloonProbe.ok = parseQEMUBalloonHelp(string(out))
+	if !balloonProbe.ok {
+		slog.Warn("QEMU balloon device has no free page reporting (QEMU before 5.1); guests keep the memory they free", "qemu", qemuBin)
+	}
+	return balloonProbe.ok
 }
 
-var (
-	balloonProbe   sync.Once
-	balloonProbeOK bool
-)
+var balloonProbe struct {
+	mu   sync.Mutex
+	done bool
+	ok   bool
+}
 
 // parseQEMUBalloonHelp reports whether the output of
 // "qemu -device virtio-balloon-pci,help" lists the free-page-reporting
