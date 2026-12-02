@@ -21,6 +21,9 @@ func TestConfigSetGetRoundTrip(t *testing.T) {
 		{"daemon.jerboad_path", "/opt/jerboa/bin/../bin/jerboad", "/opt/jerboa/bin/jerboad", "/opt/jerboa/bin/jerboad"},
 	} {
 		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.HasPrefix(tc.value, "/") {
+				t.Skip("a POSIX path is not absolute on Windows")
+			}
 			home := fdIsolate(t)
 			res := fdExec(t, "", "config", "set", tc.key, tc.value)
 			require.NoError(t, res.err)
