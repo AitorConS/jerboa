@@ -36,7 +36,7 @@ Which versions exist, and where:
   this release's kernel toolset. An image that carries its own kernel
   (standard layout, run by QEMU) gets it when rebuilt with that toolset. An
   older kernel leaves the device unused, and its VM keeps its peak memory as
-  before. (#PR)
+  before. (#359)
 
 ### Fixed
 
