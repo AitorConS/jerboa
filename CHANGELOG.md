@@ -26,6 +26,15 @@ Which versions exist, and where:
 
 ### Fixed
 
+- **A guest whose kernel fails now stops instead of hanging.** After a fatal
+  kernel error (an assertion, or memory running out) the kernel no longer
+  tries to sync its volumes, which could wait forever on a lock the failing
+  code held or fail again in a loop; it saves its log and exits with a
+  failure, and the volumes recover on the next boot as after a power loss.
+  Data the application had not synced is lost, as it already was when the
+  guest hung. Running out of room to track written blocks now fails the write
+  instead of the kernel.
+
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a

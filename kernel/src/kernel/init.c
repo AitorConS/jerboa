@@ -38,6 +38,11 @@ BSS_RO_AFTER_INIT u64 kas_kern_offset;
 BSS_RO_AFTER_INIT heap kas_heap;
 BSS_RO_AFTER_INIT static kernel_heaps init_heaps;
 
+/* Interned at boot: vm_exit() may follow a failure that holds the symbol lock. */
+BSS_RO_AFTER_INIT static struct {
+    symbol expected_exit_code, reboot_on_exit, idle_on_exit, debug_exit;
+} exit_syms;
+
 #define SHUTDOWN_COMPLETIONS_SIZE 8
 
 static u64 bootstrap_base;
@@ -750,6 +755,10 @@ void kernel_runtime_init(kernel_heaps kh)
     init_vectors(allocate_tagged_region(kh, tag_vector, pagesize, true), locked);
     init_strings(allocate_tagged_region(kh, tag_string, pagesize, true), locked);
     init_management(allocate_tagged_region(kh, tag_function_tuple, pagesize, true), locked);
+    exit_syms.expected_exit_code = sym(expected_exit_code);
+    exit_syms.reboot_on_exit = sym(reboot_on_exit);
+    exit_syms.idle_on_exit = sym(idle_on_exit);
+    exit_syms.debug_exit = sym(debug_exit);
 
     /* runtime and console init */
 #ifdef INIT_DEBUG
@@ -854,12 +863,16 @@ closure_function(3, 1, void, storage_shutdown,
     }
 }
 
-void __attribute__((noreturn)) kernel_shutdown(int status)
+static void __attribute__((noreturn)) shutdown(int status, boolean sync)
 {
-    boolean do_sync = !!root_fs;
+    boolean do_sync = sync && root_fs;
     heap locked = heap_locked(init_heaps);
-    status_handler completion = closure(locked, storage_shutdown, status, do_sync, do_sync);
+    status_handler completion = closure(locked, storage_shutdown, status, !!root_fs, do_sync);
+    if (completion == INVALID_ADDRESS)
+        vm_exit(status);
     merge m = allocate_merge(locked, completion);
+    if (m == INVALID_ADDRESS)
+        vm_exit(status);
     status_handler sh = apply_merge(m);
     shutdown_handler h;
 
@@ -879,6 +892,20 @@ void __attribute__((noreturn)) kernel_shutdown(int status)
         c->frame[FRAME_FULL] = false;
     }
     runloop();
+}
+
+void __attribute__((noreturn)) kernel_shutdown(int status)
+{
+    shutdown(status, true);
+}
+
+/* After a fatal error the kernel's state is not trusted: the failing code may
+ * hold a filesystem lock, or memory may have run out, and a sync could then
+ * block forever or fail again. Only the kernel log is saved; the volumes are
+ * left as a power loss would leave them, which their logs recover from. */
+void __attribute__((noreturn)) kernel_halt(int status)
+{
+    shutdown(status, false);
 }
 
 static boolean vm_exit_match(u8 exit_code, tuple config, symbol option, boolean match_on_t)
@@ -935,17 +962,17 @@ void vm_exit(u8 code)
 #endif
 
     tuple root = get_root_tuple();
-    if (vm_exit_match(code, root, sym(expected_exit_code), false))
+    if (vm_exit_match(code, root, exit_syms.expected_exit_code, false))
         code = 0;
     if (!(shutting_down & SHUTDOWN_POWER)) {
-        if (vm_exit_match(code, root, sym(reboot_on_exit), code != 0)) {
+        if (vm_exit_match(code, root, exit_syms.reboot_on_exit, code != 0)) {
             vm_reset();
-        } else if (vm_exit_match(code, root, sym(idle_on_exit), code == 0)) {
+        } else if (vm_exit_match(code, root, exit_syms.idle_on_exit, code == 0)) {
             send_ipi(TARGET_EXCLUSIVE_BROADCAST, shutdown_vector);
             machine_halt();
         }
     }
-    if (vm_halt && (!root || !get(root, sym(debug_exit)))) {
+    if (vm_halt && (!root || !get(root, exit_syms.debug_exit))) {
         apply(vm_halt, code);
         machine_halt();
     }

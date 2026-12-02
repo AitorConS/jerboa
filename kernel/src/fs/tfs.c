@@ -1415,6 +1415,10 @@ static struct tfs_pub *tfs_pub_entry(tfsfile f, extent ex)
         if (p->ex == ex)
             return p;
     }
+    /* A write into a sparse file can register an extent per block written:
+     * fail the write rather than the kernel when the vector cannot grow. */
+    if (!buffer_extend(fs->pubs, sizeof(p)))
+        return INVALID_ADDRESS;
     p = allocate(fs->fs.h, sizeof(*p));
     if (p == INVALID_ADDRESS)
         return p;

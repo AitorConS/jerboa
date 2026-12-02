@@ -50,7 +50,7 @@ void *mem_alloc(heap h, bytes size, u32 flags)
     } else if (flags & MEM_NOFAIL) {
         msg_err("Out of memory: cannot allocate %ld bytes", size);
         print_frame_trace_from_here();
-        kernel_shutdown(VM_EXIT_HALT);
+        kernel_halt(VM_EXIT_HALT);
     }
     return p;
 }
@@ -319,7 +319,19 @@ void halt_with_code(u8 code, sstring format, ...)
     vbprintf(b, format, &a);
     vend(a);
     buffer_print(b);
-    kernel_shutdown(code);
+    /* A second halt, or one during shutdown, comes from the shutdown itself:
+     * running it again would only fail again. Exit at once, without even the
+     * exit options of vm_exit(), whose lookups may need a lock the first
+     * failure holds. */
+    static u32 halting;
+    if (!compare_and_swap_32(&halting, 0, 1) || (shutting_down & SHUTDOWN_ONGOING)) {
+        if (vm_halt) {
+            apply(vm_halt, code);
+            machine_halt();
+        }
+        vm_shutdown(code);
+    }
+    kernel_halt(code);
 }
 
 void unix_shutdown(void);
