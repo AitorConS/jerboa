@@ -116,7 +116,8 @@ func TestComposeRPCsDisabledWithoutStore(t *testing.T) {
 	_, err := c.ComposeList(context.Background())
 	var rpc *api.RPCError
 	require.ErrorAs(t, err, &rpc)
-	require.Equal(t, -32601, rpc.Code)
+	require.Equal(t, -32000, rpc.Code, "the method exists; its store does not")
+	require.Contains(t, rpc.Message, "compose store is unavailable")
 }
 
 // An up that fails part-way answers with the steps it took and the error,

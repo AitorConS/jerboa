@@ -31,7 +31,9 @@ func composeRPCError(err error) *api.RPCError {
 
 func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawMessage) (any, *api.RPCError) {
 	if s.compose == nil {
-		return nil, &api.RPCError{Code: -32601, Message: "compose store disabled"}
+		// Not "method not found": clients read that as a daemon too old to
+		// have the method, and this one has it but could not open its store.
+		return nil, &api.RPCError{Code: -32000, Message: "the daemon's compose store is unavailable; see the jerboad log"}
 	}
 	invalid := func(err error) *api.RPCError {
 		return &api.RPCError{Code: -32602, Message: "invalid compose parameters: " + err.Error()}
