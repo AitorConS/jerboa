@@ -34,7 +34,7 @@ Which versions exist, and where:
   ports. A snapshot restores only on the Firecracker version, CPU and host
   kernel series it was taken on, and the error says which differs. VMs with
   volumes or with huge-page memory are refused. Snapshots are stored in
-  `~/.jerboa/snapshots` of the user `jerboad` runs as. (#PR)
+  `~/.jerboa/snapshots` of the user `jerboad` runs as. (#357)
 
 ### Fixed
 
