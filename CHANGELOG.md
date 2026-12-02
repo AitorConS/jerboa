@@ -35,7 +35,7 @@ Which versions exist, and where:
   host without nftables such a run fails with the `guest network isolation
   is not available` error until nftables is installed. VMs that publish no
   ports still get no network. `jerboa network rm default` removes the
-  network like any other. (#PRNUM)
+  network like any other. (#351)
 
 ### Fixed
 
