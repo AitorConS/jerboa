@@ -31,7 +31,7 @@ Which versions exist, and where:
   the Windows (WSL) root filesystem (`/root/.jerboa/tools/THIRD_PARTY_LICENSES`)
   now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
   in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
-  (#362)
+  The kernel files the Linux CLI downloads do not include them yet. (#362)
 
 ### Fixed
 
