@@ -112,7 +112,9 @@ Current model:
 Important constraints:
 
 - no SLIRP fallback
-- `-p` requires `--network`
+- `-p` (or ports baked into the image) without `--network` puts the VM on the
+  daemon's `default` network, created on first use; a VM that publishes no
+  ports gets no network
 - UDP mappings are forwarded by kernel NAT only; the userspace proxy skips them with a warning
 
 ### Desktop Agent

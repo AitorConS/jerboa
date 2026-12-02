@@ -311,7 +311,17 @@ jerboa logs <vm-id> -f
 
 ## Networking And Ports
 
-Port publishing is tied to managed networking. There is no SLIRP fallback.
+Publishing a port is one flag, as with `docker run`:
+
+```bash
+jerboa run myapp:latest -p 8080:80 --name web
+```
+
+On Linux and Windows the published port reaches the VM through a managed
+network. Without `--network`, the VM joins the `default` network, which the
+daemon creates the first time it is needed (see
+[The default network]({% link cli-reference.md %}#the-default-network)). Create
+a network of your own to keep a group of VMs together and apart from the rest:
 
 ```bash
 jerboa network create app
@@ -335,7 +345,8 @@ the host already has. If your LAN uses `192.168.77.0/24`, pick another private
 
 Important (Linux and Windows):
 
-- `-p/--port` requires `--network`
+- `-p/--port` without `--network` uses the `default` network; there is no
+  SLIRP fallback
 - TCP and UDP ports are published through kernel NAT (nftables), the default
   on Linux where it is available
 - On WSL2, with `jerboad --port-publish proxy`, or where kernel NAT is missing,
@@ -367,7 +378,8 @@ Guests on Linux are IPv4 only: a network's bridge has IPv6 and router
 advertisements turned off, and frames that are neither IPv4 nor ARP are
 dropped.
 
-VMs join only networks created with `jerboa network create`. On Linux the
+VMs join only networks created with `jerboa network create`, or the
+`default` network the daemon creates. On Linux the
 daemon installs nftables rules (tables `inet jerboa_guard` and
 `bridge jerboa_guard`) that keep guests away from the host's `127.0.0.1`, stop
 traffic routed between two Jerboa networks, let hosts outside reach guests only

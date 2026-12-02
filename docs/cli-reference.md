@@ -107,7 +107,7 @@ Key flags:
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
 | `-d, --detach` | Detached mode, default `true` |
-| `--network` | Managed network name |
+| `--network` | Managed network name. On Linux and Windows, a VM that publishes ports without one joins the [`default` network](#the-default-network) |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
@@ -129,7 +129,10 @@ Notes:
   through attach. On Spark, a nonzero guest exit is signaled through
   pvpanic and currently surfaces as a generic error (CLI status 1), not the
   guest's exact exit code.
-- Port publishing requires `--network` on Linux and Windows. On macOS, `-p` works without it.
+- On Linux and Windows, a published port reaches the VM through a managed
+  network: without `--network`, the VM joins the
+  [`default` network](#the-default-network). On macOS each VM has its own
+  userspace network, so `-p` needs no `--network` there.
 - Every VM on a managed network gets a guest IP: `--ip` pins it, otherwise the daemon's IPAM allocates the next free address from the network's subnet.
 - On Linux, how published ports reach the guest depends on `jerboad --port-publish`;
   see [Published ports on Linux](#published-ports-on-linux). TCP always works;
@@ -288,7 +291,7 @@ default):
 |---|---|
 | `memory` | Default VM memory (e.g. `512M`); applied unless `--memory` is given |
 | `cpus` | Default vCPU count; applied unless `--cpus` is given |
-| `ports` | `host:guest` publish maps; applied when the VM joins a network (`--network`) and no `-p` is given |
+| `ports` | `host:guest` publish maps; applied when no `-p` is given. On Linux and Windows a VM run without `--network` joins the [`default` network](#the-default-network) to publish them |
 
 `[[stages]]` defines multi-stage builds: each stage has its own `lang`,
 `entrypoint`, `args`, and `copy_from` (`stage`, `src`, `dst`) directives; the
@@ -585,6 +588,32 @@ Flags:
 ### `jerboa network ls`
 ### `jerboa network inspect <name>`
 ### `jerboa network rm <name>`
+
+### The default network
+
+On Linux and Windows (WSL2), a VM reaches its published ports through a
+managed network. `jerboa run -p 8080:80 app` without `--network`, and a run of
+an image with `[run] ports`, put the VM on a network called `default`, as
+Docker's default bridge does. The daemon creates it the first time a VM needs
+it, with a free /24 in 10.100.0.0/16 chosen like `network create` without
+`--subnet`, and reuses it afterwards. The daemon makes this choice, so it
+holds for every client of the daemon, not only the CLI.
+
+- It is an ordinary network: `network ls`, `inspect` and `rm` work on it, and
+  a removed one is created again by the next run that needs it. Create it
+  yourself first (`jerboa network create default --subnet ...`) to choose its
+  subnet.
+- VMs that publish no ports and name no network get no network at all, as
+  before: no outbound access and no neighbours.
+- The VMs on it can reach each other, as on any network. Give a VM its own
+  network (`--network`) to keep it apart from the others.
+- It is subject to the same guest isolation as every network: without
+  nftables, `jerboa run -p` fails with `guest network isolation is not
+  available` and says what to install.
+- A compose stack does not use it: the implicit `default` network of a
+  compose file is created per stack, under a name scoped to the stack.
+- On macOS every VM has its own userspace network, so the daemon creates no
+  `default` network there.
 
 ### `jerboa dns resolve <name>`
 ### `jerboa dns resolve-all <name>`

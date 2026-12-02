@@ -48,7 +48,7 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 ## Important Runtime Constraints
 
 - Native VM execution supports Linux and macOS Apple Silicon (preview).
-- Port publishing requires a managed network (`--network`).
+- Published ports reach a VM through a managed network; without `--network`, Linux puts a VM that publishes ports on the `default` network.
 - TCP publishing works today through a userspace forwarder.
 - UDP port mappings parse and persist, but the current forwarder skips them with a warning.
 - Native macOS uses Spark (the Hypervisor.framework fork of Firecracker) or QEMU; Windows uses WSL2.

@@ -24,6 +24,19 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **`jerboa run -p 8080:80 app` works on Linux and Windows without
+  `--network`**, as `docker run -p` does. A VM that publishes ports, with
+  `-p` or with ports baked into its image, and names no network joins the
+  `default` network, which the daemon creates the first time it is needed
+  with a free subnet. Images with `[run] ports` used to run without a
+  network and leave their ports unpublished; they now publish them, so on a
+  host without nftables such a run fails with the `guest network isolation
+  is not available` error until nftables is installed. VMs that publish no
+  ports still get no network. `jerboa network rm default` removes the
+  network like any other. (#PRNUM)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables

@@ -29,3 +29,10 @@ const NativeMTU = 9000
 // through userspace proxies (published ports) or local services (DNS), so
 // the host's own interfaces keep their MTU.
 const BridgeMTU = 9000
+
+// DefaultNetwork is the network the daemon puts a VM on when it publishes
+// ports without naming a network, as Docker's default bridge. The daemon
+// creates it on first use with a subnet no other network or host route
+// holds. Compose projects never use it unless a compose file names it as an
+// external network: their implicit "default" is scoped to the project.
+const DefaultNetwork = "default"

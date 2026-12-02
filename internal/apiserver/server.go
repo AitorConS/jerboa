@@ -24,6 +24,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
+	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
@@ -728,6 +729,30 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, rerr
 	}
 
+	// Ports baked into the image ([run] in unikernel.toml) publish when the
+	// client asked for none. An image cannot choose their bind address.
+	var bakedPorts []vm.PortMap
+	if m := resolvedManifest; m != nil && len(p.PortMaps) == 0 && len(m.Config.Ports) > 0 {
+		if specs, perr := bakedPortMaps(m.Config.Ports); perr == nil {
+			bakedPorts = portMapsFromSpec(specs)
+		}
+	}
+	// A published port is forwarded to the guest's address on a network.
+	// Where a VM has no network of its own (Linux and WSL; on macOS every VM
+	// gets its own userspace network), one that publishes ports without
+	// naming a network joins the default network, created on first use.
+	// VMs that publish nothing stay without a network, as they always have:
+	// giving each of them outbound access and a neighbour on a shared bridge
+	// is not something a run without --network should do silently.
+	joinedDefault := false
+	if p.NetworkName == "" && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
+		if rerr := s.ensureDefaultNetwork(); rerr != nil {
+			return nil, rerr
+		}
+		p.NetworkName = netconst.DefaultNetwork
+		joinedDefault = true
+	}
+
 	// The daemon owns each reservation until creation succeeds, rolling it back on failure.
 	assignedIP := ""
 	if p.NetworkName != "" {
@@ -770,13 +795,11 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		if cpus == 0 {
 			cpus = m.Config.CPUs
 		}
-		// Baked ports only publish when the VM joins a network; without one
-		// there is nothing to forward through, so leave them inert.
-		if len(portMaps) == 0 && (p.NetworkName != "" || runtime.GOOS == "darwin") && len(m.Config.Ports) > 0 {
-			if specs, perr := bakedPortMaps(m.Config.Ports); perr == nil {
-				portMaps = portMapsFromSpec(specs)
-			}
-		}
+	}
+	// Baked ports publish through the network the VM joined above (on macOS,
+	// through its own).
+	if len(portMaps) == 0 {
+		portMaps = bakedPorts
 	}
 	// Final fallback when neither a flag nor a manifest default supplied a value
 	// (e.g. file-path runs, which have no manifest). The VM manager requires a
@@ -854,7 +877,12 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 			}
 		}
 		s.recordVMError()
-		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
+		msg := err.Error()
+		if joinedDefault {
+			// The user named no network: say where the one that failed came from.
+			msg += fmt.Sprintf(" (the VM publishes ports, so it joined the %q network)", netconst.DefaultNetwork)
+		}
+		return nil, &api.RPCError{Code: -32000, Message: msg}
 	}
 	if s.collectors != nil {
 		s.collectors.VMStartsTotal.Inc()
@@ -1464,6 +1492,31 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 		default:
 		}
 	}
+}
+
+// portsJoinDefaultNetwork is whether a VM that publishes ports without naming
+// a network joins netconst.DefaultNetwork. macOS needs no network to publish
+// ports. A variable so tests on macOS can exercise the Linux behaviour.
+var portsJoinDefaultNetwork = runtime.GOOS != "darwin"
+
+// ensureDefaultNetwork creates the default network when it does not exist.
+// It is created like any other network (jerboa network create default), so
+// it is listed, inspected and removed like one, and a removed one is created
+// again by the next run that needs it.
+func (s *Server) ensureDefaultNetwork() *api.RPCError {
+	if s.netStore == nil {
+		return &api.RPCError{Code: -32000, Message: "publishing ports needs a network, and this daemon has no network store"}
+	}
+	n, created, err := s.netStore.Ensure(netconst.DefaultNetwork, "bridge")
+	if err != nil {
+		return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+			"publishing ports without --network uses the %q network, which cannot be used: %v. Pass --network <name>, or, if the network is damaged, remove it with 'jerboa network rm %s' and the next run creates it again",
+			netconst.DefaultNetwork, err, netconst.DefaultNetwork)}
+	}
+	if created {
+		slog.Info("created the default network for VMs that publish ports without one", "network", n.Name, "subnet", n.Subnet, "bridge", n.Bridge)
+	}
+	return nil
 }
 
 func (s *Server) handleNetworkCreate(params json.RawMessage) (any, *api.RPCError) {
