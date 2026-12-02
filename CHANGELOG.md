@@ -24,6 +24,18 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **`jerboa snapshot` works on Linux with Firecracker**, with the same
+  commands, store, quotas and crash recovery as on macOS: `jerboa snapshot
+  create web warm` pauses a VM on a named network, captures its memory,
+  device state and root disk, and resumes it; `jerboa snapshot restore web
+  warm` resumes the stopped VM in place, with its IP, name and published
+  ports. A snapshot restores only on the Firecracker version, CPU and host
+  kernel series it was taken on, and the error says which differs. VMs with
+  volumes or with huge-page memory are refused. Snapshots are stored in
+  `~/.jerboa/snapshots` of the user `jerboad` runs as. (#PR)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables

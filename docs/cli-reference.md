@@ -61,7 +61,8 @@ origin. Manifests from it must still carry the release signature.
 
 ### `jerboa snapshot`
 
-Local macOS Spark snapshots on named networks:
+In-place snapshots of VMs on named networks, with Firecracker on Linux and
+Spark on macOS:
 
 ```sh
 jerboa snapshot create <vm> <name>
@@ -73,9 +74,10 @@ jerboa snapshot rm <name>
 
 Creation pauses and resumes a running VM. Restore requires the same VM to be
 stopped and resumes its captured memory and ephemeral root disk in place.
-VMs with volumes and the default slirp network are rejected. Existing TCP
-connections do not survive; snapshots are not portable backups. See
-[macOS snapshots]({% link macos-snapshots.md %}) for quotas, compatibility and recovery.
+VMs with volumes or without a named network are rejected. Existing TCP
+connections do not survive; snapshots are not portable backups and restore
+only on the host, VMM version and CPU they were taken on. See
+[VM snapshots]({% link snapshots.md %}) for quotas, compatibility and recovery.
 
 ### `jerboa run <image>`
 
@@ -948,7 +950,7 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--spark-bin` | macOS: Spark binary path (only with `--hypervisor=spark`) |
 | `--spark-kernel` | macOS: ARM64 ELF kernel path (default `tools/kernel.img`) |
 | `--spark-security` | macOS: a JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark) |
-| `--snapshot-dir` | macOS Spark: the private snapshot store |
+| `--snapshot-dir` | The private snapshot store (Firecracker on Linux, Spark on macOS) |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--port-publish` | Linux: how published ports reach guests: `auto` (default), `nat`, `nat-lan` or `proxy`. See [Published ports on Linux](#published-ports-on-linux) |
@@ -1037,7 +1039,7 @@ Root commands currently exposed by the built CLI:
 - `rmi`
 - `run`
 - `sign`
-- `snapshot` (works on macOS with Spark)
+- `snapshot` (works with Firecracker on Linux and Spark on macOS)
 - `stats`
 - `status`
 - `stop`
