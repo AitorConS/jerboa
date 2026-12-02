@@ -40,7 +40,7 @@ Which versions exist, and where:
   inaccessible, `utime*()` and `setxattr()` fail with `EROFS` on a read-only
   root, lwIP no longer zeroes a failed allocation, and on x86 the relocated
   `.got` is read-only after boot. Images pick these up with the next kernel
-  toolset. (#PR)
+  toolset. (#363)
 
 ## [0.63.0] - 2026-11-22
 
