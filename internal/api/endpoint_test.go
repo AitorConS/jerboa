@@ -85,7 +85,7 @@ func TestValidateEndpoint(t *testing.T) {
 			t.Errorf("ValidateEndpoint(%q) = %v, want nil", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "unix://", "tcp://", "tcp://127.0.0.1", "tcp://127.0.0.1:", "http://127.0.0.1:80"} {
+	for _, bad := range []string{"", "unix://", "tcp://", "tcp://127.0.0.1", "tcp://127.0.0.1:", "tcp://127.0.0.1:0", "tcp://127.0.0.1:99999", "tcp://host:abc", "http://127.0.0.1:80"} {
 		if err := ValidateEndpoint(bad); err == nil {
 			t.Errorf("ValidateEndpoint(%q) = nil, want an error", bad)
 		}

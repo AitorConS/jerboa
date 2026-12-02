@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -49,8 +50,12 @@ func ValidateEndpoint(endpoint string) error {
 		return err
 	}
 	if network == "tcp" {
-		if _, port, err := net.SplitHostPort(address); err != nil || port == "" {
+		_, port, err := net.SplitHostPort(address)
+		if err != nil || port == "" {
 			return fmt.Errorf("api: tcp endpoint %q needs a host:port address", endpoint)
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("api: tcp endpoint %q: port must be 1-65535", endpoint)
 		}
 	}
 	return nil
