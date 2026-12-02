@@ -705,8 +705,13 @@ including stopped VMs. Remove those VMs first.
 ### `jerboa compose down <file>`
 ### `jerboa compose ps <file>`
 ### `jerboa compose logs <file> <service>`
+### `jerboa compose ls`
 
 Current behavior to know:
+
+- the daemon runs the stack and keeps its state; the CLI sends it the compose
+  file and prints the steps it took. `compose ls` lists every stack the daemon
+  keeps (`--output json` for the full description)
 
 - top-level volumes are auto-created on `compose up`
 - declared networks are auto-created on `compose up`
@@ -715,10 +720,14 @@ Current behavior to know:
 - `compose down --volumes` additionally removes volumes created by that stack
 - `compose down --force` sends SIGKILL at once instead of stopping the
   services gracefully, as `jerboa stop --force` does
-- each compose file has its own state, identified by its canonical path and
-  kept under `~/.jerboa/compose`; a state file found next to the compose file is
-  used only if it passes the checks in [compose.md](compose.md)
-- partial deployments retain state for cleanup; repeated `compose down` is safe
+- each compose file is its own stack, identified by its canonical path; the
+  daemon keeps its state in `~/.jerboa/compose-projects` of the user running
+  `jerboad`. State an earlier CLI kept on the client is handed to the daemon by
+  the first compose command for that file if it passes the checks in
+  [compose.md](compose.md)
+- partial deployments retain state for cleanup; repeated `compose down` is
+  safe, and `down` of a stack that is not up does nothing
+- one `up` or `down` per stack runs at a time; another is refused as in progress
 - `compose logs` is snapshot-only; there is no follow mode today
 - `compose logs` removes terminal control sequences from guest output, as
   `jerboa logs` does; `--raw` prints it unfiltered

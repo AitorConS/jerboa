@@ -51,7 +51,7 @@ Responsibilities:
 - manage image builds
 - manage image storage
 - manage VM lifecycle
-- manage networks, volumes, snapshots and cluster membership
+- manage networks, volumes, snapshots, compose projects and cluster membership
 - expose observability endpoints
 
 ### VM Layer
@@ -133,10 +133,16 @@ own — it dials the same daemon endpoint and rendezvous file as the CLI.
 
 Path: `internal/compose/`
 
-The compose package only parses and orders stack definitions. The CLI command
-layer drives the orchestration: it creates the project's volumes and networks
-and runs its services through daemon RPCs (`Volume.*`, `Network.*`, `VM.*`),
-and records what it created in a client-side compose state file.
+The compose package parses and orders stack definitions, and holds the
+daemon's compose project store and orchestrator. The daemon runs compose:
+`Compose.Up` takes the compose file's content, its directory and a project
+identifier from the client, creates the project's volumes and networks and runs
+its services through the same handlers as `Volume.*`, `Network.*` and `VM.*`,
+and records each step in the project store. `Compose.Down`, `Compose.Get` and
+`Compose.List` take projects down and describe them, and `Compose.Import` takes
+over the state an earlier CLI kept on the client. The CLI is a thin client: it
+parses the file only to refuse a wrong one early, and prints what the daemon
+reports.
 
 ### Windows Support
 
@@ -194,8 +200,8 @@ runs on (on Windows, the Windows side):
 - WSL daemon rendezvous file (`daemon.json`)
 - registry credentials (`credentials.json`)
 - package caches and the cached `jerboa` package index
-- compose state, one file per project under `compose/` (earlier versions kept
-  it beside the compose file, and it is taken over from there)
+- compose state of earlier versions (`compose/`, or beside the compose file),
+  read only to hand it to the daemon and then removed
 - the legacy volume store (`volumes/`) of versions that created volumes on the
   client. Nothing uses it any more except `jerboa volume migrate`, which copies
   a volume from it into the daemon's store
@@ -207,6 +213,7 @@ Windows, inside the WSL distro):
 - VM registry
 - network store and address leases
 - volume store (`volumes/`, beside the image store)
+- compose project store (`compose-projects/`, one file per project)
 - snapshot store (macOS with Spark)
 
 VM persistence backends:

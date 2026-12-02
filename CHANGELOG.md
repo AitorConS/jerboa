@@ -26,10 +26,27 @@ Which versions exist, and where:
 
 ### Changed
 
+- **The daemon now runs compose stacks and keeps their state**, instead of
+  the CLI. `compose up` sends the compose file to `jerboad`, which creates the
+  volumes and networks, starts the services and records each step under its
+  own `~/.jerboa/compose-projects`; `down`, `ps` and `logs` ask it. Any client
+  now sees the same stacks, including the CLI on the Windows side of a WSL
+  daemon. A stack the previous version brought up is handed to the daemon by
+  the first compose command for its file, and the client's state file is then
+  removed; nothing has to be restarted. Upgrade the CLI and the daemon
+  together: a daemon older than the CLI is reported, and the state is kept.
+  Before downgrading, take stacks down with `compose down`: an older CLI no
+  longer finds their state. `compose down` of a stack that is not up still
+  does nothing, but now needs the daemon to say so. (#360)
 - **`jerboad` refuses an ELF binary given as an image file**, from any
   client: Jerboa Desktop and other API clients now get the error `jerboa run`
   already gave, which says to build the binary with `jerboa build` first.
   (#353)
+
+### Added
+
+- **`jerboa compose ls`** lists every stack the daemon keeps, by compose file,
+  with how many of its services are running. (#360)
 
 ### Fixed
 

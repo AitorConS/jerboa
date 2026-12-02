@@ -192,7 +192,9 @@ step "4b. the compose project is still managed"
 [ "$(jq -r '.[] | select(.service == "api") | .id' "${work}/compose-ps.json")" = "${api_id}" ] || fail "compose ps lost the api service"
 [ "$(jq -r '.[] | select(.service == "api") | .state' "${work}/compose-ps.json")" = stopped ] || fail "compose ps does not see api stopped"
 if ls /srv/app/.jerboa-compose-*.json >/dev/null 2>&1; then fail "the compose state is still next to the compose file"; fi
-ls /root/.jerboa/compose/*.json >/dev/null || fail "the compose state was not moved to ~/.jerboa/compose"
+if ls /root/.jerboa/compose/*.json >/dev/null 2>&1; then fail "the client still keeps compose state the daemon took over"; fi
+# The installed daemon runs with HOME=/var/lib/jerboa.
+ls /var/lib/jerboa/.jerboa/compose-projects/*.json >/dev/null || fail "the daemon does not keep the compose project"
 (cd /srv/app && jerboa compose down compose.yaml)
 if jerboa inspect api >/dev/null 2>&1; then fail "compose down left the api VM"; fi
 # The volume outlives a down without --volumes, and the next up reuses it.
