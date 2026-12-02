@@ -833,7 +833,7 @@ key. Keys of the `[daemon]` table may be given without `daemon.`
 | `daemon.endpoint` | The daemon the CLI dials: `unix:///path/to.sock`, a bare socket path, or `tcp://host:port`. `JERBOA_HOST` and `--host` override it |
 | `daemon.token` | The token the CLI authenticates with, and gives a daemon it starts. `JERBOA_AUTH_TOKEN` overrides it. Secret |
 | `daemon.jerboad_path` | macOS: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
-| `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090` (the host may be empty: `:9090`) |
+| `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090`. An empty host (`:9090`) listens on every interface, where other hosts can try the token |
 | `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
 | `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
 | `daemon.log_format` | `text` or `json` |

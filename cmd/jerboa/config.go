@@ -174,7 +174,7 @@ func parseHostPort(name string) func(string) (string, error) {
 	return func(v string) (string, error) {
 		_, port, err := net.SplitHostPort(v)
 		if err != nil {
-			return "", fmt.Errorf("%s must be host:port (the host may be empty, as in :9090), got %q", name, v)
+			return "", fmt.Errorf("%s must be host:port, e.g. 127.0.0.1:9090 (an empty host, as in :9090, listens on every interface), got %q", name, v)
 		}
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 			return "", fmt.Errorf("%s: port must be 1-65535, got %q", name, port)
@@ -264,6 +264,9 @@ flags.`,
 			// enabling them here creates it as `jerboa daemon start` would.
 			if key.name == "daemon.metrics_addr" || key.name == "daemon.ui_addr" {
 				ensureObservabilityToken(cfg)
+				if cfg.Daemon.ObservabilityToken == "" {
+					return fmt.Errorf("%s: could not generate the observability token it needs; nothing was changed", key.name)
+				}
 			}
 			if err := config.Save(cfgPath, cfg); err != nil {
 				return err
