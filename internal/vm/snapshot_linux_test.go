@@ -459,6 +459,9 @@ func TestLinuxSnapshotRestoreFailureAtEachStep(t *testing.T) {
 	for name, inject := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newFCSnapEnv(t, nil)
+			// Published ports are part of the snapshot's identity, so the VM
+			// has them from the capture on.
+			e.v.Cfg.PortMaps = []PortMap{{HostPort: 18080, GuestPort: 8080, Protocol: "tcp"}}
 			e.create(t, "snap")
 			e.stop(t)
 			inject(e)

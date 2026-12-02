@@ -229,6 +229,9 @@ aliases and publications from the VM's own configuration.
 - No volumes, no VMs without a named network, no cross-VM clone, no change of
   network or IP.
 - Established TCP connections are lost across stop/restore.
+- Every restore of the same snapshot resumes the same memory, including the
+  guest's random-number generator state and any keys or tokens it holds.
+  Do not rely on the guest to produce unique secrets after a restore.
 - The guest is paused for the whole capture, and services do not answer
   during it. Jerboa does not adjust guest time. Guest clock behaviour across
   pause, capture and restore was not measured by the Jerboa acceptance.
