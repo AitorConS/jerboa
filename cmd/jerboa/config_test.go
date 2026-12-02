@@ -84,7 +84,8 @@ func TestConfigSecretsStayPrivate(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 
 			res = fdExec(t, "", "config", "set", key)
-			fdRequireCleanFailure(t, res, "standard input is empty")
+			fdRequireCleanFailure(t, res, "standard input is empty", "| jerboa config set "+key+" -")
+			assert.NotContains(t, res.err.Error(), "jerboa login")
 
 			res = fdExec(t, "with space\n", "config", "set", key, "-")
 			fdRequireCleanFailure(t, res, "spaces")
@@ -158,4 +159,38 @@ func TestConfigUnsetAndList(t *testing.T) {
 	res = fdExec(t, "", "config", "get", "daemon.endpoint")
 	require.NoError(t, res.err)
 	assert.Equal(t, "\n", res.stdout)
+}
+
+// Only enabling metrics or the dashboard creates the observability token:
+// setting another key leaves a hand-edited file as it is.
+func TestConfigSetOtherKeysDoNotCreateTheObservabilityToken(t *testing.T) {
+	home := fdIsolate(t)
+	lfWrite(t, lfConfigPath(home), "[daemon]\nmetrics_addr = \"127.0.0.1:9090\"\n")
+	res := fdExec(t, "", "config", "set", "hypervisor", "qemu")
+	require.NoError(t, res.err)
+	assert.Empty(t, res.stderr)
+	cfg, err := config.Load(lfConfigPath(home))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Daemon.ObservabilityToken)
+}
+
+// The observability token cannot be removed while metrics or the dashboard
+// need it: the daemon would refuse to start.
+func TestConfigUnsetObservabilityTokenWhileItIsNeeded(t *testing.T) {
+	home := fdIsolate(t)
+	original := "[daemon]\nui_addr = \"127.0.0.1:8080\"\nobservability_token = \"0123456789abcdef0123456789abcdef\"\n"
+	path := lfWrite(t, lfConfigPath(home), original)
+
+	res := fdExec(t, "", "config", "unset", "observability_token")
+	fdRequireCleanFailure(t, res, "daemon.ui_addr")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(data))
+
+	require.NoError(t, fdExec(t, "", "config", "unset", "ui_addr").err)
+	require.NoError(t, fdExec(t, "", "config", "unset", "observability_token").err)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Daemon.UIAddr)
+	assert.Empty(t, cfg.Daemon.ObservabilityToken)
 }

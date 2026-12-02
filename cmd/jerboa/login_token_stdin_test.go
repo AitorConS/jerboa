@@ -49,7 +49,7 @@ func TestLoginTokenStdinRefusesNoToken(t *testing.T) {
 	}
 	// Larger than a pipe's buffer, so it is read directly rather than
 	// through the command's standard input.
-	_, err := readTokenLine(strings.NewReader(strings.Repeat("x", maxTokenLine+10) + "\n"))
+	_, err := readTokenLine(strings.NewReader(strings.Repeat("x", maxTokenLine+10)+"\n"), "jerboa login --token-stdin")
 	require.Error(t, err, "a line longer than any token")
 }
 

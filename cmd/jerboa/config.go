@@ -239,7 +239,7 @@ flags.`,
 			var value string
 			switch {
 			case key.secret && (len(args) == 1 || args[1] == "-"):
-				if value, err = readTokenLine(cmd.InOrStdin()); err != nil {
+				if value, err = readTokenLine(cmd.InOrStdin(), "jerboa config set "+key.name+" -"); err != nil {
 					return fmt.Errorf("%s: %w", key.name, err)
 				}
 			case key.secret:
@@ -262,7 +262,9 @@ flags.`,
 			*key.field(cfg) = stored
 			// Metrics and the dashboard refuse to start without a token, so
 			// enabling them here creates it as `jerboa daemon start` would.
-			ensureObservabilityToken(cfg)
+			if key.name == "daemon.metrics_addr" || key.name == "daemon.ui_addr" {
+				ensureObservabilityToken(cfg)
+			}
 			if err := config.Save(cfgPath, cfg); err != nil {
 				return err
 			}
@@ -314,6 +316,11 @@ func newConfigUnsetCmd() *cobra.Command {
 			if *key.field(cfg) == "" {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s is not set\n", key.name)
 				return nil
+			}
+			// The daemon refuses to serve metrics or the dashboard without
+			// it, so it goes only with them.
+			if key.name == "daemon.observability_token" && (cfg.Daemon.MetricsAddr != "" || cfg.Daemon.UIAddr != "") {
+				return fmt.Errorf("daemon.observability_token is needed while daemon.metrics_addr or daemon.ui_addr is set: unset those first, or replace the token with jerboa config set daemon.observability_token -")
 			}
 			*key.field(cfg) = ""
 			if err := config.Save(cfgPath, cfg); err != nil {

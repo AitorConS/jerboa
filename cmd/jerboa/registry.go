@@ -52,7 +52,7 @@ of the machine in the process list and stays in the shell history.`,
 			}
 			if tokenStdin {
 				var err error
-				if token, err = readTokenLine(cmd.InOrStdin()); err != nil {
+				if token, err = readTokenLine(cmd.InOrStdin(), "jerboa login --token-stdin"); err != nil {
 					return fmt.Errorf("login: --token-stdin: %w", err)
 				}
 			}
@@ -94,15 +94,16 @@ of the machine in the process list and stays in the shell history.`,
 const maxTokenLine = 64 << 10
 
 // readTokenLine reads one line from r, without its line ending and the
-// surrounding spaces, and fails if it is empty.
-func readTokenLine(r io.Reader) (string, error) {
+// surrounding spaces, and fails if it is empty. command is the command that
+// reads it, for the example in the error about empty input.
+func readTokenLine(r io.Reader, command string) (string, error) {
 	sc := bufio.NewScanner(io.LimitReader(r, maxTokenLine+1))
 	sc.Buffer(make([]byte, 0, 4096), maxTokenLine)
 	if !sc.Scan() {
 		if err := sc.Err(); err != nil {
 			return "", fmt.Errorf("read the token: %w", err)
 		}
-		return "", fmt.Errorf("standard input is empty: pipe the token in, e.g. printf '%%s\\n' \"$TOKEN\" | jerboa login --token-stdin")
+		return "", fmt.Errorf("standard input is empty: pipe the token in, e.g. printf '%%s\\n' \"$TOKEN\" | %s", command)
 	}
 	token := strings.TrimSpace(sc.Text())
 	if token == "" {

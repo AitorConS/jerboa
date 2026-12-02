@@ -837,7 +837,7 @@ key. Keys of the `[daemon]` table may be given without `daemon.`
 | `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
 | `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
 | `daemon.log_format` | `text` or `json` |
-| `daemon.observability_token` | The token that scraping metrics and opening the dashboard require. Generated when `metrics_addr` or `ui_addr` is set, here or with `jerboa daemon start`. Secret |
+| `daemon.observability_token` | The token that scraping metrics and opening the dashboard require. Generated when `metrics_addr` or `ui_addr` is set, here or with `jerboa daemon start`, and cannot be unset while either is. Secret |
 
 The two tokens are read from the first line of standard input, never from the
 command line, where other users and the shell history would see them. They are
