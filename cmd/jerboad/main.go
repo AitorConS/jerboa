@@ -331,6 +331,12 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 		vm.Manager
 		Store() vm.Store
 	}
+	// The kernel VMs boot comes from toolsDir, whose version marker
+	// Daemon.Version reports, unless it was named by path.
+	kernelDir := toolsDir
+	if hypervisor == hypervisorpkg.Firecracker && fcKernelPath != "" {
+		kernelDir = ""
+	}
 	if hypervisor == hypervisorpkg.Firecracker {
 		var kerr error
 		if runtime.GOOS == "darwin" && fcKernelPath == "" {
@@ -520,6 +526,7 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 	}
 	vmSrv.SetCollectors(collectors)
 	vmSrv.SetHypervisor(api.DaemonHypervisor{Name: hypervisorpkg.Public(hypervisor), Reason: hypervisorReason, FirecrackerAvailable: firecrackerAvailable})
+	vmSrv.SetKernelDir(kernelDir)
 
 	// Require a token on every connection when one is configured. A TCP
 	// endpoint without a token is reachable by any local process, so warn.
