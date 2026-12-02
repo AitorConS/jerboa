@@ -127,6 +127,7 @@ RUNTIME_TESTS=	\
 	netlink \
 	netsock \
 	pipe \
+	readonly \
 	readv \
 	sandbox \
 	sendfile \
