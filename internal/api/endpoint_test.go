@@ -78,3 +78,16 @@ func TestListenUnixSocketOwnerOnly(t *testing.T) {
 	}
 	_ = conn.Close()
 }
+
+func TestValidateEndpoint(t *testing.T) {
+	for _, ok := range []string{"unix:///var/run/jerboad.sock", "/var/run/jerboad.sock", "tcp://127.0.0.1:7890", "tcp://[::1]:7890", "tcp://jerboa.local:7890"} {
+		if err := ValidateEndpoint(ok); err != nil {
+			t.Errorf("ValidateEndpoint(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "unix://", "tcp://", "tcp://127.0.0.1", "tcp://127.0.0.1:", "tcp://127.0.0.1:0", "tcp://127.0.0.1:99999", "tcp://host:abc", "http://127.0.0.1:80"} {
+		if err := ValidateEndpoint(bad); err == nil {
+			t.Errorf("ValidateEndpoint(%q) = nil, want an error", bad)
+		}
+	}
+}
