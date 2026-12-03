@@ -276,6 +276,27 @@ class WorkflowContracts(unittest.TestCase):
   text=(ROOT/'.github/workflows/release.yml').read_text()
   boot=text.split('  kernel-test:',1)[1].split('  build-release:',1)[0]
   self.assertLess(boot.index('kvm-runner-guard.py check-installed'),boot.index('validate-kernel.py'))
+ def test_kvm_jobs_that_run_as_root_clean_the_runner(self):
+  # Processes started under sudo outlive a cancelled job: each job that
+  # starts some removes what an earlier run left before it does, and what
+  # its own left afterwards, whatever its other steps did.
+  cleanup='python3 scripts/release/kvm-runner-cleanup.py'
+  starters=('scripts/run-kvm-tests.sh','scripts/run-e2e.sh','scripts/nightly-image-bench.sh start')
+  seen=0
+  for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+   text=path.read_text()
+   for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
+    if 'self-hosted' not in job or not any(s in job for s in starters):continue
+    seen+=1
+    with self.subTest(workflow=path.name,job=job.split(':',1)[0]):
+     first=min(job.index(s) for s in starters if s in job)
+     last=max(job.rindex(s) for s in starters if s in job)
+     self.assertLess(job.index(cleanup+'\n'),first)
+     after=job.index(cleanup+' --after\n')
+     self.assertLess(last,after)
+     # Also when the job failed or was cancelled.
+     self.assertIn('if: always()\n      run: '+cleanup+' --after\n',job)
+  self.assertGreaterEqual(seen,5)
  def test_promotion_runs_from_a_checkout_that_holds_the_evidence(self):
   # promote reads docs/releases/<version>/native-macos.json from its own
   # checkout of main, never from the candidate.
