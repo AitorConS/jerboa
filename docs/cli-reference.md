@@ -727,14 +727,6 @@ Current behavior to know:
 
 ---
 
-## Cluster Commands
-
-### `jerboa node ls`
-
-Requires the daemon to run with `--cluster-addr`.
-
----
-
 ## Kernel Commands
 
 ### `jerboa kernel check`
@@ -964,17 +956,13 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
 | `--observability-token-file` | File (mode `0600`) with the read-only token for metrics and the dashboard (env: `JERBOA_OBSERVABILITY_TOKEN`). When metrics or the dashboard listen off loopback it must be at least 32 characters (`openssl rand -hex 32`), unless `--insecure` is passed |
 | `--trace-addr` | OTLP gRPC address for trace export (e.g. `localhost:4317`); empty disables tracing |
-| `--cluster-addr` | HTTP address for the cluster gossip endpoint (e.g. `:7946`); empty disables cluster. Requires a cluster token |
-| `--cluster-token-file` | File (mode `0600`) with the token shared by all cluster nodes (env: `JERBOA_CLUSTER_TOKEN`). It must be at least 32 characters (`openssl rand -hex 32`) |
-| `--insecure-cluster` | Serve gossip without a cluster token (unsafe) |
-| `--join` | Comma-separated seed node addresses to join (e.g. `192.0.2.2:7946,192.0.2.3:7946`) |
 
 Environment the daemon reads:
 
 | Variable | Effect |
 |---|---|
 | `JERBOA_AUTH_TOKEN` | The client auth token, instead of `--auth-token-file` |
-| `JERBOA_OBSERVABILITY_TOKEN`, `JERBOA_CLUSTER_TOKEN` | The tokens of the flags of the same names |
+| `JERBOA_OBSERVABILITY_TOKEN` | The token of the flag of the same name |
 | `JERBOA_DNS_UPSTREAM` | Resolver that guest questions for names the daemon does not own are forwarded to (default `1.1.1.1:53`). Set it empty to forward nothing |
 | `JERBOA_QEMU_SANDBOX=off` | Linux: run QEMU without its seccomp sandbox. By default QEMU runs with `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` when the binary supports it |
 | `JERBOA_ALLOW_UNGUARDED_NETWORK=1` | Linux: let VMs on networks start while the guest network guard (nftables) is not loaded. Without it such VMs fail to start until `nft` works. Guests then run without isolation: see [Network isolation]({% link getting-started.md %}#network-isolation-linux) |
@@ -1027,7 +1015,6 @@ Root commands currently exposed by the built CLI:
 - `logout`
 - `logs`
 - `network`
-- `node`
 - `pkg`
 - `ps`
 - `pull`

@@ -19,7 +19,7 @@ var credentialEnv = map[string]bool{
 
 // IsCredential reports whether the environment variable name holds one of
 // Jerboa's credentials: any JERBOA_ variable with TOKEN or SECRET in its name
-// (the daemon, cluster, observability, agent and registry tokens), the
+// (the daemon, observability, agent and registry tokens), the
 // release signing seed, and GitHub Actions' OIDC request token.
 func IsCredential(name string) bool {
 	n := strings.ToUpper(name)

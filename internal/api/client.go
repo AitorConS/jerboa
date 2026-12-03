@@ -434,15 +434,6 @@ func (c *Client) Stats(ctx context.Context, id string) (VMStatsResponse, error) 
 	return stats, nil
 }
 
-// NodeList returns cluster member information.
-func (c *Client) NodeList(ctx context.Context) (NodeListResponse, error) {
-	var resp NodeListResponse
-	if err := c.call(ctx, "Node.List", nil, &resp); err != nil {
-		return NodeListResponse{}, fmt.Errorf("client node list: %w", err)
-	}
-	return resp, nil
-}
-
 // DNSResolveAll resolves all DNS records matching a name (round-robin).
 func (c *Client) DNSResolveAll(ctx context.Context, name, network string) ([]DNSRecord, error) {
 	var recs []DNSRecord

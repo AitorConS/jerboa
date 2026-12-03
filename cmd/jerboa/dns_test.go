@@ -39,7 +39,7 @@ func TestDNSResolveAndList(t *testing.T) {
 // ambiguous. BUG-004 now refuses the second same-name run, so the ambiguous
 // condition can no longer be created through the daemon at all. Here we assert
 // that guarantee end-to-end; the resolver's own handling of an already-ambiguous
-// set of records is unit-tested in internal/scheduler (TestResolverResolveAmbiguous).
+// set of records is unit-tested in internal/vmdns (TestResolverResolveAmbiguous).
 func TestDNSResolveDuplicateNameRejected(t *testing.T) {
 	client, _ := startDaemon(t)
 

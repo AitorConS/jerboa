@@ -79,8 +79,7 @@ func run() int {
 		return 2
 	}
 	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd()))
-	clusterLister := staticClusterLister{}
-	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "smoke", clusterLister)
+	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "smoke")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "smoke setup failed (start api server): %v\n", err)
 		return 2
@@ -156,7 +155,6 @@ func run() int {
 	skip("dns resolve", "requires DNS records with assigned VM IPs")
 
 	addCmd(runUni, add, "dns list", "dns", "list")
-	addCmd(runUni, add, "node ls", "node", "ls")
 
 	composeFile := filepath.Join(baseDir, "compose.yml")
 	composeYAML := "version: \"1\"\nservices:\n  app:\n    image: hello:latest\n"
@@ -273,18 +271,4 @@ func trim(parts ...string) string {
 		return s[:220] + "..."
 	}
 	return s
-}
-
-type staticClusterLister struct{}
-
-func (staticClusterLister) Members() []apiserver.ClusterMember {
-	return []apiserver.ClusterMember{{
-		ID:       "smoke-node-1",
-		Addr:     "127.0.0.1:7946",
-		Status:   "alive",
-		VMCount:  0,
-		CPUCap:   0,
-		MemCap:   0,
-		LastSeen: time.Now(),
-	}}
 }

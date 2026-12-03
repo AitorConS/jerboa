@@ -139,7 +139,6 @@ func TestFaults_TokenFileProblemsStopStartup(t *testing.T) {
 	}
 	flags := []struct{ flag, env string }{
 		{"--auth-token-file", "JERBOA_AUTH_TOKEN"},
-		{"--cluster-token-file", "JERBOA_CLUSTER_TOKEN"},
 		{"--observability-token-file", "JERBOA_OBSERVABILITY_TOKEN"},
 	}
 	for _, f := range flags {
@@ -181,28 +180,18 @@ func TestFaults_AuxiliaryEndpointsNeedTokens(t *testing.T) {
 	requireRefused(t, validate(t, with("--ui-addr", "127.0.0.1:8080")...), "--ui-addr")
 	requireRefused(t, validate(t, with("--metrics-addr", ":9090")...), "--metrics-addr")
 	requireRefused(t, validate(t, with("--metrics-addr", "192.168.1.10:9090")...), "off loopback")
-	requireRefused(t, validate(t, with("--cluster-addr", ":7946")...), "cluster gossip")
-	// --insecure covers the API, metrics and the dashboard; gossip accepts
-	// members, and has its own switch.
-	requireRefused(t, validate(t, with("--cluster-addr", ":7946", "--insecure")...), "--insecure-cluster")
 
 	requirePassed(t, validate(t, with("--metrics-addr", "127.0.0.1:9090")...))
 	requirePassed(t, validate(t, with("--ui-addr", "127.0.0.1:8080", "--insecure")...))
-	requirePassed(t, validate(t, with("--cluster-addr", ":7946", "--insecure-cluster")...))
 
 	obs := secretFile(t, strongToken+"\n", 0o600)
 	requirePassed(t, validate(t, with("--ui-addr", ":8080", "--metrics-addr", ":9090", "--observability-token-file", obs)...))
-	cluster := secretFile(t, strongToken+"\n", 0o600)
-	requirePassed(t, validate(t, with("--cluster-addr", ":7946", "--cluster-token-file", cluster)...))
 }
 
-func TestFaults_ShortClusterAndObservabilityTokensAreRefused(t *testing.T) {
+func TestFaults_ShortObservabilityTokensAreRefused(t *testing.T) {
 	sock := []string{"--host", "unix:///tmp/never-bound.sock"}
 	with := func(args ...string) []string { return append(append([]string{}, sock...), args...) }
-	short := secretFile(t, "gossip-token\n", 0o600)
-	requireRefused(t, validate(t, with("--cluster-addr", ":7946", "--cluster-token-file", short)...), "cluster token is too short")
-	// A loopback-only cluster is still served on a port; no exemption.
-	requireRefused(t, validate(t, with("--cluster-addr", "127.0.0.1:7946", "--cluster-token-file", short)...), "cluster token is too short")
+	short := secretFile(t, "scrape-token\n", 0o600)
 	requireRefused(t, validate(t, with("--metrics-addr", ":9090", "--observability-token-file", short)...), "observability token is too short")
 	requirePassed(t, validate(t, with("--metrics-addr", "127.0.0.1:9090", "--observability-token-file", short)...))
 }
@@ -328,10 +317,24 @@ func TestFaults_TokenStrengthBoundary(t *testing.T) {
 	assert.Contains(t, err.Error(), "openssl rand -hex 32", "the refusal says how to make a good one")
 }
 
-func TestFaults_SplitCommaListDropsBlanks(t *testing.T) {
-	// --join is typed by hand: stray commas and spaces must not become seed
-	// addresses the daemon then tries to dial.
-	assert.Equal(t, []string{"10.0.0.2:7946", "10.0.0.3:7946"}, splitCommaList(" 10.0.0.2:7946, ,10.0.0.3:7946,, "))
-	assert.Empty(t, splitCommaList(""))
-	assert.Empty(t, splitCommaList(" , ,"))
+func TestFaults_RemovedClusterFlagsSayWhy(t *testing.T) {
+	// Cluster support was removed. A daemon started by a unit file that still
+	// passes one of its flags must fail and say so, not serve without it.
+	sock := []string{"--host", "unix:///tmp/never-bound.sock"}
+	for _, args := range [][]string{
+		{"--cluster-addr", ":7946"},
+		{"--cluster-addr=:7946"},
+		{"--cluster-token", "x"},
+		{"--cluster-token-file", "/nonexistent"},
+		{"--insecure-cluster"},
+		{"--join", "192.0.2.2:7946"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			err := validate(t, append(append([]string{}, sock...), args...)...)
+			requireRefused(t, err, "cluster support was removed")
+			assert.Contains(t, err.Error(), "unknown flag --")
+		})
+	}
+	// Any other unknown flag keeps cobra's own message.
+	requireRefused(t, validate(t, append(append([]string{}, sock...), "--no-such-flag")...), "unknown flag: --no-such-flag")
 }

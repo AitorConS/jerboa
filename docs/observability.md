@@ -114,32 +114,6 @@ Routes:
 - `/ui/api/vm/{id}/logs`
 - `/ui/api/vm/{id}/stats`
 
-## Cluster
-
-`--cluster-addr` serves the gossip endpoint that other nodes join. Every node
-needs the same token, from `--cluster-token-file` or `JERBOA_CLUSTER_TOKEN`; the
-daemon refuses to serve gossip without one unless you pass `--insecure-cluster`.
-The token must be at least 32 characters (`openssl rand -hex 32`), and an
-address that sends 10 wrong tokens gets `429` until it slows down to one try a
-second. Gossip is plain HTTP, so keep it on a private network.
-
-The token proves that a caller belongs to the cluster, not which node it is,
-so a node never lets a peer's claim rewrite another member's record. A known
-member's address does not change over gossip (a restarted node joins under a
-new ID), and a member is marked `left` only when it says so itself in a reply
-from its recorded address. No node takes another's word that a member is
-dead: each one declares a member dead when it has had no news of it, first-hand
-or relayed, for 30 seconds. A member marked dead comes back when it gossips
-again or a peer relays newer news of it; one that left does not.
-
-A node only sends gossip, including `--join` requests, to addresses that pass a
-fixed policy, checked again on every connection after DNS resolution:
-link-local (cloud metadata), unspecified and multicast addresses are refused,
-and so is loopback unless the node itself advertises a loopback address (as
-`--cluster-addr :7946` does, for a single-host cluster). Gossip requests never
-follow redirects and ignore `HTTP_PROXY`/`HTTPS_PROXY`. Gossip messages and
-replies are limited to 1 MiB and 1024 members.
-
 ## VM Stats
 
 CLI command:

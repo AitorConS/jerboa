@@ -99,7 +99,7 @@ On a release, `build-macos` in the candidate workflow builds the runtime and thi
 | Daemon crash recovery | Reconnects surviving QEMU processes to networks, published ports, probes and collectors |
 | Metrics / dashboard / tracing | Shared daemon implementation; managed launchd flags supported |
 | Firecracker | Available on macOS as [Spark]({% link macos-spark.md %}), a native fork; see its page for the supported scope |
-| Image registries, package stores, signing and cluster RPC | Shared implementation; Go test suite passes, external service deployments not retested here |
+| Image registries, package stores and signing | Shared implementation; Go test suite passes, external service deployments not retested here |
 
 ### Native alternatives and exact Linux semantics
 
