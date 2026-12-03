@@ -19,7 +19,7 @@ import (
 )
 
 // snapshotManager is implemented only by backends with snapshot support
-// (currently native macOS Firecracker/HVF); vm.Manager is not widened.
+// (Firecracker on Linux, Spark on macOS); vm.Manager is not widened.
 type snapshotManager interface {
 	SnapshotCreate(ctx context.Context, id, name string) (snapshot.Info, error)
 	SnapshotRestore(ctx context.Context, id, name string) error
@@ -31,7 +31,7 @@ type snapshotManager interface {
 func (s *Server) snapshots() (snapshotManager, *api.RPCError) {
 	sm, ok := s.mgr.(snapshotManager)
 	if !ok {
-		return nil, &api.RPCError{Code: -32000, Message: vm.ErrSnapshotUnsupported.Error() + ": snapshots require Spark, the macOS microVM backend"}
+		return nil, &api.RPCError{Code: -32000, Message: vm.ErrSnapshotUnsupported.Error() + ": snapshots require the Firecracker backend on Linux or Spark on macOS"}
 	}
 	return sm, nil
 }

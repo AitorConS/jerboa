@@ -883,12 +883,23 @@ curl http://127.0.0.1:8080
 
 ### `UNSUPPORTED_CAPABILITY` on `jerboa snapshot`
 
-Snapshots require the Spark engine, a VM on a named network (`--network`)
-and no volumes.
+Snapshots require Firecracker (Linux) or Spark (macOS), a VM on a named
+network (`--network`) and no volumes. On Linux a VM whose memory is backed by
+huge pages is refused too.
 
-**Fix**: switch to Spark, run the VM with `--network <name>` and without
-`-v`, then create the snapshot. Restore only works on the same VM, while it is
-stopped.
+**Fix**: use the Firecracker or Spark engine, run the VM with
+`--network <name>` and without `-v`, then create the snapshot. Restore only
+works on the same VM, while it is stopped.
+
+### Snapshot restore refused on this host (Linux)
+
+Firecracker restores a snapshot only on the software and hardware it was
+taken on. The error names what differs: the Firecracker version, the CPU
+vendor or a CPU feature, the host kernel series, or the directory of the VM
+disks (`jerboad --disk-dir`).
+
+**Fix**: restore on the host and setup that took the snapshot, or take a new
+snapshot. See [VM snapshots]({% link snapshots.md %}).
 
 ### `vm lifecycle operation in progress`
 

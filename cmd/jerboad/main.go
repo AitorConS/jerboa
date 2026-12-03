@@ -162,7 +162,7 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
-			if runtime.GOOS == "darwin" {
+			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 				fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			}
 			switch nativePeering {
@@ -207,7 +207,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
 		"directory holding the kernel build toolchain (mkfs, boot.img, kernel.img); empty downloads/caches under ~/.jerboa/tools")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
-		"private snapshot store (macOS with Spark only)")
+		"private snapshot store (Firecracker on Linux, Spark on macOS)")
 	root.Flags().IntVar(&snapshotCount, "snapshot-max-count", 16,
 		"maximum number of stored snapshots (0 disables the limit)")
 	root.Flags().Int64Var(&snapshotBytes, "snapshot-max-bytes", 32<<30,

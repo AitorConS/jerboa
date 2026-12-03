@@ -13,13 +13,14 @@ import (
 func newSnapshotCmd(socketPath *string, outputFmt *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "snapshot",
-		Short: "Create and restore in-place VM snapshots (macOS, Spark)",
-		Long: `Snapshots capture a running Firecracker/HVF VM attached to a named network
-(RAM, vCPU and device state and its ephemeral root disk) into the daemon's
-private store. Restore is in place: the same stopped VM resumes with its ID,
-MAC, IP, name, aliases and published ports under the daemon's current policy.
-VMs with volumes are rejected. Established TCP connections are not preserved,
-and snapshots are not portable across hosts, macOS builds or VMM builds.`,
+		Short: "Create and restore in-place VM snapshots (Firecracker, Spark)",
+		Long: `Snapshots capture a running VM attached to a named network (RAM, vCPU and
+device state and its ephemeral root disk) into the daemon's private store,
+with Firecracker on Linux and Spark on macOS. Restore is in place: the same
+stopped VM resumes with its ID, MAC, IP, name, aliases and published ports
+under the daemon's current policy. VMs with volumes are rejected. Established
+TCP connections are not preserved, and snapshots are not portable across
+hosts, CPUs, OS builds or VMM versions.`,
 	}
 	cmd.AddCommand(
 		newSnapshotCreateCmd(socketPath, outputFmt),

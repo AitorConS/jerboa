@@ -53,7 +53,7 @@ Docker imports, package provenance and Spark acceptance.
   - `jerboa run` pulls an image it does not have yet
 - **Manage**:
   - images and volumes
-  - in-place VM snapshots (macOS, Spark)
+  - in-place VM snapshots (Firecracker on Linux, Spark on macOS)
   - bridge networks with TAP-backed guest connectivity
   - internal DNS for service discovery
   - compose stacks
