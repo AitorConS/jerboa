@@ -31,6 +31,7 @@ cleanup() { rm -rf "${ctx}"; [ -n "${cid:-}" ] && docker rm -f "${cid}" >/dev/nu
 trap cleanup EXIT
 
 cp "${here}/Dockerfile" "${here}/wsl.conf" "${here}/load-kvm.sh" "${ctx}/"
+cp "${root}/LICENSE" "${root}/NOTICE" "${ctx}/"
 
 echo "==> building linux jerboad (${version})"
 # -trimpath/-s -w match the Makefile: symbols and DWARF are dead weight in the

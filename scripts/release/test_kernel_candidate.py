@@ -23,7 +23,7 @@ INVENTORY_FIELDS = {2: {
 
 
 class KernelCandidateTests(unittest.TestCase):
-    rootfs_licenses = True
+    rootfs_missing = None
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -189,9 +189,10 @@ class KernelCandidateTests(unittest.TestCase):
                 archive.add(Path('kernel-candidate') / filename, arcname='root/.jerboa/tools/' + name)
             data = b'daemon'; info = tarfile.TarInfo('usr/local/bin/jerboad'); info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
-            if self.rootfs_licenses:
-                data = b'licenses'; info = tarfile.TarInfo('root/.jerboa/tools/THIRD_PARTY_LICENSES'); info.size = len(data)
-                archive.addfile(info, io.BytesIO(data))
+            for path in c.ROOTFS_LICENSES:
+                if path != self.rootfs_missing:
+                    data = b'license'; info = tarfile.TarInfo(path); info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
         with patch.object(c, 'sign'), patch.object(c, 'run', return_value='jerboa v1.0.0\n'), patch.object(c, 'download') as download, \
                 patch.object(c, 'release_notes', return_value='### Fixed\n\n- A thing.\n') as notes:
             c.assemble()
@@ -379,10 +380,13 @@ class KernelCandidateTests(unittest.TestCase):
         with patch.object(c, 'verify_signature'), self.assertRaisesRegex(ValueError, 'candidate channel'):
             c.verify_candidate('candidate')
 
-    def test_rootfs_must_ship_kernel_license_texts(self):
-        self.rootfs_licenses = False
-        with self.assertRaisesRegex(ValueError, 'third-party license texts missing'):
-            self.assemble()
+    def test_rootfs_must_ship_license_texts(self):
+        for path in c.ROOTFS_LICENSES:
+            with self.subTest(path=path):
+                self.doCleanups(); self.setUp()
+                self.rootfs_missing = path
+                with self.assertRaisesRegex(ValueError, 'Distro license texts missing: ' + path):
+                    self.assemble()
 
     def test_rootfs_cannot_ship_another_kernel(self):
         _, manifest = self.assemble()

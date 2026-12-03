@@ -27,6 +27,16 @@ KERNEL_FILES = {'mkfs': 'mkfs-linux-amd64', 'dump': 'dump-linux-amd64',
 # Host tools published beside each newly built kernel, so a client can run the
 # mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel
 # component's own mkfs; the others come from their native build jobs.
+# License texts the WSL rootfs must carry next to what it redistributes
+# (distro/build.sh, distro/Dockerfile): the kernel's third-party code (lwIP,
+# ACPICA and others), jerboa's own license, Firecracker's, and the Ubuntu
+# packages' copyright files, of which base-files stands for all of them since
+# the same cleanup step keeps or deletes every one.
+ROOTFS_LICENSES = ('root/.jerboa/tools/THIRD_PARTY_LICENSES',
+                   'usr/local/share/doc/jerboa/LICENSE', 'usr/local/share/doc/jerboa/NOTICE',
+                   'usr/local/share/doc/firecracker/LICENSE', 'usr/local/share/doc/firecracker/NOTICE',
+                   'usr/local/share/doc/firecracker/THIRD-PARTY',
+                   'usr/share/doc/base-files/copyright')
 TOOLSET_MKFS = {'linux-arm64': Path('mkfs-linux-arm64') / 'mkfs',
                 'darwin-arm64': Path('mkfs-darwin-arm64') / 'mkfs'}
 
@@ -352,11 +362,10 @@ def verify_linux_versions(manifest, payload, expected):
                 shutil.copyfileobj(source, dest)
             if digest(target) != {'sha256': asset['sha256'], 'size': asset['size']}:
                 raise ValueError('Distro kernel differs from tested toolset: ' + name)
-        # The kernel contains lwIP, ACPICA and other third-party code whose
-        # licenses require their texts next to the binaries (distro/build.sh).
-        licenses = [m for m in archive.getmembers() if m.name.removeprefix('./') == 'root/.jerboa/tools/THIRD_PARTY_LICENSES']
-        if len(licenses) != 1 or not licenses[0].isfile() or licenses[0].size == 0:
-            raise ValueError('Distro kernel third-party license texts missing: root/.jerboa/tools/THIRD_PARTY_LICENSES')
+        for path in ROOTFS_LICENSES:
+            licenses = [m for m in archive.getmembers() if m.name.removeprefix('./') == path]
+            if len(licenses) != 1 or not licenses[0].isfile() or licenses[0].size == 0:
+                raise ValueError('Distro license texts missing: ' + path)
         members = [m for m in archive.getmembers() if m.name.lstrip('./') == 'usr/local/bin/jerboad']
         if len(members) != 1 or not members[0].isfile():
             raise ValueError('Distro daemon missing, duplicated or non-regular')
