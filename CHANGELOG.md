@@ -24,6 +24,13 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
+
 ### Fixed
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
