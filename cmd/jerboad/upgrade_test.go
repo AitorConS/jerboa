@@ -405,7 +405,8 @@ func readComposeState(t *testing.T, path string) upgradetest.ComposeState {
 }
 
 // newComposeStateFiles lists the state files in ~/.jerboa/compose, where
-// the client kept them from 0.60.0 until the daemon took them over.
+// the client kept them from 0.60.0 until the daemon took them over, and
+// where it now keeps a copy of the daemon's.
 func newComposeStateFiles(t *testing.T, f *upgradetest.Fixture) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(f.Data(), "compose", "*.json"))
@@ -421,19 +422,35 @@ func daemonComposeFiles(t *testing.T, f *upgradetest.Fixture) []string {
 	return files
 }
 
-// assertDaemonHoldsCompose checks that the daemon, and nothing on the client,
-// now keeps the project's state, whole and private.
+// assertDaemonHoldsCompose checks that the daemon now keeps the project's
+// state, whole and private, and that the client keeps only a marked copy of
+// it in ~/.jerboa/compose, where the released version reads it after a
+// downgrade.
 func assertDaemonHoldsCompose(t *testing.T, f *upgradetest.Fixture) {
 	t.Helper()
 	want := f.Expected.Compose
-	assert.NoFileExists(t, want.StateFile)
-	assert.Empty(t, newComposeStateFiles(t, f))
+	copies := newComposeStateFiles(t, f)
+	require.Len(t, copies, 1)
+	if want.StateFile != copies[0] {
+		// The released version kept it next to the compose file.
+		assert.NoFileExists(t, want.StateFile)
+	}
 	held := daemonComposeFiles(t, f)
 	require.Len(t, held, 1)
 	assert.Equal(t, want.State, readComposeState(t, held[0]))
-	info, err := os.Stat(held[0])
+	assert.Equal(t, want.State, readComposeState(t, copies[0]), "the copy the released version reads")
+	data, err := os.ReadFile(copies[0])
 	require.NoError(t, err)
-	assert.Zero(t, info.Mode().Perm()&0o077)
+	var mark struct {
+		KeptByDaemon bool `json:"kept_by_daemon"`
+	}
+	require.NoError(t, json.Unmarshal(data, &mark))
+	assert.True(t, mark.KeptByDaemon, "the copy is marked, and not handed over again")
+	for _, path := range []string{held[0], copies[0]} {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Zero(t, info.Mode().Perm()&0o077, path)
+	}
 }
 
 func TestUpgrade_ComposeProjectIsTakenOver(t *testing.T) {
@@ -542,7 +559,7 @@ func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 
 // TestUpgrade_ComposeTakeoverInterrupted leaves the hand-over of the compose
 // state half done, as a CLI killed between the daemon taking the state and
-// the CLI removing its own copy does, with the copy an older interrupted move
+// the CLI marking its own copy does, with the copy an older interrupted move
 // left beside it, and expects the project to stay manageable with nothing
 // lost and nothing brought back after down.
 func TestUpgrade_ComposeTakeoverInterrupted(t *testing.T) {

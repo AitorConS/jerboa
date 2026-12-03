@@ -41,6 +41,23 @@ func writeLegacyState(t *testing.T, file string, state compose.State, mode os.Fi
 	return path
 }
 
+// readClientCopy reads the state file in ~/.jerboa/compose the way the
+// previous release does, and reports whether this CLI marked it as a copy of
+// the daemon's project.
+func readClientCopy(t *testing.T, file string) (compose.State, bool) {
+	t.Helper()
+	data, err := os.ReadFile(stateFilePath(file))
+	require.NoError(t, err)
+	var state compose.State
+	require.NoError(t, json.Unmarshal(data, &state))
+	require.NoError(t, checkState(file, state), "the previous release must accept the copy")
+	var mark struct {
+		KeptByDaemon bool `json:"kept_by_daemon"`
+	}
+	require.NoError(t, json.Unmarshal(data, &mark))
+	return state, mark.KeptByDaemon
+}
+
 // fdComposeProjectOf answers Compose.Get and Compose.Import with a project
 // describing state, the way the daemon does once it holds it.
 func fdComposeProjectOf(state compose.State) fdHandler {
@@ -131,8 +148,9 @@ func TestComposeImportRefusedByTheDaemon(t *testing.T) {
 	require.NoError(t, err, "a refused state stays for the user to inspect")
 }
 
-// A state the previous version kept is handed to the daemon, then removed;
-// the command goes on with the project the daemon now holds.
+// A state the previous version kept is handed to the daemon; the command goes
+// on with the project the daemon now holds, and the file in ~/.jerboa/compose
+// becomes a marked copy of it, which is not handed over again.
 func TestComposeClientStateIsImported(t *testing.T) {
 	for _, where := range []string{"home", "next to the compose file"} {
 		t.Run(where, func(t *testing.T) {
@@ -143,11 +161,10 @@ func TestComposeClientStateIsImported(t *testing.T) {
 				CreatedVolumes:  []string{fdScoped(file, "data")},
 				CreatedNetworks: []string{fdScoped(file, "back")},
 			}
-			var path string
 			if where == "home" {
-				path = writeClientState(t, file, want)
+				writeClientState(t, file, want)
 			} else {
-				path = writeLegacyState(t, file, want, 0o600)
+				writeLegacyState(t, file, want, 0o600)
 			}
 			d := fdNew(t).on("Compose.Import", fdComposeProjectOf(want)).on("Compose.Get", fdComposeProjectOf(want))
 			res := fdRunHere(t, d.endpoint, "compose", "ps", file)
@@ -158,10 +175,18 @@ func TestComposeClientStateIsImported(t *testing.T) {
 			var got api.ComposeImportParams
 			d.params("Compose.Import", 0, &got)
 			assert.Equal(t, canonicalComposePath(file), got.State.Name)
+			// Only the file the previous release wrote is newer than what the
+			// daemon may keep; one next to the compose file is not.
+			assert.Equal(t, where == "home", got.Replace)
 			got.State.Name = ""
 			assert.Equal(t, want, got.State)
-			_, err := os.Stat(path)
+			_, err := os.Stat(legacyStateFilePath(file))
 			require.ErrorIs(t, err, os.ErrNotExist, "the daemon holds the state now")
+			copied, kept := readClientCopy(t, file)
+			assert.True(t, kept)
+			assert.Equal(t, want.Services, copied.Services)
+			assert.Equal(t, want.CreatedVolumes, copied.CreatedVolumes)
+			assert.Equal(t, want.CreatedNetworks, copied.CreatedNetworks)
 
 			// Nothing is imported a second time.
 			res = fdRunHere(t, d.endpoint, "compose", "ps", file)
@@ -197,10 +222,12 @@ func TestComposeDownImportsWithoutTheComposeFile(t *testing.T) {
 				} else {
 					require.NoError(t, os.WriteFile(file, []byte("services: [\n"), 0o600))
 				}
-				d := fdNew(t).on("Compose.Import", fdComposeProjectOf(want)).on("Compose.Down", fdOK(api.ComposeResult{}))
+				d := fdNew(t).on("Compose.Import", fdComposeProjectOf(want)).on("Compose.Down", fdOK(api.ComposeResult{})).
+					on("Compose.Get", fdFail(api.CodeNotFound, "compose store: no such project"))
 				res := fdRunHere(t, d.endpoint, "compose", "down", file)
 				require.NoError(t, res.err)
-				assert.Equal(t, []string{"Compose.Import", "Compose.Down"}, d.methods())
+				assert.Empty(t, res.stderr)
+				assert.Equal(t, []string{"Compose.Import", "Compose.Down", "Compose.Get"}, d.methods())
 
 				var got api.ComposeImportParams
 				d.params("Compose.Import", 0, &got)
@@ -208,16 +235,19 @@ func TestComposeDownImportsWithoutTheComposeFile(t *testing.T) {
 				var down api.ComposeDownParams
 				d.params("Compose.Down", 0, &down)
 				assert.Equal(t, project, down.Project)
-				_, err := os.Stat(path)
-				require.ErrorIs(t, err, os.ErrNotExist, "the daemon holds the state now")
+				for _, p := range []string{path, stateFilePath(file)} {
+					_, err := os.Stat(p)
+					require.ErrorIs(t, err, os.ErrNotExist, "the stack is down: no copy is left")
+				}
 			})
 		}
 	}
 }
 
-// A state left in both places is handed over, and both removed, only if the
-// two record the same stack; two different ones are reported and kept, and
-// nothing is sent to the daemon.
+// A state left in both places is handed over only if the two record the same
+// stack (the one next to the compose file is then removed, the other becomes
+// the daemon's copy); two different ones are reported and kept, and nothing
+// is sent to the daemon.
 func TestComposeTwoClientStates(t *testing.T) {
 	for _, same := range []bool{true, false} {
 		t.Run(fmt.Sprintf("same=%v", same), func(t *testing.T) {
@@ -234,10 +264,10 @@ func TestComposeTwoClientStates(t *testing.T) {
 			if same {
 				require.NoError(t, res.err)
 				assert.Equal(t, []string{"Compose.Import", "Compose.Get"}, d.methods())
-				for _, p := range []string{homePath, besidePath} {
-					_, err := os.Stat(p)
-					require.ErrorIs(t, err, os.ErrNotExist)
-				}
+				_, err := os.Stat(besidePath)
+				require.ErrorIs(t, err, os.ErrNotExist)
+				_, kept := readClientCopy(t, file)
+				assert.True(t, kept)
 				return
 			}
 			fdRequireCleanFailure(t, res, "two different compose states", homePath, besidePath)
@@ -278,6 +308,102 @@ func TestComposeClientStateKeptWhenImportFails(t *testing.T) {
 			assert.Equal(t, before, after)
 		})
 	}
+}
+
+// The previous release reads only ~/.jerboa/compose: the copy kept there
+// follows the daemon's project, so that after a downgrade the previous
+// release still manages the stack, and what it then does to the stack is
+// handed back to the daemon after the next upgrade, replacing the state the
+// daemon kept from before.
+func TestComposeClientCopyAcrossADowngrade(t *testing.T) {
+	file := fdComposeProject(t, fdComposeFile)
+	project := composeProject(file)
+	stack := func(web string) compose.State {
+		return compose.State{
+			Project:         project,
+			Services:        map[string]string{"db": "vm-db", "web": web},
+			CreatedNetworks: []string{fdScoped(file, "back")},
+		}
+	}
+	d := fdNew(t).
+		on("Compose.Up", fdOK(api.ComposeResult{})).
+		on("Compose.Get", fdComposeProjectOf(stack("vm-web-1")))
+	res := fdRunHere(t, d.endpoint, "compose", "up", file)
+	require.NoError(t, res.err)
+	assert.Empty(t, res.stderr)
+	copied, kept := readClientCopy(t, file)
+	require.True(t, kept)
+	assert.Equal(t, stack("vm-web-1").Services, copied.Services)
+	assert.Equal(t, stack("vm-web-1").CreatedNetworks, copied.CreatedNetworks)
+
+	// The daemon replaced web's VM (jerboa start): the next command that
+	// reads the project brings the copy up to date, and hands nothing over.
+	d.on("Compose.Get", fdComposeProjectOf(stack("vm-web-2")))
+	require.NoError(t, fdRunHere(t, d.endpoint, "compose", "ps", file).err)
+	copied, _ = readClientCopy(t, file)
+	assert.Equal(t, "vm-web-2", copied.Services["web"])
+	assert.Zero(t, d.count("Compose.Import"))
+
+	// Downgraded, the previous release took the stack down and up again and
+	// wrote its own state, without the mark. After the upgrade that state is
+	// handed to the daemon over the one it kept.
+	writeClientState(t, file, stack("vm-web-3"))
+	d.on("Compose.Import", fdComposeProjectOf(stack("vm-web-3"))).on("Compose.Get", fdComposeProjectOf(stack("vm-web-3")))
+	require.NoError(t, fdRunHere(t, d.endpoint, "compose", "ps", file).err)
+	require.Equal(t, 1, d.count("Compose.Import"))
+	var got api.ComposeImportParams
+	d.params("Compose.Import", 0, &got)
+	assert.True(t, got.Replace)
+	assert.Equal(t, "vm-web-3", got.State.Services["web"])
+	copied, kept = readClientCopy(t, file)
+	assert.True(t, kept)
+	assert.Equal(t, "vm-web-3", copied.Services["web"])
+
+	// Once the copy is marked again it is not handed over a second time.
+	require.NoError(t, fdRunHere(t, d.endpoint, "compose", "ps", file).err)
+	assert.Equal(t, 1, d.count("Compose.Import"))
+
+	// A down the daemon finishes leaves no copy for the previous release to
+	// find a stack in.
+	d.on("Compose.Down", fdOK(api.ComposeResult{})).on("Compose.Get", fdFail(api.CodeNotFound, "compose store: no such project"))
+	require.NoError(t, fdRunHere(t, d.endpoint, "compose", "down", file).err)
+	_, err := os.Stat(stateFilePath(file))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A copy that cannot be brought up to date does not fail a command the
+// daemon has done; it is reported. A copy that cannot be marked after a
+// hand-over is removed, so that it is not handed over again later over what
+// the daemon has done since.
+func TestComposeClientCopyFailures(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a directory the user cannot write")
+	}
+	file := fdComposeProject(t, fdComposeFile)
+	want := compose.State{Project: composeProject(file), Services: map[string]string{"web": "vm-web"}}
+	path := writeClientState(t, file, want)
+	dir := filepath.Dir(path)
+	d := fdNew(t).on("Compose.Import", fdComposeProjectOf(want)).on("Compose.Get", fdComposeProjectOf(want))
+
+	// A directory nobody can write: the copy can be neither written nor
+	// removed, and the command says what is left.
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	res := fdRunHere(t, d.endpoint, "compose", "ps", file)
+	fdRequireCleanFailure(t, res, "keep a copy of the compose state", path)
+
+	// Writable again: the hand-over completes and the copy is marked.
+	require.NoError(t, os.Chmod(dir, 0o700))
+	require.NoError(t, fdRunHere(t, d.endpoint, "compose", "ps", file).err)
+	_, kept := readClientCopy(t, file)
+	require.True(t, kept)
+
+	// The copy cannot follow a later change: the command succeeds and warns.
+	require.NoError(t, os.Chmod(dir, 0o500))
+	d.on("Compose.Up", fdOK(api.ComposeResult{}))
+	res = fdRunHere(t, d.endpoint, "compose", "up", file)
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stderr, "warning: the copy of the compose state that earlier versions of jerboa read is not up to date")
 }
 
 // Text from the daemon, a registry or a project reaches the terminal

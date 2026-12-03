@@ -437,7 +437,7 @@ func TestConcurrentOperationsOnAProject(t *testing.T) {
 	require.ErrorIs(t, err, compose.ErrBusy)
 	_, err = o.Up(context.Background(), compose.UpRequest{Project: project, File: parse(t, stackYAML)})
 	require.ErrorIs(t, err, compose.ErrBusy)
-	_, err = o.Import(context.Background(), testState(project, map[string]string{}))
+	_, err = o.Import(context.Background(), testState(project, map[string]string{}), false)
 	require.ErrorIs(t, err, compose.ErrBusy)
 	_, err = o.Down(context.Background(), compose.DownRequest{Project: "other"})
 	require.ErrorIs(t, err, os.ErrNotExist, "another project is not busy")
@@ -499,7 +499,7 @@ func TestImport(t *testing.T) {
 	require.NoError(t, err)
 	st := compose.State{Project: project, Services: map[string]string{"web": vm.ID, "gone": strings.Repeat("f", 64)}, CreatedNetworks: []string{prefix + "back"}}
 
-	p, err := o.Import(context.Background(), st)
+	p, err := o.Import(context.Background(), st, false)
 	require.NoError(t, err)
 	require.Len(t, p.Services, 2)
 	got, err := store.Get(project)
@@ -508,12 +508,32 @@ func TestImport(t *testing.T) {
 
 	// Importing it again (a client that died before removing its file) is
 	// fine; importing something else over it is not.
-	_, err = o.Import(context.Background(), st)
+	_, err = o.Import(context.Background(), st, false)
 	require.NoError(t, err)
 	other := st
 	other.Services = map[string]string{"web": vm.ID}
-	_, err = o.Import(context.Background(), other)
+	_, err = o.Import(context.Background(), other, false)
 	require.ErrorContains(t, err, "already keeps a different state")
+	got, err = store.Get(project)
+	require.NoError(t, err)
+	require.Equal(t, st.Services, got.Services, "a refused import changes nothing")
+
+	// A client that knows its state to be newer (an earlier CLI changed the
+	// stack after a downgrade) replaces the daemon's, after the same checks.
+	victim, err := b.Run(context.Background(), "", api.RunParams{Name: "someone-else"})
+	require.NoError(t, err)
+	foreign := st
+	foreign.Services = map[string]string{"web": victim.ID}
+	_, err = o.Import(context.Background(), foreign, true)
+	require.ErrorContains(t, err, "is not the ID of the VM of service")
+	p, err = o.Import(context.Background(), other, true)
+	require.NoError(t, err)
+	require.Len(t, p.Services, 1)
+	got, err = store.Get(project)
+	require.NoError(t, err)
+	require.Equal(t, other.Services, got.Services)
+	require.NoError(t, b.StopVM(context.Background(), victim.ID, false))
+	require.NoError(t, b.RemoveVM(context.Background(), victim.ID))
 
 	_, err = o.Down(context.Background(), compose.DownRequest{Project: project})
 	require.NoError(t, err)
@@ -536,7 +556,7 @@ func TestImportRefusesForeignStates(t *testing.T) {
 	}
 	for name, st := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := o.Import(context.Background(), st)
+			_, err := o.Import(context.Background(), st, true)
 			require.Error(t, err)
 			_, err = store.Get(st.Project)
 			require.ErrorIs(t, err, os.ErrNotExist)

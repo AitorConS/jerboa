@@ -76,14 +76,24 @@ volumes:
 }
 
 // stateFiles returns the projects the daemon keeps, and fails the test if
-// any compose state is kept on the client.
+// the client keeps anything but a marked copy of each, the one the previous
+// release reads after a downgrade.
 func (s *stack) stateFiles() []string {
 	s.e.t.Helper()
-	client, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose", "*.json"))
-	require.NoError(s.e.t, err)
-	require.Empty(s.e.t, client, "compose keeps no state on the client")
 	files, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose-projects", "*.json"))
 	require.NoError(s.e.t, err)
+	copies, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose", "*.json"))
+	require.NoError(s.e.t, err)
+	require.Len(s.e.t, copies, len(files), "the client keeps one copy of each project the daemon keeps")
+	for _, path := range copies {
+		data, err := os.ReadFile(path)
+		require.NoError(s.e.t, err)
+		var mark struct {
+			KeptByDaemon bool `json:"kept_by_daemon"`
+		}
+		require.NoError(s.e.t, json.Unmarshal(data, &mark))
+		require.True(s.e.t, mark.KeptByDaemon, "%s is not a copy of the daemon's project", path)
+	}
 	return files
 }
 

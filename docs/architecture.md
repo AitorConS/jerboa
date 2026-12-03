@@ -140,7 +140,9 @@ identifier from the client, creates the project's volumes and networks and runs
 its services through the same handlers as `Volume.*`, `Network.*` and `VM.*`,
 and records each step in the project store. `Compose.Down`, `Compose.Get` and
 `Compose.List` take projects down and describe them, and `Compose.Import` takes
-over the state an earlier CLI kept on the client. Each VM the daemon starts for
+over the state an earlier CLI kept on the client (with `replace`, over a
+different state the daemon keeps: the client's copy was changed by the
+previous release after a downgrade). Each VM the daemon starts for
 a project keeps the project and service in its config (`vm.Config.Compose`),
 which `VM.Start` copies to the VM it replaces a stopped one with, recording
 the new ID in the project before booting it; `Compose.Down` takes down the
@@ -205,7 +207,9 @@ runs on (on Windows, the Windows side):
 - registry credentials (`credentials.json`)
 - package caches and the cached `jerboa` package index
 - compose state of earlier versions (`compose/`, or beside the compose file),
-  read only to hand it to the daemon and then removed
+  handed to the daemon; the file in `compose/` then stays as a copy of the
+  daemon's project, kept up to date for the previous version to read after a
+  downgrade
 - the legacy volume store (`volumes/`) of versions that created volumes on the
   client. Nothing uses it any more except `jerboa volume migrate`, which copies
   a volume from it into the daemon's store

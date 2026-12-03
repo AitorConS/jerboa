@@ -97,7 +97,7 @@ func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawM
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, invalid(err)
 		}
-		project, err := s.compose.Import(ctx, p.State)
+		project, err := s.compose.Import(ctx, p.State, p.Replace)
 		if err != nil {
 			return nil, composeRPCError(err)
 		}
