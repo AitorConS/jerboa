@@ -664,7 +664,7 @@ closure_function(4, 1, boolean, read_extent,
               func_ss, e, e->uninited, bound(sg), bound(m), bound(blocks), i, len, blocks);
     uninited u = e->uninited;
     if (e->corrupt) {
-        merge_apply_status(bound(m), timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
+        merge_apply_status(bound(m), timm_append(timm("result", "extent metadata invalid"), "fsstatus", "%d", -EIO));
     } else if (u == INVALID_ADDRESS && e->map) {
         /* Written pages from storage, the others as zeros, in order. */
         u64 bpp = tfs_blocks_per_page(fs);
@@ -1075,7 +1075,7 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
               func_ss, ex, ex->uninited, sg, m, blocks, r);
 
     if (ex->corrupt) {
-        merge_apply_status(m, timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
+        merge_apply_status(m, timm_append(timm("result", "extent metadata invalid"), "fsstatus", "%d", -EIO));
         return i.end;
     }
 #ifdef KERNEL
@@ -1653,7 +1653,7 @@ static void tfs_pub_wake(vector waiters, int fss)
     status_handler sh;
     vector_foreach(waiters, sh)
         async_apply_status_handler(sh, fss == 0 ? STATUS_OK :
-            timm("result", "data publication failed", "fsstatus", "%d", fss));
+            timm_append(timm("result", "data publication failed"), "fsstatus", "%d", fss));
     vector_clear(waiters);
 }
 
@@ -2162,7 +2162,7 @@ static status extents_range_handler(tfs fs, tfsfile f, range q, sg_list sg, merg
                 blocks.start = ex->node.r.end;
                 fss = remove_extent_from_file(f, ex);
                 if (fss != 0)
-                    return timm("result", "unable to remove extent", "fsstatus", "%d", fss);
+                    return timm_append(timm("result", "unable to remove extent"), "fsstatus", "%d", fss);
                 destroy_extent(fs, ex);
                 prev = INVALID_ADDRESS; /* prev isn't used in zero, but just to be safe */
             } else if (blocks.end > ex->node.r.start) {

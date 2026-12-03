@@ -38,10 +38,12 @@ void timm_dealloc(tuple t);
     s;                                      \
 })
 
-#define timm_append(s, n, f, ...)   ({              \
-    if (s != timm_oom)                              \
-        timm_term(s, ss(n), ss(f), ## __VA_ARGS__); \
-    s;                                              \
+/* s is evaluated once: it may be a timm() that allocates */
+#define timm_append(s, n, f, ...)   ({                      \
+    tuple __timm_s = (s);                                   \
+    if (__timm_s != timm_oom)                               \
+        timm_term(__timm_s, ss(n), ss(f), ## __VA_ARGS__);  \
+    __timm_s;                                               \
 })
 
 // build up status chain
