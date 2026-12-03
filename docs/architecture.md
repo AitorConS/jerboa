@@ -140,7 +140,11 @@ identifier from the client, creates the project's volumes and networks and runs
 its services through the same handlers as `Volume.*`, `Network.*` and `VM.*`,
 and records each step in the project store. `Compose.Down`, `Compose.Get` and
 `Compose.List` take projects down and describe them, and `Compose.Import` takes
-over the state an earlier CLI kept on the client. The CLI is a thin client: it
+over the state an earlier CLI kept on the client. Each VM the daemon starts for
+a project keeps the project and service in its config (`vm.Config.Compose`),
+which `VM.Start` copies to the VM it replaces a stopped one with, recording
+the new ID in the project before booting it; `Compose.Down` takes down the
+recorded VMs and every VM owned by the project. The CLI is a thin client: it
 parses the file only to refuse a wrong one early, and prints what the daemon
 reports.
 

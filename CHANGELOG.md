@@ -50,6 +50,13 @@ Which versions exist, and where:
 
 ### Fixed
 
+- **A compose service's VM is no longer lost after `jerboa stop` and
+  `jerboa start`.** `start` boots a stopped VM as a new one with a new ID,
+  and the stack kept the old ID: `compose ps` showed the service as unknown
+  and `compose down` left the VM running. The daemon now records the new VM,
+  and `compose down` also takes away any VM it started for the stack but had
+  not recorded. A VM left behind this way by an earlier version is not
+  found; stop and remove it with `jerboa stop` and `jerboa rm`. (#353)
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
