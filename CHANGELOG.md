@@ -24,6 +24,13 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **`jerboad` refuses an ELF binary given as an image file**, from any
+  client: Jerboa Desktop and other API clients now get the error `jerboa run`
+  already gave, which says to build the binary with `jerboa build` first.
+  (#353)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
