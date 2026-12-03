@@ -99,9 +99,12 @@ static void resize_table(table t, int buckets)
     assert((buckets & (buckets - 1)) == 0);
     assert(buckets <= TABLE_MAX_BUCKETS);
     assert(t->h == t->eh); /* don't resize preallocated tables */
+    /* Growing is an optimization: without memory for the new buckets the
+     * table keeps working with the ones it has, and the next insert tries
+     * again. */
     entry *nentries = allocate_zero(t->h, buckets * sizeof(void *));
     if (nentries == INVALID_ADDRESS)
-        halt("resize_table: allocate fail for %d buckets\n", buckets);
+        return;
     for (int i = 0; i < t->buckets; i++) {
         for (entry n, j = t->entries[i]; j; j = n) {
             n = j->next;
