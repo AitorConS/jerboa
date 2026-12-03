@@ -46,6 +46,9 @@ type Backend interface {
 	// ProjectVMs returns every VM Run started for a service of project, or
 	// that replaced one, whatever its ID now is. Name is the service.
 	ProjectVMs(ctx context.Context, project string) ([]api.VMInfo, error)
+	// Owner returns the project Run started the VM with exactly this ID
+	// for, "" for a VM it did not start, or an error wrapping ErrNotFound.
+	Owner(ctx context.Context, id string) (string, error)
 	// VM returns the VM with exactly this ID, or an error wrapping
 	// ErrNotFound. Names and ID prefixes are not looked up.
 	VM(ctx context.Context, id string) (api.VMInfo, error)
@@ -535,21 +538,14 @@ func (o *Orchestrator) describe(ctx context.Context, state State) api.ComposePro
 // project is claimed as for up and down, so ErrBusy is returned while one
 // of those runs.
 func (o *Orchestrator) Replaced(oldID, newID string) error {
-	states, err := o.store.List()
-	if err != nil {
+	project, ok, err := o.store.ProjectOf(oldID)
+	if err != nil || !ok {
 		return err
 	}
-	for _, st := range states {
-		for name, id := range st.Services {
-			if id == oldID {
-				return o.replace(st.Project, name, oldID, newID)
-			}
-		}
-	}
-	return nil
+	return o.replace(project, oldID, newID)
 }
 
-func (o *Orchestrator) replace(project, service, oldID, newID string) error {
+func (o *Orchestrator) replace(project, oldID, newID string) error {
 	release, err := o.claim(project)
 	if err != nil {
 		return err
@@ -562,7 +558,13 @@ func (o *Orchestrator) replace(project, service, oldID, newID string) error {
 	if err != nil {
 		return err
 	}
-	if state.Services[service] != oldID {
+	service := ""
+	for name, id := range state.Services {
+		if id == oldID {
+			service = name
+		}
+	}
+	if service == "" {
 		return nil
 	}
 	state.Services[service] = newID
@@ -596,6 +598,15 @@ func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProj
 		}
 		if info.Name != name {
 			return api.ComposeProject{}, fmt.Errorf("%q is not the ID of the VM of service %q", id, name)
+		}
+		// A VM the daemon started for another project is that project's,
+		// whatever its name.
+		owner, err := o.backend.Owner(ctx, id)
+		if err != nil {
+			return api.ComposeProject{}, fmt.Errorf("service %q: %w", name, err)
+		}
+		if owner != "" && owner != state.Project {
+			return api.ComposeProject{}, fmt.Errorf("%q is the VM of service %q of another compose project", id, name)
 		}
 	}
 	if state.Services == nil {

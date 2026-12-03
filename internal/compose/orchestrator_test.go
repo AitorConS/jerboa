@@ -170,6 +170,15 @@ func (b *fakeBackend) replace(id string) string {
 	return newID
 }
 
+func (b *fakeBackend) Owner(_ context.Context, id string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.vms[id]; !ok {
+		return "", fmt.Errorf("vm %s: %w", id, compose.ErrNotFound)
+	}
+	return b.owner[id], nil
+}
+
 func (b *fakeBackend) StopVM(_ context.Context, id string, force bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -515,12 +524,15 @@ func TestImportRefusesForeignStates(t *testing.T) {
 	o, store, b, _ := newOrchestrator(t)
 	victim, err := b.Run(context.Background(), "", api.RunParams{Name: "someone-else"})
 	require.NoError(t, err)
+	otherProjects, err := b.Run(context.Background(), "/elsewhere/.jerboa-compose-1.json", api.RunParams{Name: "web"})
+	require.NoError(t, err)
 	cases := map[string]compose.State{
-		"VM of another name":   {Project: project, Services: map[string]string{"web": victim.ID}},
-		"unscoped volume":      {Project: project, Services: map[string]string{}, CreatedVolumes: []string{"pgdata"}},
-		"other project volume": {Project: project, Services: map[string]string{}, CreatedVolumes: []string{compose.ScopePrefix("other") + "data"}},
-		"no project":           {Services: map[string]string{}},
-		"control characters":   {Project: "p\x1b[2J", Services: map[string]string{}},
+		"VM of another name":    {Project: project, Services: map[string]string{"web": victim.ID}},
+		"VM of another project": {Project: project, Services: map[string]string{"web": otherProjects.ID}},
+		"unscoped volume":       {Project: project, Services: map[string]string{}, CreatedVolumes: []string{"pgdata"}},
+		"other project volume":  {Project: project, Services: map[string]string{}, CreatedVolumes: []string{compose.ScopePrefix("other") + "data"}},
+		"no project":            {Services: map[string]string{}},
+		"control characters":    {Project: "p\x1b[2J", Services: map[string]string{}},
 	}
 	for name, st := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -745,6 +757,57 @@ func TestReplacedStateWriteFailures(t *testing.T) {
 			_, err = recovered.Down(context.Background(), compose.DownRequest{Project: project, Volumes: true})
 			require.NoError(t, err)
 			require.Empty(t, b.leftovers())
+		})
+	}
+}
+
+// The store knows which project records a VM, from its files at first use
+// and from each write after; a failed write makes it read them again.
+func TestStoreProjectOf(t *testing.T) {
+	dir := t.TempDir()
+	store, err := compose.OpenStore(dir)
+	require.NoError(t, err)
+	require.NoError(t, store.Put(testState("/a/.p", map[string]string{"web": "vm-a"})))
+
+	reopened, err := compose.OpenStore(dir)
+	require.NoError(t, err)
+	got, ok, err := reopened.ProjectOf("vm-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "/a/.p", got)
+
+	require.NoError(t, reopened.Put(testState("/a/.p", map[string]string{"web": "vm-b"})))
+	_, ok, err = reopened.ProjectOf("vm-a")
+	require.NoError(t, err)
+	require.False(t, ok, "a VM the project no longer records is no project's")
+	got, ok, err = reopened.ProjectOf("vm-b")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "/a/.p", got)
+
+	require.NoError(t, reopened.Delete("/a/.p"))
+	_, ok, err = reopened.ProjectOf("vm-b")
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// A write that fails, whether or not it reached the disk, is read back
+	// from the files.
+	for _, f := range durabletest.Failures() {
+		t.Run(f.Name, func(t *testing.T) {
+			require.NoError(t, reopened.Put(testState("/b/.p", map[string]string{"web": "vm-old"})))
+			_, ok, err := reopened.ProjectOf("vm-old")
+			require.NoError(t, err)
+			require.True(t, ok)
+			durabletest.Inject(t, f, 0, nil)
+			_ = reopened.Put(testState("/b/.p", map[string]string{"web": "vm-new"}))
+			st, err := reopened.Get("/b/.p")
+			require.NoError(t, err)
+			onDisk := st.Services["web"]
+			for _, id := range []string{"vm-old", "vm-new"} {
+				_, ok, err := reopened.ProjectOf(id)
+				require.NoError(t, err)
+				require.Equal(t, id == onDisk, ok, "%s with %s on disk", id, onDisk)
+			}
 		})
 	}
 }

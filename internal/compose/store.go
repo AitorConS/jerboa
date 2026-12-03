@@ -29,6 +29,12 @@ const maxRecordSize = 4 << 20
 type Store struct {
 	dir string
 	mu  sync.Mutex
+	// byVM maps the ID of each VM a project records to the project, so
+	// the daemon can tell whether a VM is a project's without reading every
+	// file. It is rebuilt from the files when stale: at first use and after
+	// a write that failed, which may or may not have reached the disk.
+	byVM  map[string]string
+	stale bool
 }
 
 type record struct {
@@ -45,7 +51,7 @@ func OpenStore(dir string) (*Store, error) {
 	if n, _ := durable.RemoveTemps(dir); n > 0 {
 		slog.Info("compose store: removed files of interrupted writes", "dir", dir, "count", n)
 	}
-	return &Store{dir: dir}, nil
+	return &Store{dir: dir, stale: true}, nil
 }
 
 // path is where a project's state is kept. The identifier is hashed: it is
@@ -83,9 +89,46 @@ func (s *Store) Put(st State) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := durable.WriteFile(s.path(st.Project), data, 0o600); err != nil {
+		s.stale = true
 		return fmt.Errorf("compose store: %w", err)
 	}
+	if !s.stale {
+		s.forget(st.Project)
+		for _, id := range st.Services {
+			s.byVM[id] = st.Project
+		}
+	}
 	return nil
+}
+
+// forget drops a project from byVM.
+func (s *Store) forget(project string) {
+	for id, p := range s.byVM {
+		if p == project {
+			delete(s.byVM, id)
+		}
+	}
+}
+
+// ProjectOf returns the project that records the VM id, if one does.
+func (s *Store) ProjectOf(id string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stale {
+		states, err := s.list()
+		if err != nil {
+			return "", false, err
+		}
+		s.byVM = map[string]string{}
+		for _, st := range states {
+			for _, vmID := range st.Services {
+				s.byVM[vmID] = st.Project
+			}
+		}
+		s.stale = false
+	}
+	project, ok := s.byVM[id]
+	return project, ok, nil
 }
 
 // Delete forgets a project. Forgetting one the store does not have succeeds.
@@ -93,7 +136,11 @@ func (s *Store) Delete(project string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.Remove(s.path(project)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.stale = true
 		return fmt.Errorf("compose store: %w", err)
+	}
+	if !s.stale {
+		s.forget(project)
 	}
 	durable.SyncDir(s.dir)
 	return nil
@@ -105,6 +152,10 @@ func (s *Store) Delete(project string) error {
 func (s *Store) List() ([]State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.list()
+}
+
+func (s *Store) list() ([]State, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("compose store: %w", err)

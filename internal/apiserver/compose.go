@@ -240,6 +240,17 @@ func (b composeBackend) ProjectVMs(_ context.Context, project string) ([]api.VMI
 	return out, nil
 }
 
+func (b composeBackend) Owner(_ context.Context, id string) (string, error) {
+	v, err := b.s.mgr.Get(id)
+	if err != nil || v.ID != id {
+		return "", fmt.Errorf("vm %s: %w", id, compose.ErrNotFound)
+	}
+	if v.Cfg.Compose == nil {
+		return "", nil
+	}
+	return v.Cfg.Compose.Project, nil
+}
+
 func (b composeBackend) StopVM(ctx context.Context, id string, force bool) error {
 	_, e := b.s.handleStop(ctx, mustJSON(api.StopParams{ID: id, Force: force}))
 	return handlerErr(e)
