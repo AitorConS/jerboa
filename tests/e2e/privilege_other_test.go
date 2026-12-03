@@ -13,6 +13,13 @@ import (
 // userspace switches inside the daemon and need no privilege.
 func requireGuestNetworking(*testing.T) {}
 
+// guestDNSHolders is empty off Linux: on macOS each network's guest DNS is
+// served inside the daemon, and binds no host address.
+func guestDNSHolders() []string { return nil }
+
+// guestDNSAddr is only bound by daemons on Linux.
+const guestDNSAddr = ""
+
 // platformPreflight checks what the suite needs of a macOS host.
 func platformPreflight() []lack {
 	var out []lack
