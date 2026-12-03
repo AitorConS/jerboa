@@ -200,9 +200,12 @@ with `--reuse-disk` and expect `SPARSE RANDOM WRITE RESTART PASS`: every
 written block holds its data and every other block reads as zeros. A kernel
 whose shutdown sync returns while writeback of the many small dirty ranges is
 still in progress loses the blocks at the higher offsets. Pass `100000` as
-the program argument (writes per thread) to check the number of extents: a
-kernel that maps each of these writes with an extent of its own runs out of
-memory before the exit completes.
+the program argument (writes per thread) for the many-extent case, with
+`--timeout 600`: the program does not count extents, but a kernel that gives
+each of these writes an extent of its own and looks up its publication entry
+with a scan of every extent written since the last publication does not
+complete the exit in that time. With the 1 MiB windows of
+`tfs_sparse_window()` it exits in seconds.
 
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
