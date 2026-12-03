@@ -119,7 +119,7 @@ func newRootCmd() *cobra.Command {
 		newComposeCmd(&endpoint, &outputFmt),
 		newVolumeCmd(&endpoint, &storePath, &outputFmt, &verbose),
 		newKernelCmd(&verbose),
-		newVersionCmd(),
+		newVersionCmd(&endpoint),
 		newPkgCmd(&endpoint),
 		newNetworkCmd(&endpoint, &outputFmt),
 		newSnapshotCmd(&endpoint, &outputFmt),
