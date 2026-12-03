@@ -41,7 +41,9 @@ need_root() {
 }
 
 start() {
-	BENCH_ROOT="$(mktemp -d)"
+	# Named so that scripts/release/kvm-runner-cleanup.py recognises the
+	# daemons and VMMs of a run that was cancelled by their HOME.
+	BENCH_ROOT="$(mktemp -d /tmp/jb-bench-XXXXXX)"
 	local tools="${BENCH_ROOT}/tools"
 	mkdir -p "${tools}" "${BENCH_ROOT}/qemu" "${BENCH_ROOT}/fc"
 	echo "BENCH_ROOT=${BENCH_ROOT}" >>"${GITHUB_ENV:-/dev/null}"
