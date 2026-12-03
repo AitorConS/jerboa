@@ -58,6 +58,11 @@ type Component struct {
 	MinCLI    string `json:"min_cli,omitempty"` // daemon: oldest CLI it speaks to
 	Proto     int    `json:"proto,omitempty"`   // daemon: wire protocol version
 	KernelVer string `json:"kernel,omitempty"`  // distro: kernel version baked in
+
+	// Release is the version of the release whose manifest named this
+	// component (its cli version), set by the caller that resolved it. It is
+	// not part of the manifest.
+	Release string `json:"-"`
 }
 
 // Asset resolves the download for a given platform. Per-platform components look

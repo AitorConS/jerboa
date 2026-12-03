@@ -31,7 +31,7 @@ Which versions exist, and where:
   the Windows (WSL) root filesystem (`/root/.jerboa/tools/THIRD_PARTY_LICENSES`)
   now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
   in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
-  The kernel files the Linux CLI downloads do not include them yet. (#362)
+  (#362)
 - **The Windows (WSL) root filesystem carries the licenses of what it ships.**
   Each Ubuntu package's `/usr/share/doc/<package>/copyright` (QEMU, iptables,
   nftables and the rest) is no longer deleted, and Firecracker's and Jerboa's
@@ -44,6 +44,12 @@ Which versions exist, and where:
   `jerboa.exe` in Jerboa Desktop, and is published with `LICENSE` and `NOTICE`
   at `https://releases.jerboa.dev/releases/<version>/` for the Linux and
   Windows downloads. (#367)
+- **Linux installs carry the license texts too.** `install.sh` installs
+  `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES-go.txt` in
+  `/usr/local/share/doc/jerboa`, each checked against the release's signed
+  inventory, and when Jerboa downloads the kernel files it puts the kernel's
+  third-party license texts next to them as `THIRD_PARTY_LICENSES`. An installed
+  toolset gets them at its next `jerboa kernel update`. (#370)
 
 ### Changed
 

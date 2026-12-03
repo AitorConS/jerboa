@@ -37,12 +37,18 @@ ROOTFS_LICENSES = ('root/.jerboa/tools/THIRD_PARTY_LICENSES',
                    'usr/local/share/doc/firecracker/THIRD-PARTY',
                    'usr/share/doc/base-files/copyright')
 
-# jerboa's license, notice and the license texts of the Go modules linked into
-# jerboa and jerboad, published from the checkout at releases/<version>/ beside
-# the installer. The Linux binaries are downloaded one file at a time through
-# the signed manifest, which released clients parse strictly, so the texts are
-# signed through the inventory like the installer and the notes.
-RELEASE_LICENSES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES-go.txt')
+# jerboa's license, notice, the license texts of the Go modules linked into
+# jerboa and jerboad and those of the kernel's third-party code, published from
+# the checkout at releases/<version>/<same path> beside the installer. The
+# Linux binaries and kernel files are downloaded one file at a time through the
+# signed manifest, which released clients parse strictly, so the texts are
+# signed through the inventory like the installer and the notes: install.sh
+# installs the first three in /usr/local/share/doc/jerboa, and the CLI puts the
+# kernel's next to the kernel files it downloads (internal/tools). A release
+# that reuses a published kernel (kernel_source: stable) ships the kernel texts
+# of this checkout, which name every vendored dependency the kernel can have
+# (test_third_party_licenses.py).
+RELEASE_LICENSES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES-go.txt', 'kernel/THIRD_PARTY_LICENSES')
 
 # Host tools published beside each newly built kernel, so a client can run the
 # mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel

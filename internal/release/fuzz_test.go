@@ -185,3 +185,30 @@ func FuzzVersions(f *testing.F) {
 		require.Equal(t, v, again)
 	})
 }
+
+func FuzzParseInventoryAsset(f *testing.F) {
+	const key = "releases/v1.2.0/LICENSE"
+	digest := strings.Repeat("ab", 32)
+	for _, seed := range []string{
+		`{"version":"v1.2.0","assets":{"releases/v1.2.0/LICENSE":{"sha256":"` + digest + `","size":10}}}`,
+		`{"version":"v1.2.0","assets":{"releases/v1.2.0/LICENSE":{"sha256":"` + digest + `","size":0}}}`,
+		`{"version":"v1.2.0","assets":{"releases/v1.2.0/LICENSE":{"sha256":"AB","size":9223372036854775807}}}`,
+		`{"version":"v1.1.0","assets":{}}`,
+		`{"version":"v1.2.0","assets":null}`,
+		`{"version":"v1.2.0","assets":{"releases/v1.2.0/LICENSE":null}}`,
+		`{}`, `[]`, ``, `{"version":`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		a, err := ParseInventoryAsset(data, "v1.2.0", key, "https://x")
+		if err != nil {
+			require.Equal(t, Asset{}, a)
+			return
+		}
+		require.Equal(t, "https://x/"+key, a.URL)
+		require.Len(t, a.SHA256, 64)
+		require.Positive(t, a.Size)
+		require.LessOrEqual(t, a.Size, int64(maxInventoryText))
+	})
+}

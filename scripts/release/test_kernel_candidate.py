@@ -40,9 +40,9 @@ class KernelCandidateTests(unittest.TestCase):
         c.write_json('release-lock.json', self.spec)
         Path('scripts').mkdir()
         Path('scripts/install.sh').write_text('#!/bin/sh\n# tested bootstrap\nMIN_GENERATED=""\n')
+        Path('kernel').mkdir()
         for name in c.RELEASE_LICENSES:
             Path(name).write_text(name + ' text\n')
-        Path('kernel').mkdir()
         Path('kernel/VERSION').write_text('0.2.1\n')
         for name in ['tools/bin/mkfs', 'tools/bin/dump', 'platform/pc/boot/boot.img',
                      'platform/pc/bin/kernel.img', 'platform/pc/bin/kernel.elf']:
