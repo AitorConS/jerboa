@@ -288,6 +288,71 @@ static boolean preallocated_table_tests(heap h, u64 (*key_function)(void *x), u6
     return true;
 }
 
+/* A heap that fails allocations larger than a table entry while fail is set, as a kernel heap
+ * that cannot grow does. */
+typedef struct entries_only_heap {
+    struct heap h;
+    heap parent;
+    boolean fail;
+} *entries_only_heap;
+
+static u64 entries_only_alloc(heap h, bytes size)
+{
+    entries_only_heap eh = (entries_only_heap)h;
+    if (eh->fail && (size > sizeof(struct entry)))
+        return INVALID_PHYSICAL;
+    return allocate_u64(eh->parent, size);
+}
+
+static void entries_only_dealloc(heap h, u64 a, bytes size)
+{
+    deallocate_u64(((entries_only_heap)h)->parent, a, size);
+}
+
+/* A table that cannot allocate larger buckets keeps working, and grows once it can. */
+static boolean resize_fail_table_tests(heap h, u64 n_elem)
+{
+    struct entries_only_heap eh = {
+        .h = { .alloc = entries_only_alloc, .dealloc = entries_only_dealloc },
+        .parent = h,
+    };
+    table t = allocate_table(&eh.h, identity_key, pointer_equal);
+    if (t == INVALID_ADDRESS) {
+        msg_err("%s error: allocate_table failed", func_ss);
+        return false;
+    }
+    int buckets = t->buckets;
+    eh.fail = true;
+    for (u64 count = 1; count <= n_elem; count++)
+        table_set(t, (void *)count, (void *)(count + 1));
+    if ((t->buckets != buckets) || (table_elements(t) != n_elem)) {
+        msg_err("%s error: %d buckets (%d before), %d elements", func_ss, t->buckets, buckets,
+                table_elements(t));
+        return false;
+    }
+    table_validate(t, ss("resize_fail_table_tests: filled without resizing"));
+    for (u64 count = 1; count <= n_elem; count++) {
+        if (table_find(t, (void *)count) != (void *)(count + 1)) {
+            msg_err("%s error: element %ld not found", func_ss, count);
+            return false;
+        }
+    }
+    eh.fail = false;
+    table_set(t, (void *)(n_elem + 1), (void *)(n_elem + 2));
+    if (t->buckets <= buckets) {
+        msg_err("%s error: table did not grow once memory was available", func_ss);
+        return false;
+    }
+    for (u64 count = 1; count <= n_elem + 1; count++) {
+        if (table_find(t, (void *)count) != (void *)(count + 1)) {
+            msg_err("%s error: element %ld not found after resize", func_ss, count);
+            return false;
+        }
+    }
+    deallocate_table(t);
+    return true;
+}
+
 #define BASIC_ELEM_COUNT  512
 #define STRESS_ELEM_COUNT (1ull << 20)
 
@@ -317,6 +382,10 @@ int main(int argc, char **argv)
 
     if (!preallocated_table_tests(h, identity_key, BASIC_ELEM_COUNT)) {
         test_error("preallocated table test");
+    }
+
+    if (!resize_fail_table_tests(h, BASIC_ELEM_COUNT)) {
+        test_error("resize failure table test");
     }
 
     exit(EXIT_SUCCESS);
