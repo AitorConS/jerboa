@@ -165,6 +165,12 @@ Which versions exist, and where:
   flow after 90 seconds without traffic and serving at most 1024 clients per
   VM at a time. (#349)
 
+- **A Firecracker VM run with `--attach --rm` is removed when it is
+  stopped** after its attached `jerboa run` was killed. The removal could
+  find the VM still owned by the stop and give up, leaving it listed as
+  `stopped` until removed by hand. It is now tried again once the stop
+  has finished. (#377)
+
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
   distro, and with Jerboa Desktop for macOS, which bundles its own. It also
@@ -244,6 +250,7 @@ Which versions exist, and where:
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
+
 - **A program killed by a signal no longer crashes the kernel while the VM
   shuts down.** When a signal's default action ended a program (for example
   `SIGTERM`, `SIGUSR1` or `SIGPIPE` without a handler), a disk read finishing
