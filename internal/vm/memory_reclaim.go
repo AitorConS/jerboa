@@ -57,13 +57,21 @@ func fcBalloonConfig() *fcBalloon {
 const qemuBalloonDevice = "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on,vectors=5"
 
 // qemuBalloonArgs returns the QEMU arguments of the balloon device, or none
-// when memory reclaim is off or the QEMU binary has no free page reporting
-// (before QEMU 5.1), which would refuse to start with the property.
+// when memory reclaim is off or the QEMU binary's balloon device lacks free
+// page reporting (before QEMU 5.1) or a vectors property: QEMU refuses to
+// start with a property its device does not have, and without vectors=5 the
+// guest cannot attach the device.
 func qemuBalloonArgs(qemuBin string) []string {
 	if !MemoryReclaim() || !qemuFreePageReporting(qemuBin) {
 		return nil
 	}
 	return []string{"-device", qemuBalloonDevice}
+}
+
+// QEMUSupportsMemoryReclaim reports whether qemuBin's balloon device has
+// the properties memory reclaim needs, so VMs it runs get the balloon device.
+func QEMUSupportsMemoryReclaim(qemuBin string) bool {
+	return qemuFreePageReporting(qemuBin)
 }
 
 // qemuBalloonProbeTimeout bounds the capability probe, which runs on the VM
@@ -92,7 +100,7 @@ var qemuFreePageReporting = func(qemuBin string) bool {
 	balloonProbe.done = true
 	balloonProbe.ok = parseQEMUBalloonHelp(string(out))
 	if !balloonProbe.ok {
-		slog.Warn("QEMU balloon device has no free page reporting (QEMU before 5.1); guests keep the memory they free", "qemu", qemuBin)
+		slog.Warn("QEMU balloon device has no free page reporting or no vectors property; guests keep the memory they free", "qemu", qemuBin)
 	}
 	return balloonProbe.ok
 }
@@ -104,13 +112,19 @@ var balloonProbe struct {
 }
 
 // parseQEMUBalloonHelp reports whether the output of
-// "qemu -device virtio-balloon-pci,help" lists the free-page-reporting
-// property.
+// "qemu -device virtio-balloon-pci,help" lists both properties
+// qemuBalloonDevice sets beyond deflate-on-oom: free-page-reporting and
+// vectors. Some QEMU builds have the first but not the second, and refuse to
+// start with "Property 'virtio-balloon-pci.vectors' not found".
 func parseQEMUBalloonHelp(out string) bool {
+	var reporting, vectors bool
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "free-page-reporting=") {
-			return true
+		switch l := strings.TrimSpace(line); {
+		case strings.HasPrefix(l, "free-page-reporting="):
+			reporting = true
+		case strings.HasPrefix(l, "vectors="):
+			vectors = true
 		}
 	}
-	return false
+	return reporting && vectors
 }

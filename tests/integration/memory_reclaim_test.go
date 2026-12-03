@@ -92,6 +92,9 @@ func TestMemoryReclaim(t *testing.T) {
 	})
 	t.Run("qemu", func(t *testing.T) {
 		requireQEMU(t)
+		if !vm.QEMUSupportsMemoryReclaim(defaultQEMU) {
+			t.Skip("this QEMU's balloon device lacks free page reporting or the vectors property")
+		}
 		runReclaim(t, func() vm.Manager { return vm.NewQEMUManager(defaultQEMU) }, diskPath, true)
 	})
 }
