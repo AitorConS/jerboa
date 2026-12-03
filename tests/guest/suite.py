@@ -51,6 +51,9 @@ CASES = [
     ("pub_halt", "pub_halt.c",
      ["--disk-size", "256M", "--option", "tfs_halt_on_pub_entry:64", "--any-exit"], [],
      ["tfs: test halt with the filesystem lock held", "PUB HALT RESTART PASS"]),
+    ("signal_exit_abort", "signal_exit.c",
+     ["--cpus", "1", "--memory", "128", "--disk-size", "1G", "--option", "expected_exit_code:6"],
+     ["abort"], ["RAISING SIGNAL 6", "SIGNAL RESTART PASS"]),
 ]
 
 

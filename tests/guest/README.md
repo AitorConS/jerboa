@@ -181,6 +181,15 @@ forever. Boot again with `--reuse-disk` for `PUB HALT RESTART PASS`: the file
 synced before the halt is intact. `--any-exit` accepts the failed exit when
 the marker is present.
 
+`signal_exit.c` checks that a program killed by a signal still gets the normal
+shutdown, unlike a kernel failure. With argument `abort` it writes `/note`
+without fsync and calls `abort()` while eight threads read a file larger than
+the page cache. Run it with `--cpus 1 --memory 128 --disk-size 1G --option
+expected_exit_code:6 --expect 'RAISING SIGNAL 6'`: only exit code 6 counts as
+a clean exit. Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
+shutdown synced `/note`. A kernel that skips the shutdown handlers and the
+sync fails both boots.
+
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 `--reuse-disk --memory 2048` and expect `LARGE WRITE RESTART PASS`. This exercises
