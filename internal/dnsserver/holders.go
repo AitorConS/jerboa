@@ -19,7 +19,7 @@ type Holder struct {
 	// PID is 0 when the socket was found but not its process: the caller
 	// may not read the descriptors of another user's processes.
 	PID int
-	// Command is the process's command line, or its name.
+	// Command is the process's executable (argv[0]), or its name.
 	Command string
 }
 
@@ -39,7 +39,7 @@ func Holders(addr string) ([]Holder, error) {
 	return holders("/proc", addr)
 }
 
-// maxCommand bounds a command line kept for a log line.
+// maxCommand bounds an executable path kept for a log line.
 const maxCommand = 256
 
 func holders(proc, addr string) ([]Holder, error) {
@@ -146,16 +146,20 @@ func parseProcAddr(s string) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(netip.AddrFrom4(b), uint16(p)), true
 }
 
-// command is a process's command line, or its name when the command line is
-// empty or cannot be read.
+// command is a process's executable as it was started (argv[0]), or its
+// name. Never the rest of the command line: a daemon started with the
+// deprecated --auth-token and similar flags carries a secret there, and this
+// ends up in logs.
 func command(proc, pid string) string {
 	data, err := os.ReadFile(filepath.Join(proc, pid, "cmdline"))
-	if err == nil && len(data) > 0 {
-		s := strings.TrimSpace(string(bytes.ReplaceAll(data, []byte{0}, []byte{' '})))
-		if len(s) > maxCommand {
-			s = s[:maxCommand] + "..."
+	if err == nil {
+		if argv0, _, _ := bytes.Cut(data, []byte{0}); len(argv0) > 0 {
+			s := string(argv0)
+			if len(s) > maxCommand {
+				s = s[:maxCommand] + "..."
+			}
+			return s
 		}
-		return s
 	}
 	comm, err := os.ReadFile(filepath.Join(proc, pid, "comm"))
 	if err != nil {

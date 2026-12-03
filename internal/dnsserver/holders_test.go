@@ -78,13 +78,30 @@ func TestHoldersNamesTheProcessesThatKeepTheAddress(t *testing.T) {
 	}
 	cmdlines := map[int]string{
 		50:  "/usr/lib/systemd/systemd-resolved\x00",
-		101: "/work/dist/jerboad\x00--host\x00unix:///tmp/jb-e2e-1/d.sock\x00",
+		101: "/work/dist/jerboad\x00--host\x00unix:///tmp/jb-e2e-1/d.sock\x00--auth-token=s3cret\x00",
 		102: "",
 	}
 	got, err := holders(fakeProc(t, udp, tcp, procs, cmdlines), "10.53.0.53:53")
 	require.NoError(t, err)
-	require.Equal(t, []Holder{{PID: 101, Command: "/work/dist/jerboad --host unix:///tmp/jb-e2e-1/d.sock"}}, got)
-	require.Equal(t, "pid 101 (/work/dist/jerboad --host unix:///tmp/jb-e2e-1/d.sock)", got[0].String())
+	require.Equal(t, []Holder{{PID: 101, Command: "/work/dist/jerboad"}}, got)
+	require.Equal(t, "pid 101 (/work/dist/jerboad)", got[0].String())
+}
+
+func TestHoldersNeverShowArguments(t *testing.T) {
+	// A daemon started with a deprecated token flag has the secret in argv.
+	cmdlines := map[int]string{
+		101: "jerboad\x00--auth-token\x00s3cret\x00--cluster-token=c1uster\x00",
+		102: "", // a kernel thread or a zombie: its name
+	}
+	root := fakeProc(t, []sock{{"10.53.0.53:53", "07", "101"}, {"0.0.0.0:53", "07", "102"}}, nil,
+		map[int][]string{101: {"101"}, 102: {"102"}}, cmdlines)
+	got, err := holders(root, "10.53.0.53:53")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []Holder{{PID: 101, Command: "jerboad"}, {PID: 102, Command: "comm"}}, got)
+	for _, h := range got {
+		require.NotContains(t, h.String(), "s3cret")
+		require.NotContains(t, h.String(), "c1uster")
+	}
 }
 
 func TestHoldersReportsASocketWithoutAVisibleProcess(t *testing.T) {

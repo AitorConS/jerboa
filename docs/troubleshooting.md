@@ -497,7 +497,7 @@ its guests can be stopped.
 If it fails with `address already in use`, another process holds
 `10.53.0.53:53` (or port 53 on every address), and the daemon runs without
 guest DNS. The error line's `held_by` field names it, for example
-`pid 4242 (/usr/local/bin/jerboad ...)`: most often a second `jerboad` that
+`pid 4242 (/usr/local/bin/jerboad)`: most often a second `jerboad` that
 was started by hand or survived a stop. Stop that process, then restart the
 daemon. `sudo ss -lunp 'sport = :53'` lists the same sockets.
 
