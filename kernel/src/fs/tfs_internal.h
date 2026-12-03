@@ -104,6 +104,7 @@ typedef struct extent {
     tuple md;                   /* shortcut to extent meta; only published state */
     uninited uninited;
     u32 pubs;                   /* pending publications referring to this extent */
+    struct tfs_pub *pub;        /* the newest of them, or 0 (see tfs_pub_entry()) */
     /* v6 page maps of an uninited extent, one bit per page of the allocation
      * (see tfs_map_*): pages whose data writes were issued, and pages whose
      * data is published in the log (attribute idesc). 0 when unused. */

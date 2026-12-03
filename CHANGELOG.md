@@ -82,6 +82,15 @@ Which versions exist, and where:
   example a second `jerboad`). It then runs without guest DNS, as before:
   stop that process and restart the daemon. (#373)
 
+- **Random writes into large sparse files allocate storage in 1 MiB
+  windows.** Once a file has 1024 extents, a write into one of its holes
+  allocates the aligned 1 MiB around it (within the hole and the file
+  length); the rest of the window reads as zeros and later writes there reuse
+  it. Such a file can take up to 1 MiB of the volume, and report that much
+  in `st_blocks`, for each MiB it was written in, even where only one block
+  was. Files with fewer extents, appends and preallocated files are mapped
+  as before.
+
 ### Fixed
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
@@ -100,6 +109,12 @@ Which versions exist, and where:
   and `compose down` also takes away any VM it started for the stack but had
   not recorded. A VM left behind this way by an earlier version is not
   found; stop and remove it with `jerboa stop` and `jerboa rm`. (#353)
+
+- **Random 4 KiB writes into sparse files no longer crash the guest.** fio
+  `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
+  extent of its own; a few hundred thousand of them exhausted the kernel's
+  memory and the guest failed. The windows above bound the extents to about
+  one per MiB written.
 
 - **Data written just before a guest exits, or before `sync()`, is on disk
   when it returns.** The shutdown sync and `sync()` waited only for the

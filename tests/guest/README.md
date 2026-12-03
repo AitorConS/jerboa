@@ -199,7 +199,23 @@ preallocated, then exit without syncing. Run it with `--cpus 4 --memory 2048
 with `--reuse-disk` and expect `SPARSE RANDOM WRITE RESTART PASS`: every
 written block holds its data and every other block reads as zeros. A kernel
 whose shutdown sync returns while writeback of the many small dirty ranges is
-still in progress loses the blocks at the higher offsets.
+still in progress loses the blocks at the higher offsets. Pass `100000` as
+the program argument (writes per thread) for the many-extent case, with
+`--timeout 300` as in the CI suite. The program does not count extents. A
+kernel that gives each of these 400 000 writes an extent of its own runs out
+of memory for their bookkeeping: the writes fail at the exit sync, and the
+reboot check finds the blocks missing (a kernel that also loses the failed
+writes' completions hangs in that sync instead). With the 1 MiB windows of
+`tfs_sparse_window()` the run takes seconds.
+
+`sparse_window.c` covers the edge cases of the 1 MiB windows: writes that
+span a window boundary, that sit right before or after an existing extent,
+that reach the partial last block, and a truncate into the middle of a window
+followed by an extension. Every byte is compared with a model of the file,
+and the file must take more than 16 MiB of storage, which only the windows
+allocate: a kernel that maps these writes exactly fails.
+Run it with `--memory 512 --disk-size 1G` and expect `SPARSE WINDOW PASS`,
+then `SPARSE WINDOW RESTART PASS` with `--reuse-disk`.
 
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with

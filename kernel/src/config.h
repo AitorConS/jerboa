@@ -61,6 +61,10 @@
 /* Memory for v6 extent page maps (two bits per page); over it, writes into
  * uninited extents convert them whole. 8 MiB covers ~32 GiB of extents. */
 #define TFS_MAP_MEMORY_LIMIT (8 * MB)
+/* A write into a hole of a file with this many extents maps the aligned window
+ * around it (see tfs_sparse_window()). */
+#define TFS_SPARSE_EXTENTS 1024
+#define TFS_SPARSE_WINDOW  (1 * MB)
 /* Minimum number of obsolete log entries needed to trigger a log compaction. */
 #define TFS_LOG_COMPACT_OBSOLETE   8192
 /* Log compaction is not triggered if the ratio between total entries and

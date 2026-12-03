@@ -85,6 +85,7 @@ static inline extent allocate_extent(heap h, range file_blocks, range storage_bl
     e->allocated = range_span(storage_blocks);
     e->uninited = 0;
     e->pubs = 0;
+    e->pub = 0;
     e->map = e->map_pub = 0;
     e->map_pages = 0;
     e->corrupt = false;
@@ -1149,22 +1150,49 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
     return i.end;
 }
 
-static int fill_gap(tfsfile f, sg_list sg, range blocks, merge m, u64 headroom, u64 *edge)
+#ifdef KERNEL
+/* An uninited extent with a page map covering all of window, or 0 if there is
+ * no contiguous storage or map memory for it. */
+static extent tfs_window_extent(tfs fs, range window)
 {
-    tfs_debug("   %s: writing new extent blocks %R, headroom 0x%lx\n", func_ss, blocks, headroom);
     extent ex;
+    if (create_extent(fs, window, true, 0, &ex) != 0)
+        return 0;
+    if (range_equal(ex->node.r, window) && tfs_map_alloc(fs, ex, true))
+        return ex;
+    filesystem_free_storage(fs, irangel(ex->start_block, ex->allocated));
+    deallocate_extent(fs, ex);
+    return 0;
+}
+#endif
+
+/* window: empty, or a hole around blocks to map whole (see tfs_sparse_window()). */
+static int fill_gap(tfsfile f, sg_list sg, range blocks, merge m, u64 headroom, range window,
+                    u64 *edge)
+{
+    tfs_debug("   %s: writing new extent blocks %R, headroom 0x%lx, window %R\n", func_ss,
+              blocks, headroom, window);
+    extent ex = 0;
     tfs fs = tfs_from_file(f);
-    /* Logged uninited even when written now: write_extent() publishes it
-     * initialized once its data is durable. */
-    int fss = create_extent(fs, blocks, true, headroom, &ex);
-    if (fss != 0)
-        return fss;
-    blocks = ex->node.r;
+    int fss;
+#ifdef KERNEL
+    if (range_span(window))
+        ex = tfs_window_extent(fs, window);
+#endif
+    if (!ex) {
+        /* Logged uninited even when written now: write_extent() publishes it
+         * initialized once its data is durable. */
+        fss = create_extent(fs, blocks, true, headroom, &ex);
+        if (fss != 0)
+            return fss;
+    }
+    range r = ex->node.r;
     fss = add_extent_to_file(f, ex);
     if (fss != 0) {
         destroy_extent(fs, ex);
         return fss;
     }
+    blocks = range_intersection(blocks, r);
     if (m)
         write_extent(f, ex, sg, blocks, m);
     *edge = blocks.end;
@@ -1435,18 +1463,15 @@ static boolean tfs_pub_entry_fault(void)
 }
 #endif
 
-/* The current generation's publication entry for an extent. */
+/* The current generation's publication entry for an extent. Every write
+ * looks it up: a scan of fs->pubs would cost as much as the extents written
+ * in this generation, which random writes into a sparse file make many. */
 static struct tfs_pub *tfs_pub_entry(tfsfile f, extent ex)
 {
     tfs fs = tfs_from_file(f);
-    struct tfs_pub *p;
-    for (int i = vector_length(fs->pubs) - 1; i >= 0; i--) {
-        p = vector_get(fs->pubs, i);
-        if (p->gen != fs->wgen)
-            break;
-        if (p->ex == ex)
-            return p;
-    }
+    struct tfs_pub *p = ex->pub;
+    if (p && p->gen == fs->wgen)
+        return p;
 #ifdef KERNEL
     if (tfs_pub_entry_fault())
         return INVALID_ADDRESS;
@@ -1467,6 +1492,7 @@ static struct tfs_pub *tfs_pub_entry(tfsfile f, extent ex)
     p->bits_bytes = 0;
     vector_push(fs->pubs, p);
     ex->pubs++;
+    ex->pub = p;
     f->f.status |= FSF_DIRTY_DATASYNC;
     tfs_pub_arm_timer(fs);
     return p;
@@ -1508,6 +1534,8 @@ static int tfs_pub_register_pages(tfsfile f, extent ex, u64 first, u64 last)
 
 static void tfs_pub_free(tfs fs, struct tfs_pub *p)
 {
+    if (p->ex && p->ex->pub == p)
+        p->ex->pub = 0;
     if (p->bits)
         deallocate(fs->fs.h, p->bits, p->bits_bytes);
     deallocate(fs->fs.h, p, sizeof(*p));
@@ -1544,6 +1572,7 @@ static void tfs_pub_detach(tfs fs, extent ex)
             ex->pubs--;
         }
     }
+    ex->pub = 0;
 }
 
 /* Publish the pages of p in the extent's map; once every page of the extent
@@ -2026,6 +2055,43 @@ static u64 tfs_append_headroom(tfs fs, rmnode prev, u64 start, merge m)
     return MIN(range_span(prev->r), MIN_EXTENT_ALLOC_SIZE >> fs->fs.blocksize_order);
 }
 
+/* Mapping for random writes into sparse files.
+ *
+ * A write into a hole gets an extent of exactly its size, so random 4 KiB
+ * writes into a file that was extended with ftruncate (fio --fallocate=none)
+ * give every write an extent of its own. The kernel keeps every extent in
+ * memory, in the log and in the publication state; a few hundred thousand of
+ * them exhaust a guest of a few GiB.
+ *
+ * So once a file has TFS_SPARSE_EXTENTS extents, a write into a hole inside
+ * the file maps the TFS_SPARSE_WINDOW-aligned window around it, clipped to
+ * the hole and to the file length, with an uninited extent and a page map:
+ * the window reads as zeros except for the pages written, and later writes
+ * into it reuse the extent. A file then has at most one extent per window
+ * beyond the first TFS_SPARSE_EXTENTS. The window's storage is allocated even
+ * where it was never written; files with fewer extents, appends and writes
+ * past the end of the file are mapped exactly as before. Without contiguous
+ * storage or map memory for the window, the write is mapped exactly. */
+static range tfs_sparse_window(tfs fs, tfsfile f, rmnode prev, rmnode next, range blocks)
+{
+    range none = irange(0, 0);
+#ifdef KERNEL
+    if (!f->f.md || fs->version < TFS_VERSION || f->extentmap->t.count < TFS_SPARSE_EXTENTS)
+        return none;
+    u64 order = fs->fs.blocksize_order;
+    u64 eof = (fsfile_get_length(&f->f) + MASK(order)) >> order;
+    if (blocks.end > eof)
+        return none;
+    u64 w = TFS_SPARSE_WINDOW >> order;
+    u64 start = blocks.start & ~(w - 1);
+    range window = irange(MAX(start, prev == INVALID_ADDRESS ? 0 : prev->r.end),
+                          MIN(start + w, next == INVALID_ADDRESS ? eof : next->r.start));
+    if (range_contains(window, blocks) && range_span(window) > range_span(blocks))
+        return window;
+#endif
+    return none;
+}
+
 static status extents_range_handler(tfs fs, tfsfile f, range q, sg_list sg, merge m)
 {
     assert(range_span(q) > 0);
@@ -2065,10 +2131,14 @@ static status extents_range_handler(tfs fs, tfsfile f, range q, sg_list sg, merg
 
                 /* fill space */
                 u64 headroom = tfs_append_headroom(fs, prev, blocks.start, m);
+                range window = headroom ? irange(0, 0) :
+                    tfs_sparse_window(fs, f, prev, next, irange(blocks.start, limit));
                 while (blocks.start < limit) {
                     tfs_debug("   fill start 0x%lx, limit 0x%lx\n", blocks.start, limit);
-                    fss = fill_gap(f, sg, irange(blocks.start, limit), m, headroom, &blocks.start);
+                    fss = fill_gap(f, sg, irange(blocks.start, limit), m, headroom, window,
+                                   &blocks.start);
                     headroom = 0;
+                    window = irange(0, 0);
                     if (fss != 0) {
                         status s = timm("result", "unable to create extent");
                         return timm_append(s, "fsstatus", "%d", fss);
