@@ -354,7 +354,7 @@ static boolean touch_or_fill_page_nodelocked(pagecache_node pn, pagecache_page p
     case PAGECACHE_PAGESTATE_FREE:
         if (!realloc_pagelocked(pc, pp)) {
             if (m)
-                apply(apply_merge(m), timm("result", "failed to reallocate pagecache_page"));
+                merge_apply_status(m, timm("result", "failed to reallocate pagecache_page"));
             pagecache_unlock_state(pc);
             return false;
         }
@@ -554,7 +554,7 @@ static pagecache_page touch_or_fill_page_by_num_nodelocked(pagecache_node pn, u6
 {
     pagecache_page pp = page_lookup_or_alloc_nodelocked(pn, n);
     if (pp == INVALID_ADDRESS)
-        apply(apply_merge(m), timm("result", "failed to allocate pagecache_page"));
+        merge_apply_status(m, timm("result", "failed to allocate pagecache_page"));
     else
         touch_or_fill_page_nodelocked(pn, pp, m);
     return pp;

@@ -75,6 +75,10 @@
 #define MEM_CLEAN_THRESHOLD (64 * MB)
 #define MEM_CLEAN_THRESHOLD_SHIFT   6
 #define PAGECACHE_SCAN_PERIOD_SECONDS 5
+
+/* After a fatal error, the exit follows this long after the kernel log save
+ * started even if the save has not completed (see kernel_halt()). */
+#define KERNEL_HALT_TIMEOUT seconds(10)
 #define PAGEHEAP_MEMORY_RESERVE         (8 * MB)
 #define PAGEHEAP_LOWMEM_MEMORY_RESERVE  (4 * MB)
 #define PAGEHEAP_LOWMEM_PAGESIZE        (1 * MB)

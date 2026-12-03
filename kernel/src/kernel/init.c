@@ -882,8 +882,13 @@ static void __attribute__((noreturn)) shutdown(int status, boolean sync)
     shutting_down |= SHUTDOWN_ONGOING;
     wakeup_or_interrupt_cpu_all();
 
-    vector_foreach(shutdown_completions, h)
-        apply(h, status, m);
+    /* The handlers flush the syslog file, write core dumps and print
+     * statistics, through the filesystem and the locks of the code that may
+     * just have failed: kernel_halt() skips them (see there). */
+    if (sync) {
+        vector_foreach(shutdown_completions, h)
+            apply(h, status, m);
+    }
     apply(sh, STATUS_OK);
     cpuinfo ci = current_cpu();
     if (ci->state == cpu_interrupt) {
@@ -899,12 +904,37 @@ void __attribute__((noreturn)) kernel_shutdown(int status)
     shutdown(status, true);
 }
 
+static struct {
+    struct timer t;
+    closure_struct(timer_handler, expired);
+    int status;
+} halt_timer;
+
+closure_func_basic(timer_handler, void, halt_timer_expired,
+                   u64 expiry, u64 overruns)
+{
+    if (overruns != timer_disabled)
+        vm_exit(halt_timer.status);
+}
+
 /* After a fatal error the kernel's state is not trusted: the failing code may
  * hold a filesystem lock, or memory may have run out, and a sync could then
  * block forever or fail again. Only the kernel log is saved; the volumes are
- * left as a power loss would leave them, which their logs recover from. */
+ * left as a power loss would leave them, which their logs recover from.
+ *
+ * The shutdown handlers are skipped: none is needed to exit, and each can
+ * block on the failing code (the syslog, trace log and core dump handlers
+ * write files, strace prints its table, the missing-files list walks a table).
+ * The kernel log save goes through the storage driver, which the
+ * failing code may also hold: a timer bounds it, and the exit follows without
+ * it once KERNEL_HALT_TIMEOUT has passed. */
 void __attribute__((noreturn)) kernel_halt(int status)
 {
+    halt_timer.status = status;
+    init_timer(&halt_timer.t);
+    register_timer(kernel_timers, &halt_timer.t, CLOCK_ID_MONOTONIC,
+                   KERNEL_HALT_TIMEOUT, false, 0,
+                   init_closure_func(&halt_timer.expired, timer_handler, halt_timer_expired));
     shutdown(status, false);
 }
 
