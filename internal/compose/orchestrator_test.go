@@ -25,6 +25,8 @@ type fakeBackend struct {
 	volumes  map[string]int64
 	networks map[string]api.NetworkInfo
 	vms      map[string]api.VMInfo
+	// owner is the project each VM was run for.
+	owner    map[string]string
 	params   map[string]api.RunParams
 	runOrder []string
 	nextID   int
@@ -36,6 +38,7 @@ type fakeBackend struct {
 	failRun           map[string]error
 	failStop          map[string]error
 	failNetworkRemove error
+	failProjectVMs    error
 	// runGate, when set, is waited on by every Run.
 	runGate chan struct{}
 	runHit  chan struct{}
@@ -47,6 +50,7 @@ func newFakeBackend() *fakeBackend {
 		volumes:  map[string]int64{},
 		networks: map[string]api.NetworkInfo{},
 		vms:      map[string]api.VMInfo{},
+		owner:    map[string]string{},
 		params:   map[string]api.RunParams{},
 		failRun:  map[string]error{},
 		failStop: map[string]error{},
@@ -104,7 +108,7 @@ func (b *fakeBackend) RemoveNetwork(_ context.Context, name string) error {
 	return nil
 }
 
-func (b *fakeBackend) Run(_ context.Context, p api.RunParams) (api.VMInfo, error) {
+func (b *fakeBackend) Run(_ context.Context, project string, p api.RunParams) (api.VMInfo, error) {
 	if b.runHit != nil {
 		b.runHit <- struct{}{}
 	}
@@ -120,6 +124,7 @@ func (b *fakeBackend) Run(_ context.Context, p api.RunParams) (api.VMInfo, error
 	id := fmt.Sprintf("%064x", b.nextID)
 	info := api.VMInfo{ID: id, Name: p.Name, State: "running", Health: b.health}
 	b.vms[id] = info
+	b.owner[id] = project
 	b.params[p.Name] = p
 	b.runOrder = append(b.runOrder, p.Name)
 	return info, nil
@@ -133,6 +138,36 @@ func (b *fakeBackend) VM(_ context.Context, id string) (api.VMInfo, error) {
 		return api.VMInfo{}, fmt.Errorf("vm %s: %w", id, compose.ErrNotFound)
 	}
 	return v, nil
+}
+
+func (b *fakeBackend) ProjectVMs(_ context.Context, project string) ([]api.VMInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failProjectVMs != nil {
+		return nil, b.failProjectVMs
+	}
+	var out []api.VMInfo
+	for id, p := range b.owner {
+		if v, ok := b.vms[id]; ok && p == project {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// replace does what jerboa start does to a stopped VM: it boots a new VM
+// with the same config, and so the same owner, and returns its ID. The old
+// VM is left for the caller to remove.
+func (b *fakeBackend) replace(id string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nextID++
+	newID := fmt.Sprintf("%064x", b.nextID)
+	v := b.vms[id]
+	v.ID, v.State = newID, "running"
+	b.vms[newID] = v
+	b.owner[newID] = b.owner[id]
+	return newID
 }
 
 func (b *fakeBackend) StopVM(_ context.Context, id string, force bool) error {
@@ -156,6 +191,7 @@ func (b *fakeBackend) RemoveVM(_ context.Context, id string) error {
 		return errors.New("vm must be stopped first")
 	}
 	delete(b.vms, id)
+	delete(b.owner, id)
 	return nil
 }
 
@@ -450,7 +486,7 @@ func TestUpStateWriteFailures(t *testing.T) {
 func TestImport(t *testing.T) {
 	o, store, b, _ := newOrchestrator(t)
 	prefix := compose.ScopePrefix(project)
-	vm, err := b.Run(context.Background(), api.RunParams{Name: "web"})
+	vm, err := b.Run(context.Background(), "", api.RunParams{Name: "web"}) // started by an earlier CLI: no owner
 	require.NoError(t, err)
 	st := compose.State{Project: project, Services: map[string]string{"web": vm.ID, "gone": strings.Repeat("f", 64)}, CreatedNetworks: []string{prefix + "back"}}
 
@@ -477,7 +513,7 @@ func TestImport(t *testing.T) {
 
 func TestImportRefusesForeignStates(t *testing.T) {
 	o, store, b, _ := newOrchestrator(t)
-	victim, err := b.Run(context.Background(), api.RunParams{Name: "someone-else"})
+	victim, err := b.Run(context.Background(), "", api.RunParams{Name: "someone-else"})
 	require.NoError(t, err)
 	cases := map[string]compose.State{
 		"VM of another name":   {Project: project, Services: map[string]string{"web": victim.ID}},
@@ -559,4 +595,156 @@ func TestValidateProject(t *testing.T) {
 	require.Error(t, compose.ValidateProject(strings.Repeat("x", 5000), ""))
 	require.Error(t, compose.ValidateProject("p", "name\nwith newline"))
 	require.Error(t, compose.ValidateProject("p\xff", ""))
+}
+
+func serviceIDs(t *testing.T, o *compose.Orchestrator) map[string]string {
+	t.Helper()
+	p, err := o.Get(context.Background(), project)
+	require.NoError(t, err)
+	ids := map[string]string{}
+	for _, svc := range p.Services {
+		ids[svc.Service] = svc.ID
+	}
+	return ids
+}
+
+// When the daemon replaces a service's VM (jerboa start on a stopped one),
+// the project records the new VM and down takes it away.
+func TestReplacedVMIsFollowed(t *testing.T) {
+	o, store, b, _ := newOrchestrator(t)
+	_, err := up(t, o)
+	require.NoError(t, err)
+	st, err := store.Get(project)
+	require.NoError(t, err)
+	old := st.Services["db"]
+	require.NoError(t, b.StopVM(context.Background(), old, false))
+	newID := b.replace(old)
+	require.NoError(t, o.Replaced(old, newID))
+	require.NoError(t, b.RemoveVM(context.Background(), old))
+
+	st, err = store.Get(project)
+	require.NoError(t, err)
+	require.Equal(t, newID, st.Services["db"])
+	require.Equal(t, newID, serviceIDs(t, o)["db"])
+
+	require.NoError(t, o.Replaced("not-a-compose-vm", "other"), "a VM no project records is not an error")
+	_, err = o.Down(context.Background(), compose.DownRequest{Project: project, Volumes: true})
+	require.NoError(t, err)
+	require.Empty(t, b.leftovers())
+}
+
+// A replacement the project did not record (the daemon died first) is
+// found by its owner: ps shows it while it runs, and down takes it away with
+// the stopped VM it replaced.
+func TestDownFindsUnrecordedVMs(t *testing.T) {
+	o, store, b, _ := newOrchestrator(t)
+	_, err := up(t, o)
+	require.NoError(t, err)
+	st, err := store.Get(project)
+	require.NoError(t, err)
+	old := st.Services["api"]
+	require.NoError(t, b.StopVM(context.Background(), old, false))
+	newID := b.replace(old)
+	require.Equal(t, newID, serviceIDs(t, o)["api"])
+
+	// A VM of another project is not touched.
+	other, err := b.Run(context.Background(), "/elsewhere/.jerboa-compose-1.json", api.RunParams{Name: "api"})
+	require.NoError(t, err)
+
+	events, err := o.Down(context.Background(), compose.DownRequest{Project: project, Volumes: true})
+	require.NoError(t, err)
+	require.Equal(t, []string{"vm api " + other.ID}, b.leftovers())
+	var stopped []string
+	for _, e := range events {
+		stopped = append(stopped, e.ID)
+	}
+	require.Contains(t, stopped, old)
+	require.Contains(t, stopped, newID)
+}
+
+// If the daemon cannot list the project's VMs, down still takes down what
+// it records but keeps the project, so the next down looks again.
+func TestDownKeepsTheProjectWhenVMsCannotBeListed(t *testing.T) {
+	o, store, b, _ := newOrchestrator(t)
+	_, err := up(t, o)
+	require.NoError(t, err)
+	b.failProjectVMs = errors.New("registry unavailable")
+	_, err = o.Down(context.Background(), compose.DownRequest{Project: project})
+	require.ErrorContains(t, err, "registry unavailable")
+	st, err := store.Get(project)
+	require.NoError(t, err)
+	require.Empty(t, st.Services)
+
+	b.failProjectVMs = nil
+	_, err = o.Down(context.Background(), compose.DownRequest{Project: project, Volumes: true})
+	require.NoError(t, err)
+	require.Empty(t, b.leftovers())
+}
+
+// A replacement is not recorded while an up, down or import of its project
+// runs: the daemon then refuses the start rather than lose track of it.
+func TestReplacedWhileTheProjectIsBusy(t *testing.T) {
+	o, store, b, _ := newOrchestrator(t)
+	b.runGate = make(chan struct{}, 1)
+	b.runGate <- struct{}{} // the first service runs, the second waits
+	b.runHit = make(chan struct{}, 8)
+	done := make(chan error, 1)
+	f := parse(t, stackYAML)
+	go func() {
+		_, err := o.Up(context.Background(), compose.UpRequest{Project: project, File: f})
+		done <- err
+	}()
+	<-b.runHit
+	<-b.runHit
+	st, err := store.Get(project)
+	require.NoError(t, err)
+	db := st.Services["db"]
+	require.NotEmpty(t, db)
+	require.ErrorIs(t, o.Replaced(db, "new"), compose.ErrBusy)
+
+	close(b.runGate)
+	require.NoError(t, <-done)
+	st, err = store.Get(project)
+	require.NoError(t, err)
+	require.Equal(t, db, st.Services["db"])
+}
+
+// Whichever way recording a replacement fails, the store (reopened, as
+// after a daemon restart) records the old VM or the new one, and down
+// takes away both and everything else.
+func TestReplacedStateWriteFailures(t *testing.T) {
+	for _, f := range durabletest.Failures() {
+		t.Run(f.Name, func(t *testing.T) {
+			o, store, b, dir := newOrchestrator(t)
+			_, err := up(t, o)
+			require.NoError(t, err)
+			st, err := store.Get(project)
+			require.NoError(t, err)
+			old := st.Services["web"]
+			require.NoError(t, b.StopVM(context.Background(), old, false))
+			newID := b.replace(old)
+
+			inj := durabletest.Inject(t, f, 0, nil)
+			replacedErr := o.Replaced(old, newID)
+			require.True(t, inj.Fired())
+			if !f.Crash() && f.Step != durable.StepSyncDir {
+				require.Error(t, replacedErr)
+			}
+
+			reopened, err := compose.OpenStore(dir)
+			require.NoError(t, err)
+			for _, name := range storeFiles(t, dir) {
+				require.False(t, durable.IsTemp(name), "leftover %s", name)
+			}
+			got, err := reopened.Get(project)
+			require.NoError(t, err)
+			require.Contains(t, []string{old, newID}, got.Services["web"])
+
+			recovered := compose.NewOrchestrator(reopened, b)
+			recovered.RemoveInterval = time.Millisecond
+			_, err = recovered.Down(context.Background(), compose.DownRequest{Project: project, Volumes: true})
+			require.NoError(t, err)
+			require.Empty(t, b.leftovers())
+		})
+	}
 }

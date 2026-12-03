@@ -40,7 +40,12 @@ type Backend interface {
 	CreateNetwork(ctx context.Context, name, subnet, driver string) error
 	// RemoveNetwork succeeds for a network that does not exist.
 	RemoveNetwork(ctx context.Context, name string) error
-	Run(ctx context.Context, p api.RunParams) (api.VMInfo, error)
+	// Run starts the VM of service p.Name of project. The daemon keeps the
+	// project and service with the VM, and with any VM that replaces it.
+	Run(ctx context.Context, project string, p api.RunParams) (api.VMInfo, error)
+	// ProjectVMs returns every VM Run started for a service of project, or
+	// that replaced one, whatever its ID now is. Name is the service.
+	ProjectVMs(ctx context.Context, project string) ([]api.VMInfo, error)
 	// VM returns the VM with exactly this ID, or an error wrapping
 	// ErrNotFound. Names and ID prefixes are not looked up.
 	VM(ctx context.Context, id string) (api.VMInfo, error)
@@ -256,7 +261,7 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			// daemon, which also allocates dynamic addresses.
 			params.StaticIP = svc.IP != ""
 		}
-		info, err := o.backend.Run(ctx, params)
+		info, err := o.backend.Run(ctx, req.Project, params)
 		if err != nil {
 			return events, fmt.Errorf("service %q: %w", name, err)
 		}
@@ -314,7 +319,9 @@ type DownRequest struct {
 }
 
 // Down stops and removes the project's VMs and networks, and with Volumes
-// its volumes. Each service is forgotten once its VM is gone; what could not
+// its volumes. A service's VMs are the one recorded and any other the daemon
+// started for it (see Backend.ProjectVMs). Each service is forgotten once its
+// VMs are gone; what could not
 // be removed stays recorded, with the error, for the next Down. The project
 // is forgotten only when nothing is left. A project the store does not have
 // is an error wrapping os.ErrNotExist.
@@ -330,22 +337,37 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 	}
 	var events []api.ComposeEvent
 	var failures []error
-	for _, name := range sortedKeys(state.Services) {
-		id := state.Services[name]
-		if _, err := o.backend.VM(ctx, id); err != nil {
-			if !errors.Is(err, ErrNotFound) {
+	// The recorded VM of each service, and any other VM the daemon started
+	// for it: one that replaced it, or one started just before the daemon
+	// died and could record it.
+	unrecorded := map[string][]string{}
+	owned, err := o.backend.ProjectVMs(ctx, req.Project)
+	if err != nil {
+		failures = append(failures, fmt.Errorf("list the project's VMs: %w", err))
+	}
+	for _, v := range owned {
+		if recorded, ok := state.Services[v.Name]; !ok || recorded != v.ID {
+			unrecorded[v.Name] = append(unrecorded[v.Name], v.ID)
+		}
+	}
+	for _, name := range serviceNames(state.Services, unrecorded) {
+		var ids []string
+		recorded, isRecorded := state.Services[name]
+		if isRecorded {
+			ids = append(ids, recorded)
+		}
+		ids = append(ids, unrecorded[name]...)
+		failed := false
+		for _, id := range ids {
+			if err := o.takeDown(ctx, id, req.Force); err != nil {
 				failures = append(failures, fmt.Errorf("service %q: %w", name, err))
+				failed = true
 				continue
 			}
-		} else {
-			if err := o.backend.StopVM(ctx, id, req.Force); err != nil {
-				failures = append(failures, fmt.Errorf("service %q: stop: %w", name, err))
-				continue
-			}
-			if err := o.removeWhenStopped(ctx, id); err != nil {
-				failures = append(failures, fmt.Errorf("service %q: remove: %w", name, err))
-				continue
-			}
+			events = append(events, api.ComposeEvent{Kind: "service-stopped", Name: name, ID: id})
+		}
+		if failed || !isRecorded {
+			continue
 		}
 		delete(state.Services, name)
 		delete(state.ServiceIPs, name)
@@ -353,7 +375,6 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 		if err := o.store.Put(state); err != nil {
 			return events, fmt.Errorf("record state: %w", err)
 		}
-		events = append(events, api.ComposeEvent{Kind: "service-stopped", Name: name, ID: id})
 	}
 	if req.Volumes {
 		remaining := []string{}
@@ -383,6 +404,35 @@ func (o *Orchestrator) Down(ctx context.Context, req DownRequest) ([]api.Compose
 		return events, err
 	}
 	return events, nil
+}
+
+// takeDown stops and removes a VM; one that is already gone is no error.
+func (o *Orchestrator) takeDown(ctx context.Context, id string, force bool) error {
+	if _, err := o.backend.VM(ctx, id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if err := o.backend.StopVM(ctx, id, force); err != nil {
+		return fmt.Errorf("stop: %w", err)
+	}
+	if err := o.removeWhenStopped(ctx, id); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	return nil
+}
+
+// serviceNames lists, sorted, the services recorded or found.
+func serviceNames(recorded map[string]string, found map[string][]string) []string {
+	names := sortedKeys(recorded)
+	for name := range found {
+		if _, ok := recorded[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // removeWhenStopped removes a VM, retrying briefly while a graceful stop is
@@ -439,14 +489,87 @@ func (o *Orchestrator) describe(ctx context.Context, state State) api.ComposePro
 		Volumes:  state.CreatedVolumes,
 		Networks: state.CreatedNetworks,
 	}
-	for _, name := range sortedKeys(state.Services) {
+	// A service is shown with its recorded VM unless that one is gone or
+	// stopped while another VM the daemon started for the service runs.
+	found := map[string][]api.VMInfo{}
+	if owned, err := o.backend.ProjectVMs(ctx, state.Project); err == nil {
+		for _, v := range owned {
+			found[v.Name] = append(found[v.Name], v)
+		}
+	}
+	names := map[string][]string{}
+	for name := range found {
+		names[name] = nil
+	}
+	for _, name := range serviceNames(state.Services, names) {
 		svc := api.ComposeService{Service: name, ID: state.Services[name], State: "unknown", Network: state.ServiceNetworks[name], IP: state.ServiceIPs[name]}
-		if info, err := o.backend.VM(ctx, svc.ID); err == nil {
-			svc.State, svc.Health = info.State, info.Health
+		var candidates []api.VMInfo
+		if svc.ID != "" {
+			if info, err := o.backend.VM(ctx, svc.ID); err == nil {
+				candidates = append(candidates, info)
+			}
+		}
+		for _, v := range found[name] {
+			if v.ID != svc.ID {
+				candidates = append(candidates, v)
+			}
+		}
+		if len(candidates) > 0 {
+			pick := candidates[0]
+			for _, c := range candidates {
+				if c.State == "running" {
+					pick = c
+					break
+				}
+			}
+			svc.ID, svc.State, svc.Health = pick.ID, pick.State, pick.Health
 		}
 		p.Services = append(p.Services, svc)
 	}
 	return p
+}
+
+// Replaced records that the daemon replaced the VM oldID with newID, as
+// `jerboa start` does to boot a stopped VM: the project whose service
+// recorded oldID records newID. A VM no project records is no error. The
+// project is claimed as for up and down, so ErrBusy is returned while one
+// of those runs.
+func (o *Orchestrator) Replaced(oldID, newID string) error {
+	states, err := o.store.List()
+	if err != nil {
+		return err
+	}
+	for _, st := range states {
+		for name, id := range st.Services {
+			if id == oldID {
+				return o.replace(st.Project, name, oldID, newID)
+			}
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) replace(project, service, oldID, newID string) error {
+	release, err := o.claim(project)
+	if err != nil {
+		return err
+	}
+	defer release()
+	state, err := o.store.Get(project)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if state.Services[service] != oldID {
+		return nil
+	}
+	state.Services[service] = newID
+	if err := o.store.Put(state); err != nil {
+		return fmt.Errorf("record the replaced VM of service %q: %w", service, err)
+	}
+	return nil
 }
 
 // Import takes over a project state a client kept. The state must pass

@@ -11,6 +11,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
+	"github.com/AitorConS/jerboa/internal/vm"
 )
 
 // SetComposeStore attaches the daemon's compose project store, enabling the
@@ -190,7 +191,22 @@ func (b composeBackend) RemoveNetwork(ctx context.Context, name string) error {
 	return handlerErr(e)
 }
 
-func (b composeBackend) Run(ctx context.Context, p api.RunParams) (api.VMInfo, error) {
+// composeOwnerKey carries, from compose to handleRun, the project and
+// service a VM is started for. Only the daemon sets it: a client cannot
+// make a VM part of a project.
+type composeOwnerKey struct{}
+
+// composeOwnerOf returns the compose project and service ctx starts a VM
+// for, or nil.
+func composeOwnerOf(ctx context.Context) *vm.ComposeOwner {
+	if owner, ok := ctx.Value(composeOwnerKey{}).(vm.ComposeOwner); ok {
+		return &owner
+	}
+	return nil
+}
+
+func (b composeBackend) Run(ctx context.Context, project string, p api.RunParams) (api.VMInfo, error) {
+	ctx = context.WithValue(ctx, composeOwnerKey{}, vm.ComposeOwner{Project: project, Service: p.Name})
 	result, e := b.s.handleRun(ctx, mustJSON(p))
 	if e != nil {
 		return api.VMInfo{}, e
@@ -210,6 +226,18 @@ func (b composeBackend) VM(_ context.Context, id string) (api.VMInfo, error) {
 		return api.VMInfo{}, fmt.Errorf("vm %s: %w", id, compose.ErrNotFound)
 	}
 	return toInfo(v), nil
+}
+
+func (b composeBackend) ProjectVMs(_ context.Context, project string) ([]api.VMInfo, error) {
+	var out []api.VMInfo
+	for _, v := range b.s.mgr.List() {
+		if v.Cfg.Compose != nil && v.Cfg.Compose.Project == project {
+			info := toInfo(v)
+			info.Name = v.Cfg.Compose.Service
+			out = append(out, info)
+		}
+	}
+	return out, nil
 }
 
 func (b composeBackend) StopVM(ctx context.Context, id string, force bool) error {

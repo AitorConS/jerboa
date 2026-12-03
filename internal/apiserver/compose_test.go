@@ -146,6 +146,110 @@ func TestComposeUpFailsPartWay(t *testing.T) {
 	require.Empty(t, mgr.List(), "down removes the service that was started")
 }
 
+// composeUpTwo brings up a project of two services booting app.img and
+// returns its project and the VM IDs by service.
+func composeUpTwo(t *testing.T, c *api.Client) (string, map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.img"), []byte("disk"), 0o600))
+	const project = "/home/me/app/.jerboa-compose-02.json"
+	file := "services:\n  db:\n    image: ./app.img\n  web:\n    image: ./app.img\n    depends_on: [db]\n"
+	_, err := c.ComposeUp(context.Background(), api.ComposeUpParams{Project: project, Dir: dir, File: file})
+	require.NoError(t, err)
+	p, err := c.ComposeGet(context.Background(), project)
+	require.NoError(t, err)
+	ids := map[string]string{}
+	for _, svc := range p.Services {
+		ids[svc.Service] = svc.ID
+	}
+	require.Len(t, ids, 2)
+	return project, ids
+}
+
+func serviceOf(t *testing.T, c *api.Client, project, service string) api.ComposeService {
+	t.Helper()
+	p, err := c.ComposeGet(context.Background(), project)
+	require.NoError(t, err)
+	for _, svc := range p.Services {
+		if svc.Service == service {
+			return svc
+		}
+	}
+	t.Fatalf("service %s not in project", service)
+	return api.ComposeService{}
+}
+
+// jerboa start boots a stopped VM as a new one with a new ID. The project
+// records the new VM, which keeps the project and service it belongs to, and
+// down takes it away.
+func TestComposeFollowsAReplacedVM(t *testing.T) {
+	c, mgr, _ := startComposeServer(t, true)
+	ctx := context.Background()
+	project, ids := composeUpTwo(t, c)
+	for _, v := range mgr.List() {
+		require.Equal(t, &vm.ComposeOwner{Project: project, Service: v.Cfg.Name}, v.Cfg.Compose)
+	}
+
+	require.NoError(t, c.Stop(ctx, ids["db"], false))
+	started, err := c.Start(ctx, ids["db"])
+	require.NoError(t, err)
+	require.NotEqual(t, ids["db"], started.ID, "start replaces a stopped VM")
+
+	db := serviceOf(t, c, project, "db")
+	require.Equal(t, started.ID, db.ID)
+	require.Equal(t, "running", db.State)
+	v, err := mgr.Get(started.ID)
+	require.NoError(t, err)
+	require.Equal(t, &vm.ComposeOwner{Project: project, Service: "db"}, v.Cfg.Compose)
+
+	_, err = c.ComposeDown(ctx, api.ComposeDownParams{Project: project})
+	require.NoError(t, err)
+	require.Empty(t, mgr.List())
+}
+
+// A replacement the project never recorded (the daemon died between booting
+// it and recording it) is still the service's: ps shows it and down takes it
+// away together with the stopped VM it replaced.
+func TestComposeFindsAnUnrecordedReplacement(t *testing.T) {
+	c, mgr, _ := startComposeServer(t, true)
+	ctx := context.Background()
+	project, ids := composeUpTwo(t, c)
+	require.NoError(t, c.Stop(ctx, ids["db"], false))
+	old, err := mgr.Get(ids["db"])
+	require.NoError(t, err)
+	replacement, err := mgr.Create(ctx, old.Cfg)
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(ctx, replacement.ID))
+
+	db := serviceOf(t, c, project, "db")
+	require.Equal(t, replacement.ID, db.ID, "ps shows the running VM of the service")
+	require.Equal(t, "running", db.State)
+
+	res, err := c.ComposeDown(ctx, api.ComposeDownParams{Project: project})
+	require.NoError(t, err)
+	require.Empty(t, res.Error)
+	require.Empty(t, mgr.List())
+	var stopped []string
+	for _, e := range res.Events {
+		stopped = append(stopped, e.ID)
+	}
+	require.ElementsMatch(t, []string{ids["db"], replacement.ID, ids["web"]}, stopped)
+}
+
+// A replacement that does not boot is removed and the project records the
+// stopped VM again.
+func TestComposeKeepsTheStoppedVMWhenItsReplacementFails(t *testing.T) {
+	c, mgr, _ := startComposeServer(t, true)
+	ctx := context.Background()
+	project, ids := composeUpTwo(t, c)
+	require.NoError(t, c.Stop(ctx, ids["db"], false))
+	mgr.StartFn = func(context.Context, string) error { return errors.New("boot failed") }
+	_, err := c.Start(ctx, ids["db"])
+	require.ErrorContains(t, err, "boot failed")
+	require.Equal(t, ids["db"], serviceOf(t, c, project, "db").ID)
+	require.Len(t, mgr.List(), 2, "the replacement is removed")
+}
+
 // The daemon refuses an image path that is an ELF binary for every client:
 // compose up as well as run.
 func TestRunRefusesELFImages(t *testing.T) {

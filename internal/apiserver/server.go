@@ -825,6 +825,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		DiskBPS:        p.DiskBPS,
 		DiskIOEngine:   p.DiskIOEngine,
 		VolumeCache:    p.VolumeCache,
+		Compose:        composeOwnerOf(ctx),
 	}
 	if p.HealthCheck != nil {
 		cfg.HealthCheck = &vm.HealthCheckConfig{
@@ -1032,8 +1033,28 @@ func (s *Server) handleStart(ctx context.Context, params json.RawMessage) (any, 
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
+	// A compose project that records the stopped VM records its replacement
+	// before it boots, so the project never loses track of a running VM.
+	// The replacement keeps the VM's compose owner too, so down finds it
+	// even if the daemon dies before the project records it.
+	if s.compose != nil {
+		if err := s.compose.Replaced(old.ID, v.ID); err != nil {
+			if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
+				slog.Warn("vm start: failed to remove unrecorded replacement", "vm_id", v.ID, "err", rerr)
+			}
+			if errors.Is(err, compose.ErrBusy) {
+				return nil, &api.RPCError{Code: api.CodeComposeBusy, Message: fmt.Sprintf("vm %s: its compose project is busy: %v", old.ID, err)}
+			}
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("vm %s: %v", old.ID, err)}
+		}
+	}
 	if err := s.mgr.Start(ctx, v.ID); err != nil {
 		s.recordVMError()
+		if s.compose != nil {
+			if rerr := s.compose.Replaced(v.ID, old.ID); rerr != nil {
+				slog.Warn("vm start: failed to give the compose project back its stopped VM", "vm_id", old.ID, "err", rerr)
+			}
+		}
 		if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
 			slog.Warn("vm start: failed to remove unstartable replacement", "vm_id", v.ID, "err", rerr)
 		}
