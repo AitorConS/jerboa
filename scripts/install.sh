@@ -358,6 +358,19 @@ fetch() {
 	curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 \
 		--retry 3 -fsSL -A jerboa-installer/1.0 "$1" -o "$2"
 }
+# fetch_optional is fetch for a file older releases do not publish: it returns
+# 1 when the origin answers 404 and stops on any other failure, so an outage
+# is not mistaken for an absent file.
+fetch_optional() {
+	local code
+	code="$(curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 \
+		--retry 3 -sSL -A jerboa-installer/1.0 -w '%{http_code}' "$1" -o "$2")" || die "download failed: $1"
+	case "${code}" in
+		200) return 0 ;;
+		404) return 1 ;;
+		*) die "HTTP ${code} from $1" ;;
+	esac
+}
 
 log "resolving Jerboa ${VERSION}"
 fetch "${RELEASE_BASE}/channels/stable.json" "${tmp}/stable.json"
@@ -435,8 +448,8 @@ fi
 # goes on without them. Anything published that does not verify stops here,
 # before the system is changed.
 licenses=()
-if fetch "${RELEASE_BASE}/releases/${VERSION}/inventory.json" "${tmp}/inventory.json" \
-	&& fetch "${RELEASE_BASE}/releases/${VERSION}/inventory.json.minisig" "${tmp}/inventory.json.minisig"; then
+if fetch_optional "${RELEASE_BASE}/releases/${VERSION}/inventory.json" "${tmp}/inventory.json"; then
+	fetch "${RELEASE_BASE}/releases/${VERSION}/inventory.json.minisig" "${tmp}/inventory.json.minisig"
 	comment="$(minisign -Q -Vm "${tmp}/inventory.json" -x "${tmp}/inventory.json.minisig" -P "${PUBLIC_KEY}")" \
 		|| die "release inventory signature verification failed"
 	[[ "${comment}" =~ ^candidate:[0-9A-Za-z_-]+\ version:(.+)$ ]] && [ "${BASH_REMATCH[1]}" = "${VERSION}" ] \

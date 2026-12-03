@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,4 +90,28 @@ func TestKernelDownloadRefusesUnverifiedLicenseTexts(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dir, kernelLicensesName))
 		})
 	}
+}
+
+// An unreachable inventory is not an absent one: the install fails like any
+// other unreachable toolset file and leaves the previous toolset in place.
+func TestKernelDownloadFailsWhenTheInventoryIsUnreachable(t *testing.T) {
+	o, cl, _ := licensedOrigin(t, "v1.2.0")
+	o.serve["inventory.json"] = func(w http.ResponseWriter, _ string) { w.WriteHeader(http.StatusBadGateway) }
+	dir := installed(t, "v0.2.0")
+	err := installKernelFiles(context.Background(), cl, dir, kernelOf(o, "v1.2.0"))
+	require.ErrorContains(t, err, "kernel license texts")
+	requireToolset(t, dir, "v0.2.0")
+}
+
+// A release without the texts keeps the ones already next to the kernel.
+func TestKernelDownloadOfAnOlderReleaseKeepsExistingTexts(t *testing.T) {
+	o, cl, _ := licensedOrigin(t, "v1.2.0")
+	delete(o.bodies, "inventory.json")
+	dir := installed(t, "v0.2.0")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, kernelLicensesName), []byte("earlier texts\n"), 0o644))
+	require.NoError(t, installKernelFiles(context.Background(), cl, dir, kernelOf(o, "v1.2.0")))
+	requireToolset(t, dir, "v0.3.0")
+	got, err := os.ReadFile(filepath.Join(dir, kernelLicensesName))
+	require.NoError(t, err)
+	assert.Equal(t, "earlier texts\n", string(got))
 }

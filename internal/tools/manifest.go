@@ -163,7 +163,11 @@ func installKernelFiles(ctx context.Context, cl *release.Client, toolsDir string
 // kernelLicenses resolves the kernel's license texts published with release,
 // or nil for a release that publishes none (they were added in 2026-12) or an
 // unknown release. A bad signature or an unreachable inventory is an error, as
-// for any other toolset file.
+// an unreachable kernel.img is: the previous toolset stays and the next fetch
+// retries. With nil, a THIRD_PARTY_LICENSES already in the tools dir (from an
+// earlier download, the macOS distribution or the WSL root filesystem) is kept:
+// the kernel's vendored code changes rarely, and an older text is closer to
+// right than none.
 func kernelLicenses(ctx context.Context, cl *release.Client, rel string) (*kernelFile, error) {
 	if rel == "" {
 		return nil, nil

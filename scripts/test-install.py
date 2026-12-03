@@ -30,8 +30,12 @@ elif name=='curl':
     if '/releases/' in url and os.environ.get('NO_RELEASE_MANIFEST'): sys.exit(22)
     elif '/releases/' in url and url.endswith('manifest.json') and (root/'release-manifest').exists(): out.write_bytes((root/'release-manifest').read_bytes())
     elif url.endswith(('stable.json','manifest.json')): out.write_bytes((root/'manifest').read_bytes())
-    elif url.endswith(('/inventory.json','/inventory.json.minisig')) and not (root/'inventory').exists(): sys.exit(22)
-    elif url.endswith('/inventory.json'): out.write_bytes((root/'inventory').read_bytes())
+    elif '-w' in args:
+        # fetch_optional: no -f, the HTTP status on stdout.
+        if os.environ.get('INVENTORY_HTTP'): print(os.environ['INVENTORY_HTTP']); sys.exit(0)
+        if not (root/'inventory').exists(): print('404'); sys.exit(0)
+        out.write_bytes((root/'inventory').read_bytes()); print('200')
+    elif url.endswith('/inventory.json.minisig') and not (root/'inventory').exists(): sys.exit(22)
     elif '/releases/' in url and (root/'licenses'/url.rsplit('/',1)[1]).exists():
         out.write_bytes(b'tampered' if os.environ.get('CORRUPT_LICENSE') else (root/'licenses'/url.rsplit('/',1)[1]).read_bytes())
     elif url.endswith('.minisig'): out.write_text('mock signature')
@@ -229,6 +233,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     before=(root/'usr/local/bin/jerboa').stat().st_mtime_ns
     for overrides,error in [(dict(CORRUPT_LICENSE='1'),'checksum verification failed'),
                             (dict(BAD_INVENTORY_SIGNATURE='1'),'inventory signature verification failed'),
+                            # An outage is not an absent inventory.
+                            (dict(INVENTORY_HTTP='503'),'HTTP 503 from'),
                             (dict(INVENTORY_COMMENT='candidate:7 version:v0.51.1'),'not signed for v0.51.2'),
                             (dict(INVENTORY_COMMENT='timestamp:1700000000'),'not signed for v0.51.2')]:
         result=run(ok=False,**overrides)
