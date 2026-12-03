@@ -16,7 +16,7 @@ jobs:
   tidy-check:
     name: go mod tidy
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -32,6 +32,11 @@ jobs:
           echo "go.mod or go.sum is out of sync. Run 'go mod tidy' locally and commit the result."
           exit 1
         }
+    # Regenerates the Go modules' license texts for every released build and
+    # fails on a difference, a module without a license file or a restrictive
+    # license.
+    - name: Check THIRD_PARTY_LICENSES-go.txt matches go.mod
+      run: python3 scripts/release/go-licenses.py check
   darwin-build:
     name: macOS cross-build
     runs-on: ubuntu-latest
