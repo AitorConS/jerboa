@@ -50,7 +50,7 @@ void *mem_alloc(heap h, bytes size, u32 flags)
     } else if (flags & MEM_NOFAIL) {
         msg_err("Out of memory: cannot allocate %ld bytes", size);
         print_frame_trace_from_here();
-        kernel_shutdown(VM_EXIT_HALT);
+        kernel_halt(VM_EXIT_HALT);
     }
     return p;
 }
@@ -319,7 +319,7 @@ void halt_with_code(u8 code, sstring format, ...)
     vbprintf(b, format, &a);
     vend(a);
     buffer_print(b);
-    kernel_shutdown(code);
+    kernel_halt(code);
 }
 
 void unix_shutdown(void);

@@ -663,7 +663,7 @@ closure_function(4, 1, boolean, read_extent,
               func_ss, e, e->uninited, bound(sg), bound(m), bound(blocks), i, len, blocks);
     uninited u = e->uninited;
     if (e->corrupt) {
-        apply(apply_merge(bound(m)), timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
+        merge_apply_status(bound(m), timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
     } else if (u == INVALID_ADDRESS && e->map) {
         /* Written pages from storage, the others as zeros, in order. */
         u64 bpp = tfs_blocks_per_page(fs);
@@ -1074,7 +1074,7 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
               func_ss, ex, ex->uninited, sg, m, blocks, r);
 
     if (ex->corrupt) {
-        apply(apply_merge(m), timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
+        merge_apply_status(m, timm("result", "extent metadata invalid", "fsstatus", "%d", -EIO));
         return i.end;
     }
 #ifdef KERNEL
@@ -1091,7 +1091,7 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
         int fss = tfs_pub_register_pages(f, ex, p0, p1);
         if (fss != 0) {
             status s = timm("result", "failed to register page publication");
-            apply(apply_merge(m), timm_append(s, "fsstatus", "%d", fss));
+            merge_apply_status(m, timm_append(s, "fsstatus", "%d", fss));
             return i.end;
         }
         /* Uncovered blocks of a new partial page must not keep old contents. */
@@ -1113,7 +1113,7 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
         int fss = tfs_pub_register(f, ex, true, 0);
         if (fss != 0) {
             status s = timm("result", "failed to write log");
-            apply(apply_merge(m), timm_append(s, "fsstatus", "%d", fss));
+            merge_apply_status(m, timm_append(s, "fsstatus", "%d", fss));
             return i.end;
         }
         ex->uninited = allocate_uninited(fs, apply_merge(m));
@@ -1145,7 +1145,7 @@ static u64 write_extent(tfsfile f, extent ex, sg_list sg, range blocks, merge m)
     tfs_data_write(fs, sg, r, m);
     return i.end;
   alloc_fail:
-    apply(apply_merge(m), timm("result", "unable to allocate memory for uninited write"));
+    merge_apply_status(m, timm("result", "unable to allocate memory for uninited write"));
     return i.end;
 }
 
@@ -1403,6 +1403,38 @@ static void tfs_pub_arm_timer(tfs fs)
                    seconds(TFS_PUBLISH_DELAY_SECONDS), false, 0, th);
 }
 
+#ifdef KERNEL
+/* Fault injection for tests/guest/pub_enomem.c and pub_halt.c, from root
+ * tuple options. tfs_fail_pub_entries:N: the next N publication entries to be
+ * created fail as when the kernel is out of memory. tfs_halt_on_pub_entry:N:
+ * creating the Nth halts the kernel, with the filesystem lock held.
+ * They ship in every kernel, so that CI tests the kernel it releases. They
+ * act only on the guest whose manifest sets them, whose author already
+ * controls the program it runs and can stop it; no host input reaches them.
+ * Filesystem lock held. */
+static boolean tfs_pub_entry_fault(void)
+{
+    static boolean read;
+    static u64 failures, halt_at, created;
+    if (!read) {
+        tuple root = get_root_tuple();
+        if (!root)
+            return false;
+        read = true;
+        if (!get_u64(root, sym(tfs_fail_pub_entries), &failures))
+            failures = 0;
+        if (!get_u64(root, sym(tfs_halt_on_pub_entry), &halt_at))
+            halt_at = 0;
+    }
+    if (halt_at && ++created == halt_at)
+        halt("tfs: test halt with the filesystem lock held\n");
+    if (!failures)
+        return false;
+    failures--;
+    return true;
+}
+#endif
+
 /* The current generation's publication entry for an extent. */
 static struct tfs_pub *tfs_pub_entry(tfsfile f, extent ex)
 {
@@ -1415,6 +1447,14 @@ static struct tfs_pub *tfs_pub_entry(tfsfile f, extent ex)
         if (p->ex == ex)
             return p;
     }
+#ifdef KERNEL
+    if (tfs_pub_entry_fault())
+        return INVALID_ADDRESS;
+#endif
+    /* A write into a sparse file can register an extent per block written:
+     * fail the write rather than the kernel when the vector cannot grow. */
+    if (!buffer_extend(fs->pubs, sizeof(p)))
+        return INVALID_ADDRESS;
     p = allocate(fs->fs.h, sizeof(*p));
     if (p == INVALID_ADDRESS)
         return p;

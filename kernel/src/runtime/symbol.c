@@ -86,6 +86,8 @@ symbol intern(string name)
     sym_unlock();
     return s;
   alloc_fail:
+    /* The shutdown that follows interns symbols too. */
+    sym_unlock();
     halt("intern: alloc fail\n");
 }
 

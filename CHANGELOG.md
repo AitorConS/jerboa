@@ -101,6 +101,24 @@ Which versions exist, and where:
   not recorded. A VM left behind this way by an earlier version is not
   found; stop and remove it with `jerboa stop` and `jerboa rm`. (#353)
 
+- **A guest whose kernel fails now stops instead of hanging.** After a fatal
+  kernel error (an assertion, or memory running out) the kernel no longer
+  tries to sync its volumes, which could wait forever on a lock the failing
+  code held or fail again in a loop; it saves its log and exits with a
+  failure, and the volumes recover on the next boot as after a power loss.
+  Data the application had not synced is lost, as it already was when the
+  guest hung. Running out of room to track written blocks now fails the write
+  instead of the kernel. The shutdown handlers (syslog and trace log flush,
+  core dumps, statistics) are skipped after such an error, and the log save
+  is given 10 seconds before the guest exits without it.
+
+- **`fsync()` no longer waits forever after a write fails inside the
+  filesystem.** When the filesystem could not prepare a write (no memory for
+  its bookkeeping, or damaged extent metadata), the write's completion was
+  never delivered: the page cache kept waiting and `fsync()`, `sync()` and the
+  guest's exit hung. The failure now reaches `fsync()` as `EIO`, and a later
+  write of the same data succeeds.
+
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a

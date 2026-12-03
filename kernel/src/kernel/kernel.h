@@ -69,6 +69,7 @@ extern u32 shutting_down;
 #define SHUTDOWN_ONGOING (1<<1) // process termination already triggered
 
 void kernel_powerdown(void);
+void kernel_halt(int status) __attribute__((noreturn));
 
 typedef struct sched_task {
     thunk t;

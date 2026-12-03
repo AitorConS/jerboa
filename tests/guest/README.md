@@ -4,6 +4,19 @@ These tests boot the locally built kernel in an isolated VM. They do not use the
 installed daemon or modify existing images and volumes. Keep each work directory
 to inspect its `console.log` and disk; never reuse another workload's directory.
 
+`suite.py` builds and runs the storage tests, each followed by its reboot
+check on the same disk; CI runs it on the KVM runner with the kernel of the
+change (`validate.yml`, job `guest-tests`). To run it locally:
+
+```sh
+python3 tests/guest/suite.py build --out /tmp/guest-bin
+python3 tests/guest/suite.py run --bin /tmp/guest-bin --kernel "$KERNEL" \
+  --mkfs "$MKFS" --firecracker "$FIRECRACKER" --work /tmp/guest-suite
+```
+
+On macOS pass a Linux cross compiler with `--cc`. Add a test to its `CASES`
+when it needs nothing but a disk. The sections below describe each test.
+
 Compile the C files as static Linux executables for the guest architecture:
 
 ```sh
@@ -150,6 +163,34 @@ then boot the same disk with `--reuse-disk` and expect
 `CONCURRENT APPEND RESTART PASS`. A kernel that gives each of these writes an
 extent of its own halts on a failed allocation before the files are written.
 
+`pub_enomem.c` checks a write whose filesystem bookkeeping cannot be
+allocated. Run it with `--disk-size 256M --option tfs_fail_pub_entries:1`:
+the option, read from the root tuple, makes the kernel fail the next
+publication entry it creates as if memory had run out. The program expects
+the first `fsync()` of a preallocated file to fail with `EIO`, rewrites the
+data and syncs again (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
+`PUB ENOMEM RESTART PASS`. A kernel that loses the failed write's completion
+hangs in the first `fsync()`.
+
+`pub_halt.c` checks a fatal kernel error with the filesystem lock held. Run
+it with `--disk-size 256M --option tfs_halt_on_pub_entry:64 --any-exit
+--expect 'tfs: test halt with the filesystem lock held'`: the kernel halts
+when it creates its 64th publication entry, inside a write. The VMM must
+exit; a kernel that syncs its volumes on the way out waits for the lock
+forever. Boot again with `--reuse-disk` for `PUB HALT RESTART PASS`: the file
+synced before the halt is intact. `--any-exit` accepts the failed exit when
+the marker is present.
+
+`signal_exit.c` checks that a program killed by a signal still gets the normal
+shutdown, unlike a kernel failure. With argument `abort` it writes `/note`
+without fsync and calls `abort()` while eight threads read a file larger than
+the page cache. Run it with `--cpus 1 --memory 128 --disk-size 1G --option
+expected_exit_code:6 --expect 'RAISING SIGNAL 6'`: on macOS only exit code 6
+counts as a clean exit (Firecracker on Linux exits 0 whatever the guest's
+code). Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
+shutdown synced `/note`. A kernel that skips the shutdown handlers and the
+sync fails both boots.
+
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 `--reuse-disk --memory 2048` and expect `LARGE WRITE RESTART PASS`. This exercises
@@ -180,7 +221,8 @@ with `--timeout`), then reboot the same disk for `EXTEND GAP CRASH PASS`.
 
 `uninit_integrity.c` fills freed blocks with a stale pattern, then checks a
 fallocated file through partial, overlapping and concurrent writes, truncate
-and regrow, byte for byte. Use a 512 MiB disk and 256 MiB RAM. Modes `full`
+and regrow, byte for byte. Use a 512 MiB disk and 512 MiB RAM (with 256 MiB, an
+x86 guest runs out of kernel memory in the first fsync). Modes `full`
 (`UNINIT INTEGRITY PASS`, then `UNINIT INTEGRITY RESTART PASS`), `post`
 (synced writes into the regrown range: `UNINIT POST PASS`, then
 `UNINIT POST RESTART PASS`) and `crash` (kill the VMM after

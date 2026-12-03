@@ -1087,7 +1087,11 @@ static void default_signal_action(thread t, queued_signal qs)
             dump_context(&t->syscall->uc.kc.context);
         }
     }
-    halt_with_code(VM_EXIT_SIGNAL(signum), ss("%s\n"), fate);
+    rprintf("%s\n", fate);
+    /* A program's death is a normal shutdown: run the shutdown handlers
+     * (core dump) and sync storage. halt_with_code() is for kernel failures
+     * and skips both. */
+    kernel_shutdown(VM_EXIT_SIGNAL(signum));
 }
 
 boolean dispatch_signals(thread t)
