@@ -33,6 +33,12 @@ Which versions exist, and where:
 
 ### Fixed
 
+- **A Firecracker VM run with `--attach --rm` is removed when it is
+  stopped** after its attached `jerboa run` was killed. The removal could
+  find the VM still owned by the stop and give up, leaving it listed as
+  `stopped` until removed by hand. It is now tried again once the stop
+  has finished. (#PR)
+
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
   distro, and with Jerboa Desktop for macOS, which bundles its own. It also

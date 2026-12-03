@@ -902,10 +902,39 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 		case <-time.After(30 * time.Second):
 		}
 	}
-	if err := s.removeVM(ctx, v.ID); err != nil {
-		slog.Debug("auto-remove vm", "vm_id", v.ID, "err", err)
+	// The VM's done channel closes while the operation that stopped it may
+	// still own the VM: a Firecracker Stop holds its lifecycle claim until
+	// it has seen the VMM exit, through the same channel. A removal that
+	// finds the VM busy is tried again once that operation lets go, instead
+	// of leaving a --rm VM registered for good.
+	backoff := autoRemoveRetryMin
+	deadline := time.Now().Add(autoRemoveRetryFor)
+	for {
+		err := s.removeVM(ctx, v.ID)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, vm.ErrVMBusy) || time.Now().After(deadline) {
+			slog.Warn("auto-remove vm", "vm_id", v.ID, "err", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			slog.Warn("auto-remove vm: daemon stopping", "vm_id", v.ID, "err", err)
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, autoRemoveRetryMax)
 	}
 }
+
+// Bounds of the retries of an automatic removal that finds the VM busy with
+// another lifecycle operation. Variables so tests can shorten them.
+var (
+	autoRemoveRetryMin = 50 * time.Millisecond
+	autoRemoveRetryMax = time.Second
+	autoRemoveRetryFor = time.Minute
+)
 
 // removeVM serializes deletion with run/start so a released address cannot be
 // reused while its old VM is still registered. Restart replacements retain the

@@ -5,6 +5,7 @@ package apiserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -113,4 +114,98 @@ func TestRemoveVMReleasesStaticIP(t *testing.T) {
 		require.NoError(t, s.removeVM(ctx, v.ID))
 	}
 	require.NoError(t, store.ReserveIP("bench", ip))
+}
+
+// shortAutoRemoveRetries makes busy-VM retries of an automatic removal fast,
+// giving up after retryFor.
+func shortAutoRemoveRetries(t *testing.T, retryFor time.Duration) {
+	t.Helper()
+	oldMin, oldMax, oldFor := autoRemoveRetryMin, autoRemoveRetryMax, autoRemoveRetryFor
+	autoRemoveRetryMin, autoRemoveRetryMax, autoRemoveRetryFor = time.Millisecond, 5*time.Millisecond, retryFor
+	t.Cleanup(func() { autoRemoveRetryMin, autoRemoveRetryMax, autoRemoveRetryFor = oldMin, oldMax, oldFor })
+}
+
+// The VM's done channel closes while a Firecracker Stop still owns the VM:
+// the auto-removal that wakes on it finds the VM busy and must try again
+// once the stop has let go, not leave a --rm VM registered for good.
+func TestAutoRemoveRetriesWhileVMBusy(t *testing.T) {
+	shortAutoRemoveRetries(t, time.Minute)
+	ctx := context.Background()
+	mgr := vm.NewMockManager()
+	s := &Server{mgr: mgr}
+	v, err := mgr.Create(ctx, vm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(ctx, v.ID))
+	require.NoError(t, mgr.Stop(ctx, v.ID))
+	calls := 0
+	mgr.RemoveFn = func(context.Context, string) error {
+		calls++
+		if calls <= 3 {
+			return fmt.Errorf("remove %s: %w: stop", v.ID, vm.ErrVMBusy)
+		}
+		return nil
+	}
+	s.autoRemove(ctx, v)
+	require.Equal(t, 4, calls, "a busy VM must be removed once the other operation lets go")
+}
+
+// Another error is not retried, and a VM that stays busy is given up on
+// after the bound: neither loops for ever.
+func TestAutoRemoveGivesUp(t *testing.T) {
+	for name, busy := range map[string]bool{"other error": false, "busy for ever": true} {
+		t.Run(name, func(t *testing.T) {
+			shortAutoRemoveRetries(t, 50*time.Millisecond)
+			ctx := context.Background()
+			mgr := vm.NewMockManager()
+			s := &Server{mgr: mgr}
+			v, err := mgr.Create(ctx, vm.Config{})
+			require.NoError(t, err)
+			require.NoError(t, mgr.Start(ctx, v.ID))
+			require.NoError(t, mgr.Stop(ctx, v.ID))
+			calls := 0
+			mgr.RemoveFn = func(context.Context, string) error {
+				calls++
+				if busy {
+					return fmt.Errorf("remove: %w: stop", vm.ErrVMBusy)
+				}
+				return errors.New("disk failure")
+			}
+			done := make(chan struct{})
+			go func() { s.autoRemove(ctx, v); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("auto-remove did not give up")
+			}
+			if busy {
+				require.Greater(t, calls, 1)
+			} else {
+				require.Equal(t, 1, calls)
+			}
+			require.Len(t, mgr.List(), 1)
+		})
+	}
+}
+
+// A daemon that is stopping does not wait for a busy VM.
+func TestAutoRemoveStopsWithDaemon(t *testing.T) {
+	shortAutoRemoveRetries(t, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	mgr := vm.NewMockManager()
+	s := &Server{mgr: mgr}
+	v, err := mgr.Create(ctx, vm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(ctx, v.ID))
+	require.NoError(t, mgr.Stop(ctx, v.ID))
+	mgr.RemoveFn = func(context.Context, string) error {
+		cancel()
+		return fmt.Errorf("remove: %w: stop", vm.ErrVMBusy)
+	}
+	done := make(chan struct{})
+	go func() { s.autoRemove(ctx, v); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("auto-remove kept retrying after the daemon stopped")
+	}
 }
