@@ -10,6 +10,8 @@
  * The argument is the number of writes per thread (default 2048). With
  * 100000, the writes give the filesystem several hundred thousand extents to
  * track unless it maps them in larger windows. */
+/* The checks run in assert(): keep them in every build. */
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
