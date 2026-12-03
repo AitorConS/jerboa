@@ -35,6 +35,7 @@ Which versions exist, and where:
   `SIGTERM`, `SIGUSR1` or `SIGPIPE` without a handler), a disk read finishing
   during shutdown could stop the VM with `assertion !ctx->fault_handler
   failed` instead of the signal's exit code, possibly before data was synced.
+  (#372)
 
 ## [0.63.0] - 2026-11-22
 
