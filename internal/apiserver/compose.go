@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
@@ -47,6 +48,11 @@ func (s *Server) handleCompose(ctx context.Context, method string, raw json.RawM
 		}
 		if err := compose.ValidateProject(p.Project, p.Name); err != nil {
 			return nil, invalid(err)
+		}
+		// Relative images resolve against Dir, which must not depend on
+		// the daemon's own working directory.
+		if p.Dir != "" && !filepath.IsAbs(p.Dir) {
+			return nil, invalid(fmt.Errorf("dir %q must be absolute", p.Dir))
 		}
 		if len(p.File) > compose.MaxFileSize {
 			return nil, invalid(fmt.Errorf("compose file larger than %d bytes", compose.MaxFileSize))

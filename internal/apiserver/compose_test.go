@@ -98,6 +98,7 @@ func TestComposeRPCsRefuseBadInput(t *testing.T) {
 		"invalid compose": {Project: "p", File: "services:\n  a: {}\n"},
 		"huge file":       {Project: "p", File: strings.Repeat("#", compose.MaxFileSize+1)},
 		"control chars":   {Project: "p\n", File: "services:\n  a:\n    image: x:1\n"},
+		"relative dir":    {Project: "p", Dir: "app", File: "services:\n  a:\n    image: ./x.img\n"},
 	}
 	for name, p := range cases {
 		t.Run(name, func(t *testing.T) {
