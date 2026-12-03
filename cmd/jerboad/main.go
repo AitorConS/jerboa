@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -332,6 +333,12 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 		vm.Manager
 		Store() vm.Store
 	}
+	// The kernel VMs boot comes from toolsDir, whose version marker
+	// Daemon.Version reports, unless it was named by path.
+	kernelDir := toolsDir
+	if hypervisor == hypervisorpkg.Firecracker && fcKernelPath != "" {
+		kernelDir = ""
+	}
 	if hypervisor == hypervisorpkg.Firecracker {
 		var kerr error
 		if runtime.GOOS == "darwin" && fcKernelPath == "" {
@@ -521,6 +528,7 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 	}
 	vmSrv.SetCollectors(collectors)
 	vmSrv.SetHypervisor(api.DaemonHypervisor{Name: hypervisorpkg.Public(hypervisor), Reason: hypervisorReason, FirecrackerAvailable: firecrackerAvailable})
+	vmSrv.SetKernelDir(kernelDir)
 
 	// Require a token on every connection when one is configured. A TCP
 	// endpoint without a token is reachable by any local process, so warn.
@@ -630,8 +638,9 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 			addr := net.JoinHostPort(netconst.DNSAnycastIP, strconv.Itoa(netconst.DNSPort))
 			// A freshly restarted daemon can briefly race the previous process's
 			// UDP socket; retry the bind a few times before giving up.
+			var err error
 			for attempt := 0; attempt < 10; attempt++ {
-				err := dnsSrv.ListenAndServe(addr)
+				err = dnsSrv.ListenAndServe(addr)
 				if err == nil {
 					return // clean shutdown (listener closed)
 				}
@@ -642,7 +651,25 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 				slog.Warn("jerboad: guest dns server bind failed; retrying", "attempt", attempt+1, "err", err)
 				time.Sleep(time.Second)
 			}
-			slog.Error("jerboad: guest dns server gave up starting")
+			// Another process has the address: name it, since the daemon
+			// goes on without guest DNS and guests then fail to resolve
+			// names, far from this line.
+			heldBy := "not found"
+			if errors.Is(err, syscall.EADDRINUSE) {
+				if hs, herr := dnsserver.Holders(addr); herr != nil {
+					heldBy = herr.Error()
+				} else if len(hs) > 0 {
+					names := make([]string, len(hs))
+					for i, h := range hs {
+						names[i] = h.String()
+					}
+					heldBy = strings.Join(names, ", ")
+				}
+				slog.Error("jerboad: guest dns server not started: another process holds its address; guests on networks cannot resolve names until it is stopped and jerboad restarted",
+					"addr", addr, "held_by", heldBy, "err", err)
+				return
+			}
+			slog.Error("jerboad: guest dns server not started; guests on networks cannot resolve names", "addr", addr, "err", err)
 		}()
 
 	}

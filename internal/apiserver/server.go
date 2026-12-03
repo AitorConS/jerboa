@@ -29,6 +29,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
 	"github.com/AitorConS/jerboa/internal/scheduler"
+	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
@@ -57,10 +58,13 @@ type Server struct {
 	version    string
 	// hypervisor is what Daemon.Version says this daemon runs and why.
 	hypervisor api.DaemonHypervisor
-	resolver   *scheduler.Resolver
-	cluster    ClusterMemberLister
-	imgStore   *image.Store
-	volStore   *volume.Store
+	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
+	// empty when that kernel did not come from a toolset with a marker.
+	kernelDir string
+	resolver  *scheduler.Resolver
+	cluster   ClusterMemberLister
+	imgStore  *image.Store
+	volStore  *volume.Store
 	// compose runs the Compose.* methods; nil disables them.
 	compose      *compose.Orchestrator
 	mkfsMu       sync.Mutex
@@ -132,6 +136,14 @@ func (s *Server) SetCollectors(c *metrics.Collectors) {
 // host could run Firecracker, for Daemon.Version. Call once before Serve.
 func (s *Server) SetHypervisor(h api.DaemonHypervisor) {
 	s.hypervisor = h
+}
+
+// SetKernelDir names the toolset directory whose kernel-version.txt
+// describes the kernel this daemon boots, for Daemon.Version. The marker is
+// read on every call so a kernel updated in place is reported as it is. Leave
+// it unset when the kernel was given by path and its version is unknown.
+func (s *Server) SetKernelDir(dir string) {
+	s.kernelDir = dir
 }
 
 // SetAuthToken requires every connection to authenticate via an Auth.Hello
@@ -1180,6 +1192,11 @@ func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	}
 	if s.hypervisor.FirecrackerAvailable {
 		out["firecracker_available"] = "true"
+	}
+	if s.kernelDir != "" {
+		if v := tools.LocalVersion(s.kernelDir); v != tools.UnknownVersion {
+			out["kernel"] = v
+		}
 	}
 	return out, nil
 }
