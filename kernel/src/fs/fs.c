@@ -417,23 +417,49 @@ void filesystem_flush_reclaim(filesystem fs, status_handler completion)
 #endif
 }
 
+/* A failed sync leaves the metadata it was to write dirty: mark it so again,
+ * or a retried sync would skip it. */
+closure_function(3, 1, void, fsfile_flush_complete,
+                 fsfile, fsf, u64, flags, status_handler, completion,
+                 status s)
+{
+    if (!is_ok(s))
+        bound(fsf)->status |= bound(flags);
+    /* keep the completion in its own context (a syscall's may sleep) */
+#ifdef KERNEL
+    async_apply_status_handler(bound(completion), s);
+#else
+    apply(bound(completion), s);
+#endif
+    closure_finish();
+}
+
 void fsfile_flush(fsfile fsf, boolean datasync, status_handler completion)
 {
     filesystem fs = fsf->fs;
-    status_handler sh = fs->get_sync_handler(fs, fsf, datasync, completion);
-    if (sh == INVALID_ADDRESS) {
-        apply(completion, timm("result", "failed to allocate closure"));
-        return;
+    u64 flags = fsf->status & (datasync ? FSF_DIRTY_DATASYNC : FSF_DIRTY);
+    status_handler c = completion;
+    if (flags) {
+        c = closure(fs->h, fsfile_flush_complete, fsf, flags, completion);
+        if (c == INVALID_ADDRESS)
+            goto oom;
     }
-    if (datasync)
-        fsf->status &= ~FSF_DIRTY_DATASYNC;
-    else
-        fsf->status &= ~FSF_DIRTY;
+    status_handler sh = fs->get_sync_handler(fs, fsf, datasync, c);
+    if (sh == INVALID_ADDRESS) {
+        if (c != completion)
+            deallocate_closure(c);
+        goto oom;
+    }
+    fsf->status &= ~flags;
 #ifdef KERNEL
     pagecache_sync_node(fsf->cache_node, sh);
 #else
     apply(sh, STATUS_OK);
 #endif
+    return;
+  oom:
+    apply(completion, timm_append(timm("result", "failed to allocate closure"),
+                                  "fsstatus", "%d", -ENOMEM));
 }
 
 void filesystem_reserve(filesystem fs)
