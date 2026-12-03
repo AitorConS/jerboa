@@ -77,6 +77,18 @@ Which versions exist, and where:
   volumes or with huge-page memory are refused. Snapshots are stored in
   `~/.jerboa/snapshots` of the user `jerboad` runs as. (#357)
 
+- **The guest kernel reports the memory it frees to the hypervisor** through
+  virtio-balloon free page reporting. Whenever a balloon device offers the
+  feature, the kernel negotiates it and, a few seconds after memory is freed,
+  hands free 2 MiB pages to the device, which can release them on the host.
+  Low-memory guests, whose largest kernel page is 1 MiB, do not negotiate it.
+  This is the kernel side of returning freed memory to the host: VMs that
+  `jerboad` runs only get such a device with #359. For kernel development,
+  `make run ENABLE_BALLOON=1` now starts QEMU's balloon with
+  `free-page-reporting=on,vectors=5`; without `vectors=5` the device never
+  attached, because QEMU gives it fewer interrupt vectors than the kernel
+  needs. (#358)
+
 ### Changed
 
 - **The daemon now runs compose stacks and keeps their state**, instead of

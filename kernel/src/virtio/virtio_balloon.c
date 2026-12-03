@@ -22,6 +22,12 @@
 
 #define VIRTIO_BALLOON_RETRY_INTERVAL_SEC 5
 
+/* Free page reporting: freed memory is reported after this delay, so that memory that is freed and
+ * quickly allocated again is not released to the host in between. */
+#define VIRTIO_BALLOON_REPORT_DELAY_SEC 2
+/* Maximum number of pages (of the page heap maximum order, i.e. 2 MB) in a single report. */
+#define VIRTIO_BALLOON_REPORT_BATCH     16
+
 /* Virtio interface is always 4K pages. */
 #define VIRTIO_BALLOON_PAGE_ORDER PAGELOG
 #define VIRTIO_BALLOON_PAGE_SIZE  U64_FROM_BIT(VIRTIO_BALLOON_PAGE_ORDER)
@@ -37,6 +43,8 @@
 #define VIRTIO_BALLOON_F_MUST_TELL_HOST 1
 #define VIRTIO_BALLOON_F_STATS_VQ       2
 #define VIRTIO_BALLOON_F_DEFLATE_ON_OOM 4
+#define VIRTIO_BALLOON_F_FREE_PAGE_HINT 8
+#define VIRTIO_BALLOON_F_REPORTING      32
 
 struct virtio_balloon_stat {
 #define VIRTIO_BALLOON_S_SWAP_IN      0
@@ -64,6 +72,7 @@ struct virtio_balloon {
     virtqueue inflateq;
     virtqueue deflateq;
     virtqueue statsq;
+    virtqueue reportq;
     struct timer retry_timer;
     closure_struct(timer_handler, timer_task);
     struct virtio_balloon_stat *stats;
@@ -72,6 +81,21 @@ struct virtio_balloon {
     u32 actual_pages;
     struct list in_balloon;
     struct list free;
+
+    /* Free page reporting. report_lock serializes the kick (bhqueue), the timer task (timer
+     * service, from the bhqueue) and the report completion (async_queue_1): all run from the
+     * runloop, never in interrupt context, so a plain spinlock cannot be taken twice on one CPU.
+     * The page heap notify, which may run in interrupt context, takes no lock. */
+    struct spinlock report_lock;
+    boolean report_busy;        /* report timer armed or report in flight */
+    u32 report_kick_queued;
+    struct timer report_timer;
+    closure_struct(timer_handler, report_timer_task);
+    closure_struct(thunk, report_notify);
+    closure_struct(thunk, report_kick);
+    closure_struct(vqfinish, report_complete);
+    u64 report_count;
+    u64 report_pages[VIRTIO_BALLOON_REPORT_BATCH];
 } virtio_balloon;
 
 typedef struct balloon_page {
@@ -108,6 +132,20 @@ static inline boolean balloon_must_tell_host(void)
 static inline boolean balloon_has_stats_vq(void)
 {
     return (virtio_balloon.dev->features & VIRTIO_BALLOON_F_STATS_VQ) != 0;
+}
+
+static inline boolean balloon_has_reporting(void)
+{
+    return (virtio_balloon.dev->features & VIRTIO_BALLOON_F_REPORTING) != 0;
+}
+
+/* Free page reporting is requested only if the page heap can report pages of at least 2 MB. */
+static u64 virtio_balloon_drv_features(void)
+{
+    u64 features = VIRTIO_BALLOON_DRV_FEATURES;
+    if (pageheap_max_pagesize() >= PAGESIZE_2M)
+        features |= VIRTIO_BALLOON_F_REPORTING;
+    return features;
 }
 
 static void update_actual_pages(s64 delta)
@@ -426,6 +464,34 @@ closure_func_basic(timer_handler, void, virtio_balloon_timer_task,
     }
 }
 
+#include "virtio_balloon_report.inc"
+
+static status virtio_balloon_init_reporting(vtdev v)
+{
+    /* The reporting queue follows the queues of the features the device offers, whether or not
+     * the driver accepted them. */
+    u16 index = 2;
+    if (v->dev_features & VIRTIO_BALLOON_F_STATS_VQ)
+        index++;
+    if (v->dev_features & VIRTIO_BALLOON_F_FREE_PAGE_HINT)
+        index++;
+    status s = virtio_alloc_virtqueue(v, ss("virtio balloon reportq"), index,
+                                      &virtio_balloon.reportq);
+    if (!is_ok(s))
+        return s;
+    spin_lock_init(&virtio_balloon.report_lock);
+    virtio_balloon.report_busy = false;
+    virtio_balloon.report_kick_queued = false;
+    virtio_balloon.report_count = 0;
+    init_timer(&virtio_balloon.report_timer);
+    init_closure_func(&virtio_balloon.report_timer_task, timer_handler,
+                      virtio_balloon_report_timer_task);
+    init_closure_func(&virtio_balloon.report_kick, thunk, virtio_balloon_report_kick);
+    init_closure_func(&virtio_balloon.report_complete, vqfinish, virtio_balloon_report_complete);
+    init_closure_func(&virtio_balloon.report_notify, thunk, virtio_balloon_report_notify);
+    return STATUS_OK;
+}
+
 static boolean virtio_balloon_attach(heap general, backed_heap backed, heap physical, vtdev v)
 {
     virtio_balloon_debug("   dev_features 0x%lx, features 0x%lx\n",
@@ -461,6 +527,13 @@ static boolean virtio_balloon_attach(heap general, backed_heap backed, heap phys
     } else {
         virtio_balloon.statsq = 0;
     }
+    if (balloon_has_reporting()) {
+        s = virtio_balloon_init_reporting(v);
+        if (!is_ok(s))
+            goto fail;
+    } else {
+        virtio_balloon.reportq = 0;
+    }
     virtio_balloon_debug("   virtqueues allocated, setting driver status OK\n");
     vtdev_set_status(v, VIRTIO_CONFIG_STATUS_DRIVER_OK);
     update_actual_pages(0);
@@ -472,6 +545,8 @@ static boolean virtio_balloon_attach(heap general, backed_heap backed, heap phys
     }
     if (balloon_has_stats_vq())
         virtio_balloon_init_statsq();
+    if (balloon_has_reporting())
+        virtio_balloon_start_reporting();
     return true;
   fail:
     msg_err("vtbln failed to attach: %v", s);
@@ -488,7 +563,7 @@ closure_function(3, 1, boolean, vtpci_balloon_probe,
 
     virtio_balloon_debug("   attaching\n", __func__);
     vtdev v = (vtdev)attach_vtpci(bound(general), bound(backed), d,
-                                  VIRTIO_BALLOON_DRV_FEATURES);
+                                  virtio_balloon_drv_features());
     return virtio_balloon_attach(bound(general), bound(backed), bound(physical), v);
 }
 
@@ -502,7 +577,7 @@ closure_function(3, 1, void, vtmmio_balloon_probe,
         return;
     heap general = bound(general);
     backed_heap backed = bound(backed);
-    if (attach_vtmmio(general, backed, dev, VIRTIO_BALLOON_DRV_FEATURES))
+    if (attach_vtmmio(general, backed, dev, virtio_balloon_drv_features()))
         virtio_balloon_attach(general, backed, bound(physical), &dev->virtio_dev);
 }
 
