@@ -211,7 +211,13 @@ static log log_new(heap h, tfs fs)
     tl->tuple_staging = allocate_buffer(staging_heap, PAGESIZE /* arbitrary */);
     if (tl->tuple_staging == INVALID_ADDRESS)
         goto fail_dealloc_dict;
-    tl->encoding_lengths = allocate_vector(h, 512);
+    /* Records are staged until a flush writes them, and a flush in flight or
+     * a compaction lets them pile up: hundreds of thousands under sustained
+     * appends. Their buffers grow by doubling, so they live in virtual
+     * memory, which takes physical pages wherever they are free; from a
+     * kernel heap they would need megabytes of contiguous physical memory,
+     * which the page cache leaves none of once memory is full. */
+    tl->encoding_lengths = allocate_vector(staging_heap, 512);
     if (tl->encoding_lengths == INVALID_ADDRESS)
         goto fail_dealloc_staging;
     tl->tuple_bytes_remain = 0;

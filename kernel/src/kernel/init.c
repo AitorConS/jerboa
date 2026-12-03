@@ -518,6 +518,11 @@ static u64 mm_clean_and_wait(u64 clean_bytes, u32 flags)
             mm_debug("%s: storage sync failed: %v\n", func_ss, s);
             timm_dealloc(s);
         }
+        /* The sync wrote dirty pages back, which the cleaners above could not
+         * free: free them now, or the caller sees no progress and fails its
+         * allocation although memory can be had. Without waiting: the
+         * cleaners run with the list locked. */
+        remain -= mm_clean(remain, true, flags & ~MEMCLEAN_CANWAIT);
     }
   done:
     cleaned = clean_bytes - remain;

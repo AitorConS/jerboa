@@ -117,6 +117,10 @@
 /* how long to wait for program to exit on sigterm */
 #define UNIX_SHUTDOWN_TIMEOUT_SECS 30
 
+/* A sync that runs out of memory reclaims this much before its first retry,
+ * and twice as much before each later one (see sync_complete()). */
+#define SYNC_OOM_RECLAIM_BYTES (1 * MB)
+
 /* net parameters (not covered by lwipopts.h) */
 
 /* number of iterations to spin for lwip lock acquire before suspending context */
