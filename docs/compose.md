@@ -189,7 +189,10 @@ holds the state, so an interrupted hand-over is simply done again. A daemon
 older than the CLI cannot take it: the command says to restart the daemon, and
 the state stays on the client. A stack whose compose file was deleted or no
 longer parses is handed over too, so `jerboa compose down <path>` with the
-file's old path still takes it down.
+file's old path still takes it down. If an earlier version left two different
+states for one stack (one in `~/.jerboa/compose`, one next to the compose
+file), nothing is handed over: the command names both files, and you remove
+the one that is not current.
 
 Downgrading after the hand-over: an older CLI no longer finds the state and
 reports nothing to take down. Take stacks down with `compose down` before

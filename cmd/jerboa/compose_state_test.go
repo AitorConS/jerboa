@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,6 +212,41 @@ func TestComposeDownImportsWithoutTheComposeFile(t *testing.T) {
 				require.ErrorIs(t, err, os.ErrNotExist, "the daemon holds the state now")
 			})
 		}
+	}
+}
+
+// A state left in both places is handed over, and both removed, only if the
+// two record the same stack; two different ones are reported and kept, and
+// nothing is sent to the daemon.
+func TestComposeTwoClientStates(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same=%v", same), func(t *testing.T) {
+			file := fdComposeProject(t, fdComposeFile)
+			home := compose.State{Project: composeProject(file), Services: map[string]string{"web": "vm-web"}}
+			beside := home
+			if !same {
+				beside = compose.State{Project: composeProject(file), Services: map[string]string{"web": "vm-other"}}
+			}
+			homePath := writeClientState(t, file, home)
+			besidePath := writeLegacyState(t, file, beside, 0o600)
+			d := fdNew(t).on("Compose.Import", fdComposeProjectOf(home)).on("Compose.Get", fdComposeProjectOf(home))
+			res := fdRunHere(t, d.endpoint, "compose", "ps", file)
+			if same {
+				require.NoError(t, res.err)
+				assert.Equal(t, []string{"Compose.Import", "Compose.Get"}, d.methods())
+				for _, p := range []string{homePath, besidePath} {
+					_, err := os.Stat(p)
+					require.ErrorIs(t, err, os.ErrNotExist)
+				}
+				return
+			}
+			fdRequireCleanFailure(t, res, "two different compose states", homePath, besidePath)
+			assert.Empty(t, d.methods())
+			for _, p := range []string{homePath, besidePath} {
+				_, err := os.Stat(p)
+				require.NoError(t, err, "both states are kept")
+			}
+		})
 	}
 }
 

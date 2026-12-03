@@ -161,6 +161,15 @@ func importClientState(ctx context.Context, client *api.Client, composeFile stri
 	if err != nil {
 		return err
 	}
+	// An earlier version may have left the state in both places. Both are
+	// removed once the daemon holds it, so they must record the same stack:
+	// otherwise the VMs of one would be lost track of.
+	if path == stateFilePath(composeFile) {
+		legacy := legacyStateFilePath(composeFile)
+		if other, err := readStateFile(legacy, composeFile); err == nil && !sameClientState(state, other) {
+			return fmt.Errorf("%s and %s are two different compose states of this project; remove the one that is not current (jerboa ps lists the VMs) and run the command again", path, legacy)
+		}
+	}
 	if f, err := readComposeFile(composeFile); err == nil {
 		for name := range state.Services {
 			if _, ok := f.Services[name]; !ok {
@@ -192,4 +201,26 @@ func removeClientState(composeFile string) error {
 		}
 	}
 	return nil
+}
+
+// sameClientState reports whether two client-side states record the same
+// stack, ignoring the display name and empty versus missing maps and lists.
+func sameClientState(a, b compose.State) bool {
+	norm := func(s compose.State) string {
+		s.Name = ""
+		for _, m := range []*map[string]string{&s.Services, &s.ServiceNetworks, &s.ServiceIPs} {
+			if len(*m) == 0 {
+				*m = nil
+			}
+		}
+		if len(s.CreatedVolumes) == 0 {
+			s.CreatedVolumes = nil
+		}
+		if len(s.CreatedNetworks) == 0 {
+			s.CreatedNetworks = nil
+		}
+		data, _ := json.Marshal(s) // strings, maps and slices always marshal
+		return string(data)
+	}
+	return norm(a) == norm(b)
 }
