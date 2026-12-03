@@ -70,7 +70,7 @@ Docker imports, package provenance and Spark acceptance.
 - Stable releases target Linux and Windows/WSL2; native macOS ARM64 is a development preview.
 - On Linux, guests reach neither the host nor private networks, and a VM on a network needs `nftables` for that isolation.
 - On Linux, port publishing requires a managed network (`-p/--port` requires `--network`) — there is no SLIRP fallback.
-- Linux publishes TCP and UDP ports through kernel NAT (nftables), the default where it is available. The userspace proxy, used with `jerboad --port-publish proxy`, on WSL2 and where kernel NAT is missing, forwards TCP only and skips UDP mappings with a warning.
+- Linux publishes TCP and UDP ports through kernel NAT (nftables), the default where it is available. The userspace proxy, used with `jerboad --port-publish proxy`, on WSL2 and where kernel NAT is missing, forwards both TCP and UDP (UDP per client address, with a 90-second idle timeout).
 - macOS provides userspace networks, guest DNS, TCP/UDP forwarding and optional explicit x86 emulation.
 - macOS uses CPU priority and an RSS watchdog as resource controls; these do not provide Linux cgroup isolation guarantees.
 

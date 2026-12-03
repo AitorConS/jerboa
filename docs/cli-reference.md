@@ -132,9 +132,8 @@ Notes:
 - Port publishing requires `--network` on Linux and Windows. On macOS, `-p` works without it.
 - Every VM on a managed network gets a guest IP: `--ip` pins it, otherwise the daemon's IPAM allocates the next free address from the network's subnet.
 - On Linux, how published ports reach the guest depends on `jerboad --port-publish`;
-  see [Published ports on Linux](#published-ports-on-linux). TCP always works;
-  UDP needs kernel NAT (the default where nftables is available). macOS forwards
-  both.
+  see [Published ports on Linux](#published-ports-on-linux). TCP and UDP work
+  in every mode. macOS forwards both.
 - On Windows the published port lives inside the `jerboa` WSL2 distro. With
   WSL2's default NAT networking it is reachable at the distro IP (the host from
   `jerboa daemon status`), not at `localhost` on the Windows host — set
@@ -600,10 +599,32 @@ and WSL2 can mirror it.
 
 | Mode | Clients on this host | Clients on other hosts | UDP |
 |---|---|---|---|
-| `auto` (default) | kernel NAT (nftables), or the userspace proxy without it | userspace proxy | with kernel NAT |
+| `auto` (default) | kernel NAT (nftables), or the userspace proxy without it | userspace proxy | yes |
 | `nat` | kernel NAT; the daemon fails to start without it | userspace proxy | yes |
 | `nat-lan` | kernel NAT | kernel NAT | yes |
-| `proxy` | userspace proxy | userspace proxy | no |
+| `proxy` | userspace proxy | userspace proxy | yes |
+
+The userspace proxy forwards UDP per client address: each client gets its own
+socket to the guest, so the guest's replies go back to that client. A flow ends
+after 90 seconds without a datagram in either direction, and a VM serves at
+most 1024 UDP clients at a time; datagrams from further clients are dropped
+until a flow ends, so a sender with many source addresses can lock other
+clients out of a port published on all interfaces. The guest sees the host as the source of proxied datagrams,
+as it does for proxied TCP connections.
+
+On Windows the daemon runs in WSL2, where kernel NAT is off and the proxy
+publishes every port:
+
+- From inside the `jerboa` distro, and at the distro IP from Windows (WSL2's
+  default NAT networking), a published port is an ordinary socket of the
+  distro, for UDP as for TCP. UDP from the Windows side has not been validated
+  on Windows yet.
+- WSL2's `localhost` forwarding in NAT networking does not reach published
+  ports (see above), for UDP either.
+- With `networkingMode=mirrored`, TCP ports are reachable at `localhost` on
+  Windows. UDP through mirrored networking has not been validated yet; other
+  machines on the LAN may also need a Hyper-V firewall rule
+  (`New-NetFirewallHyperVRule ... -Protocol UDP`).
 
 Kernel NAT removes a userspace hop on every message. With a Redis guest on an
 x86 host, kernel NAT served about 45 % more requests than the proxy.

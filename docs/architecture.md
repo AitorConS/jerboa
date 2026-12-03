@@ -113,7 +113,7 @@ Important constraints:
 
 - no SLIRP fallback
 - `-p` requires `--network`
-- UDP mappings are forwarded by kernel NAT only; the userspace proxy skips them with a warning
+- the userspace proxy forwards UDP per client address: each client gets its own socket to the guest, so replies go back to it; flows end after 90 seconds without a datagram, and at most 1024 are open per VM
 
 ### Desktop Agent
 

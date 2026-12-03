@@ -77,6 +77,12 @@ Which versions exist, and where:
   already gave, which says to build the binary with `jerboa build` first.
   (#353)
 
+- **UDP ports published on all interfaces are reachable from other hosts with
+  `jerboad --port-publish auto` or `nat`**, as TCP ports already were: the
+  userspace proxy now serves the clients kernel NAT does not translate. To
+  keep a UDP port local, publish it on a loopback address
+  (`-p 127.0.0.1:5353:53/udp`). (#349)
+
 - **On Linux, `jerboad` names the process holding the guest DNS address**
   when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
   example a second `jerboad`). It then runs without guest DNS, as before:
@@ -92,6 +98,13 @@ Which versions exist, and where:
   as before.
 
 ### Fixed
+
+- **UDP port mappings work on Windows (WSL2), with `jerboad --port-publish
+  proxy`, and wherever kernel NAT is unavailable.** The userspace proxy used
+  to skip them with the warning `UDP needs kernel NAT`, so `-p 53:53/udp`
+  published nothing. It now forwards datagrams per client address, ending a
+  flow after 90 seconds without traffic and serving at most 1024 clients per
+  VM at a time. (#349)
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
