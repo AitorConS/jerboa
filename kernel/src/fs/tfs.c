@@ -1717,11 +1717,11 @@ static void tfs_pub_make_eager(tfs fs)
 }
 
 /* A covering flush succeeded (or failed): stage the cycle's publications.
- * A log without room to grow (ENOSPC) is not a storage failure: the
- * publications not staged yet stay registered for a later cycle, which
- * retries them once space is freed (staging is idempotent), and this cycle's
- * waiters fail with ENOSPC. Any other failure stops publication for the
- * volume. Filesystem lock held. */
+ * A log without room to grow (ENOSPC) or memory to encode an entry (ENOMEM)
+ * is not a storage failure: the publications not staged yet stay registered
+ * for a later cycle, which retries them once space or memory is freed
+ * (staging is idempotent), and this cycle's waiters fail with that error.
+ * Any other failure stops publication for the volume. Filesystem lock held. */
 static void tfs_pub_finish(tfs fs)
 {
     int fss = fs->pub_error ? -EIO : 0;
@@ -1738,13 +1738,16 @@ static void tfs_pub_finish(tfs fs)
                 if (r == -ENOSPC) {
                     msg_err("TFS: no log space to publish written data; retrying later");
                     fss = r;
+                } else if (r == -ENOMEM) {
+                    msg_err("TFS: no memory to publish written data; retrying later");
+                    fss = r;
                 } else if (r != 0) {
                     msg_err("TFS: failed to stage data publication (%d)", r);
                     fs->pub_error = true;
                     fss = -EIO;
                 }
             }
-            if (fss == -ENOSPC) {
+            if (fss == -ENOSPC || fss == -ENOMEM) {
                 p->gen = fs->wgen;      /* the next cycle's generation */
                 vector_set(fs->pubs, kept++, p);
                 continue;

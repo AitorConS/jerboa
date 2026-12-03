@@ -37,6 +37,15 @@ Which versions exist, and where:
 
 ### Fixed
 
+- **`fsync()` and `sync()` no longer fail with an I/O error when the guest is
+  short of memory.** Writing back a file with many small dirty ranges needed
+  one large allocation, which fails once memory is short or fragmented, and
+  a sync that ran out of memory failed (`EIO`) instead of freeing some; data
+  publication that ran out of memory even made every later sync of the
+  volume fail. Writeback now takes the ranges a page at a time, a sync that
+  runs out of memory reclaims some (writing back dirty data if needed) and
+  tries again, and publication retries in the next cycle. Memory freed by
+  that writeback is now also returned to the allocation that waited for it.
 - **Random 4 KiB writes into sparse files no longer crash the guest.** fio
   `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
   extent of its own; a few hundred thousand of them exhausted the kernel's

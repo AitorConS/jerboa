@@ -48,12 +48,12 @@ CASES = [
      ["SPARSE WINDOW PASS", "SPARSE WINDOW RESTART PASS"]),
     ("extend_gap", "extend_gap.c", ["--disk-size", "256M"], ["clean"],
      ["EXTEND GAP PASS", "EXTEND GAP RESTART PASS"]),
-    # 512 MiB: the program holds two 64 MiB images. With 256 MiB an x86 guest
-    # runs out of kernel memory in its first fsync (ENOMEM); main fails the
-    # same way on arm64 with 160 MiB.
-    ("uninit_integrity", "uninit_integrity.c", ["--memory", "512", "--disk-size", "512M"], ["full"],
+    # 256 MiB: the program holds two 64 MiB images, so its fsyncs run short of
+    # memory on x86. A kernel whose sync fails instead of reclaiming memory
+    # fails them with ENOMEM.
+    ("uninit_integrity", "uninit_integrity.c", ["--memory", "256", "--disk-size", "512M"], ["full"],
      ["UNINIT INTEGRITY PASS", "UNINIT INTEGRITY RESTART PASS"]),
-    ("uninit_post", "uninit_integrity.c", ["--memory", "512", "--disk-size", "512M"], ["post"],
+    ("uninit_post", "uninit_integrity.c", ["--memory", "256", "--disk-size", "512M"], ["post"],
      ["UNINIT POST PASS", "UNINIT POST RESTART PASS"]),
     ("pagecache_mapped_pressure", "pagecache_mapped_pressure.c",
      ["--memory", "128", "--disk-size", "1G"], ["full"],

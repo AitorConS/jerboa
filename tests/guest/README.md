@@ -167,11 +167,13 @@ extent of its own halts on a failed allocation before the files are written.
 `pub_enomem.c` checks a write whose filesystem bookkeeping cannot be
 allocated. Run it with `--disk-size 256M --option tfs_fail_pub_entries:1`:
 the option, read from the root tuple, makes the kernel fail the next
-publication entry it creates as if memory had run out. The program expects
-the first `fsync()` of a preallocated file to fail with `EIO`, rewrites the
-data and syncs again (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
-`PUB ENOMEM RESTART PASS`. A kernel that loses the failed write's completion
-hangs in the first `fsync()`.
+publication entry it creates as if memory had run out. The first write into a
+preallocated file fails, its data stays dirty, and the program expects
+`fsync()` to succeed, since a sync that runs out of memory reclaims some and
+retries (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
+`PUB ENOMEM RESTART PASS`, which checks the data. A kernel that loses the
+failed write's completion hangs in `fsync()`; one whose sync does not retry
+returns `EIO`.
 
 `pub_halt.c` checks a fatal kernel error with the filesystem lock held. Run
 it with `--disk-size 256M --option tfs_halt_on_pub_entry:64 --any-exit
@@ -247,8 +249,10 @@ with `--timeout`), then reboot the same disk for `EXTEND GAP CRASH PASS`.
 
 `uninit_integrity.c` fills freed blocks with a stale pattern, then checks a
 fallocated file through partial, overlapping and concurrent writes, truncate
-and regrow, byte for byte. Use a 512 MiB disk and 512 MiB RAM (with 256 MiB, an
-x86 guest runs out of kernel memory in the first fsync). Modes `full`
+and regrow, byte for byte. Use a 512 MiB disk and 256 MiB RAM: the program
+holds two 64 MiB images, so its fsyncs run short of memory, and a kernel whose
+sync fails instead of reclaiming memory fails them with ENOMEM. An arm64 guest
+has more memory left over: `full` reaches the same pressure with 160 MiB. Modes `full`
 (`UNINIT INTEGRITY PASS`, then `UNINIT INTEGRITY RESTART PASS`), `post`
 (synced writes into the regrown range: `UNINIT POST PASS`, then
 `UNINIT POST RESTART PASS`) and `crash` (kill the VMM after
