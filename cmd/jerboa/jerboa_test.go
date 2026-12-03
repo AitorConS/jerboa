@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -520,21 +522,81 @@ func TestRun_WithEnv(t *testing.T) {
 	require.NotEmpty(t, strings.TrimSpace(out))
 }
 
-// Port publishing now requires a TAP network (no SLIRP fallback), so -p without
-// --network must fail fast with a clear message.
-func TestRun_PortRequiresNetwork(t *testing.T) {
-	_, socketPath := startDaemon(t)
+// -p without --network works on Linux: the VM joins the default network,
+// which the daemon creates for the first run that needs it and reuses after.
+func TestRun_PortWithoutNetworkJoinsTheDefaultNetwork(t *testing.T) {
+	client, socketPath := startDaemon(t)
 	storePath := t.TempDir()
 
 	diskPath := filepath.Join(t.TempDir(), "disk.img")
 	require.NoError(t, os.WriteFile(diskPath, []byte("fake"), 0o600))
 
-	msg := execRootExpectError(t, socketPath, storePath, "run",
-		"-p", "8080:80",
-		"--name", "myvm",
-		diskPath,
-	)
-	require.Contains(t, msg, "requires --network")
+	_, err := client.NetworkGet(context.Background(), "default")
+	require.Error(t, err, "no network exists before a run needs one")
+
+	var ips []string
+	for _, name := range []string{"web", "api"} {
+		out := execRoot(t, socketPath, storePath, "run",
+			"-p", fmt.Sprintf("127.0.0.1:%d:80", freeTCPPort(t)),
+			"--name", name,
+			diskPath,
+		)
+		// The VM id is the first line; a timing line may follow.
+		id := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+		require.NotEmpty(t, id)
+
+		n, err := client.NetworkGet(context.Background(), "default")
+		require.NoError(t, err, "the daemon creates the default network")
+		_, subnet, err := net.ParseCIDR(n.Subnet)
+		require.NoError(t, err)
+		detail, err := client.Inspect(context.Background(), id)
+		require.NoError(t, err)
+		require.True(t, subnet.Contains(net.ParseIP(detail.IPAddress)), "%s is outside %s", detail.IPAddress, n.Subnet)
+		require.Equal(t, n.Gateway, detail.GatewayIP)
+		ips = append(ips, detail.IPAddress)
+	}
+	require.NotEqual(t, ips[0], ips[1])
+
+	nets, err := client.NetworkList(context.Background())
+	require.NoError(t, err)
+	require.Len(t, nets, 1, "both runs share one default network")
+	require.Equal(t, "default", nets[0].Name)
+}
+
+// --network default works before the network exists, and --network none
+// runs a VM with no network.
+func TestRun_ReservedNetworkNames(t *testing.T) {
+	client, socketPath := startDaemon(t)
+	storePath := t.TempDir()
+	diskPath := filepath.Join(t.TempDir(), "disk.img")
+	require.NoError(t, os.WriteFile(diskPath, []byte("fake"), 0o600))
+
+	out := execRoot(t, socketPath, storePath, "run", "--network", "default", "--name", "web", diskPath)
+	id := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	n, err := client.NetworkGet(context.Background(), "default")
+	require.NoError(t, err)
+	detail, err := client.Inspect(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, n.Gateway, detail.GatewayIP)
+
+	out = execRoot(t, socketPath, storePath, "run", "--network", "none", "--name", "batch", diskPath)
+	id = strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	detail, err = client.Inspect(context.Background(), id)
+	require.NoError(t, err)
+	require.Empty(t, detail.IPAddress)
+
+	msg := execRootExpectError(t, socketPath, storePath, "network", "create", "none")
+	require.Contains(t, msg, "reserved")
+}
+
+// freeTCPPort returns a loopback port nothing listens on.
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // reserving a free port
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	return port
 }
 
 func TestRun_WithInvalidPort(t *testing.T) {

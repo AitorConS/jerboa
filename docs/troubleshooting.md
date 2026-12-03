@@ -442,16 +442,34 @@ caller owns.
 
 ### `--port requires --network`
 
-On Linux and Windows, port publishing goes through the managed network's
-bridge (kernel NAT or the userspace proxy, see `jerboad --port-publish` in the
-CLI reference); there is no SLIRP fallback. (On macOS, `-p` works without
-`--network`.)
+On Linux and Windows, port publishing goes through a managed network's bridge
+(kernel NAT or the userspace proxy, see `jerboad --port-publish` in the CLI
+reference); there is no SLIRP fallback. Current versions put a VM that
+publishes ports without `--network` on the
+[`default` network]({% link cli-reference.md %}#the-default-network); this
+error comes from an older `jerboa` or `jerboad`.
 
-**Fix**:
+**Fix**: update both, or name a network:
 
 ```sh
 jerboa network create app
 jerboa run web:latest --network app -p 8080:80
+```
+
+### `publishing ports without --network uses the "default" network, which cannot be used`
+
+`jerboa run -p` without `--network` puts the VM on the `default` network, and
+the daemon could neither use nor create it. The error ends with the reason:
+most often the network's record cannot be read (for example after a disk
+failure), which the daemon does not repair on its own since VMs may still use
+the network, or no free /24 is left in 10.100.0.0/16.
+
+**Fix**: pass `--network <name>` to use another network. For a damaged
+record, stop the VMs on the network and remove it; the next `jerboa run -p`
+creates it again.
+
+```sh
+jerboa network rm default
 ```
 
 ### UDP port mapping does not forward

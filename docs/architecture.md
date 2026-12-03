@@ -112,7 +112,9 @@ Current model:
 Important constraints:
 
 - no SLIRP fallback
-- `-p` requires `--network`
+- `-p` (or ports baked into the image) without `--network` puts the VM on the
+  daemon's `default` network, created on first use; a VM that publishes no
+  ports gets no network
 - the userspace proxy forwards UDP per client address: each client gets its own socket to the guest, so replies go back to it; flows end after 90 seconds without a datagram, and at most 1024 are open per VM
 
 ### Desktop Agent

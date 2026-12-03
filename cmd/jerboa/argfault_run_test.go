@@ -4,7 +4,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -77,20 +76,16 @@ func TestRunRejectsBadInputBeforeReachingTheDaemon(t *testing.T) {
 	}
 }
 
-// Publishing a port needs a managed network on Linux (the macOS backend
-// forwards ports itself). Without one the run must be refused up front, not
-// started with a port that silently goes nowhere.
+// Publishing a port without --network is a valid request on every client
+// platform: the daemon decides, for its own platform, how the port reaches
+// the VM (on Linux and WSL, through the default network). The CLI must send
+// it rather than refuse it up front, as it once did on Linux and Windows.
 func TestRunPortWithoutNetwork(t *testing.T) {
 	e := afIsolate(t)
 	res := e.run("run", "-p", "8080:80", "web:latest")
-	require.Error(t, res.err)
-	if runtime.GOOS == "darwin" {
-		// The request is valid here; it fails only because the daemon is mute.
-		require.NotContains(t, res.err.Error(), "--port requires --network")
-		return
-	}
-	afCleanError(t, res.err, "--port requires --network")
-	require.Zero(t, e.dials.Load())
+	require.Error(t, res.err, "the idle daemon answers nothing")
+	require.NotContains(t, res.err.Error(), "requires --network")
+	require.NotZero(t, e.dials.Load(), "the request never reached the daemon")
 }
 
 // These flags are checked once the connection is open. They must still be

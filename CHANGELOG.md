@@ -131,6 +131,26 @@ Which versions exist, and where:
   keep a UDP port local, publish it on a loopback address
   (`-p 127.0.0.1:5353:53/udp`). (#349)
 
+- **`jerboa run --network none`** runs a VM with no network, as in Docker,
+  even when its image has `[run] ports`: they are not published, and the run
+  prints a notice saying so. Linux and Windows only. `none` is now reserved:
+  `jerboa network create none` is refused; a network called `none` made by
+  an earlier version can no longer be joined by name, so remove it and
+  create it under another name. (#351)
+
+- **`jerboa run -p 8080:80 app` works on Linux and Windows without
+  `--network`**, as `docker run -p` does. A VM that publishes ports, with
+  `-p` or with ports baked into its image, and names no network joins the
+  `default` network, which the daemon creates the first time it is needed
+  with a free subnet. Images with `[run] ports` used to run without a
+  network and leave their ports unpublished; they now publish them, so on a
+  host without nftables such a run fails with the `guest network isolation
+  is not available` error until nftables is installed. VMs that publish no
+  ports still get no network. `jerboa network rm default` removes the
+  network like any other, `--network default` creates it when it does not
+  exist yet, and a run that creates it and then fails removes it again.
+  (#351)
+
 - **On Linux, `jerboad` names the process holding the guest DNS address**
   when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
   example a second `jerboad`). It then runs without guest DNS, as before:
@@ -170,6 +190,10 @@ Which versions exist, and where:
   find the VM still owned by the stop and give up, leaving it listed as
   `stopped` until removed by hand. It is now tried again once the stop
   has finished. (#377)
+
+- **A malformed entry in an image's `[run] ports` is reported**: the daemon
+  logs a warning naming the image and the entry, and publishes the other
+  entries, instead of silently publishing none of them. (#351)
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
