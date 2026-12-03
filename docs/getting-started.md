@@ -104,6 +104,11 @@ What it sets up:
 - `jerboa` and `jerboad`, checked against the release's signed manifest (which
   must be signed for the stable channel, also with `--version X.Y.Z`), plus
   QEMU and Firecracker
+- jerboa's `LICENSE` and `NOTICE` and the license texts of the Go modules in
+  `jerboa` and `jerboad` (`THIRD_PARTY_LICENSES-go.txt`), in
+  `/usr/local/share/doc/jerboa`, checked against the release's signed
+  inventory. The kernel's third-party license texts land as
+  `THIRD_PARTY_LICENSES` next to the kernel files when Jerboa downloads them
 - a system user `jerboa` (home `/var/lib/jerboa`, in the `kvm` group when the
   host has `/dev/kvm`) that the daemon runs as: it is not root, and it holds
   only the network capabilities it needs (`CAP_NET_ADMIN`, `CAP_NET_RAW`,

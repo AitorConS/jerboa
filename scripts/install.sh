@@ -51,6 +51,11 @@ PUBLIC_KEY="RWQUeMEQrLXFcshAMUevjf6nlhsSB1PuZYt5dFhb0za9aypwSAUMorsH"
 MIN_GENERATED=""
 
 PREFIX=/usr/local/bin
+# jerboa's license and notice and the license texts of the Go modules linked
+# into jerboa and jerboad, published beside each release since 2026-12 and
+# checked against its signed inventory.
+DOC_DIR=/usr/local/share/doc/jerboa
+LICENSE_FILES=(LICENSE NOTICE THIRD_PARTY_LICENSES-go.txt)
 JERBOA_USER=jerboa
 JERBOA_HOME=/var/lib/jerboa
 ENV_DIR=/etc/jerboa
@@ -269,6 +274,7 @@ uninstall_linux() {
 	fi
 	log "removing binaries from ${PREFIX}"
 	rm -f "${PREFIX}/jerboa" "${PREFIX}/jerboad" "${PREFIX}/firecracker"
+	rm -rf "${DOC_DIR}"
 	rm -f /etc/modules-load.d/jerboa-kvm.conf
 	if [ "${KEEP_DATA}" -eq 1 ]; then
 		log "keeping ${JERBOA_HOME}, ${ENV_DIR} and ~/.jerboa (--keep-data)"
@@ -423,6 +429,33 @@ if [ "${HYPERVISOR}" = firecracker ]; then
 	[ -f "${tmp}/release-${FIRECRACKER_VERSION}-${FC_ARCH}/firecracker-${FIRECRACKER_VERSION}-${FC_ARCH}" ] || die "firecracker archive does not contain the expected binary"
 fi
 
+# The license texts are listed in the release's inventory, which the release
+# signs with the same key as its manifest and a trusted comment naming the
+# version. A release published before they were added has none: its install
+# goes on without them. Anything published that does not verify stops here,
+# before the system is changed.
+licenses=()
+if fetch "${RELEASE_BASE}/releases/${VERSION}/inventory.json" "${tmp}/inventory.json" \
+	&& fetch "${RELEASE_BASE}/releases/${VERSION}/inventory.json.minisig" "${tmp}/inventory.json.minisig"; then
+	comment="$(minisign -Q -Vm "${tmp}/inventory.json" -x "${tmp}/inventory.json.minisig" -P "${PUBLIC_KEY}")" \
+		|| die "release inventory signature verification failed"
+	[[ "${comment}" =~ ^candidate:[0-9A-Za-z_-]+\ version:(.+)$ ]] && [ "${BASH_REMATCH[1]}" = "${VERSION}" ] \
+		|| die "the release inventory is not signed for ${VERSION}"
+	[ "$(jq -r '.version // empty' "${tmp}/inventory.json")" = "${VERSION}" ] \
+		|| die "the release inventory is not the one of ${VERSION}"
+	for name in "${LICENSE_FILES[@]}"; do
+		key="releases/${VERSION}/${name}"
+		digest="$(jq -r --arg k "${key}" '.assets[$k].sha256 // empty' "${tmp}/inventory.json")"
+		[ -n "${digest}" ] || continue
+		[[ "${digest}" =~ ^[0-9a-f]{64}$ ]] || die "invalid ${name} checksum in the release inventory"
+		fetch "${RELEASE_BASE}/${key}" "${tmp}/license-${name}"
+		printf '%s  %s\n' "${digest}" "${tmp}/license-${name}" | sha256sum -c - >/dev/null \
+			|| die "${name} checksum verification failed"
+		licenses+=("${name}")
+	done
+fi
+[ "${#licenses[@]}" -gt 0 ] || log "${VERSION} publishes no license texts to install"
+
 # Stage replacements beside their destination, then rename. Overwriting a
 # running executable directly can fail with ETXTBSY during upgrades.
 install -d "${PREFIX}"
@@ -435,6 +468,13 @@ if [ "${HYPERVISOR}" = firecracker ]; then
 	stage="$(mktemp "${PREFIX}/.firecracker.XXXXXX")"
 	install -m 0755 "${tmp}/release-${FIRECRACKER_VERSION}-${FC_ARCH}/firecracker-${FIRECRACKER_VERSION}-${FC_ARCH}" "${stage}"
 	mv -f "${stage}" "${PREFIX}/firecracker"
+fi
+if [ "${#licenses[@]}" -gt 0 ]; then
+	log "installing license texts in ${DOC_DIR}"
+	install -d "${DOC_DIR}"
+	for name in "${licenses[@]}"; do
+		install -m 0644 "${tmp}/license-${name}" "${DOC_DIR}/${name}"
+	done
 fi
 
 log "ensuring KVM module is loaded at boot"

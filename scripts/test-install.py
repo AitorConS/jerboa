@@ -30,6 +30,10 @@ elif name=='curl':
     if '/releases/' in url and os.environ.get('NO_RELEASE_MANIFEST'): sys.exit(22)
     elif '/releases/' in url and url.endswith('manifest.json') and (root/'release-manifest').exists(): out.write_bytes((root/'release-manifest').read_bytes())
     elif url.endswith(('stable.json','manifest.json')): out.write_bytes((root/'manifest').read_bytes())
+    elif url.endswith(('/inventory.json','/inventory.json.minisig')) and not (root/'inventory').exists(): sys.exit(22)
+    elif url.endswith('/inventory.json'): out.write_bytes((root/'inventory').read_bytes())
+    elif '/releases/' in url and (root/'licenses'/url.rsplit('/',1)[1]).exists():
+        out.write_bytes(b'tampered' if os.environ.get('CORRUPT_LICENSE') else (root/'licenses'/url.rsplit('/',1)[1]).read_bytes())
     elif url.endswith('.minisig'): out.write_text('mock signature')
     elif os.environ.get('FAIL_DOWNLOAD') or (url.endswith('.zst') and os.environ.get('FAIL_ZST')): sys.exit(22)
     elif url.endswith('.zst'): out.write_bytes(b'corrupt' if os.environ.get('CORRUPT') else b'ZST:'+(b'tampered' if os.environ.get('CORRUPT_ZST') else b'binary'))
@@ -42,7 +46,10 @@ elif name=='tar':
     out=pathlib.Path(args[-1])/'release-v1.17.0-x86_64'; out.mkdir()
     (out/'firecracker-v1.17.0-x86_64').write_bytes(b'firecracker')
 elif name=='pgrep': sys.exit(0 if os.environ.get('DAEMON_RUNNING') else 1)
-elif name=='minisign': sys.exit(1 if os.environ.get('BAD_SIGNATURE') else 0)
+elif name=='minisign':
+    if os.environ.get('BAD_SIGNATURE') or ('-Q' in args and os.environ.get('BAD_INVENTORY_SIGNATURE')): sys.exit(1)
+    # -Q prints the trusted comment: the release inventory's names its version.
+    if '-Q' in args: print(os.environ.get('INVENTORY_COMMENT') or 'candidate:7 version:'+json.loads((root/'inventory').read_text())['version'])
 elif name=='sw_vers': print(os.environ.get('MACOS_VERSION','26.0'))
 elif name in ['pkgutil','spctl']:
     sys.exit(1 if os.environ.get('BAD_PACKAGE_SIGNATURE') else 0)
@@ -74,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     for name in ['uname','id','getent','curl','zstd','minisign','sha256sum','install','apt-get','systemctl','modprobe','useradd','usermod','groupadd','chown','tar','sw_vers','shasum','pkgutil','spctl','sudo','brew','userdel','groupdel','launchctl','nft','pgrep']:
         p=bin/name; p.write_text(MOCK); p.chmod(0o755)
     script=source.read_text()
-    for path in ['/Applications','/usr/local/bin','/usr/local/libexec/jerboa','/var/lib/jerboa','/etc/jerboa','/etc/systemd/system','/etc/modules-load.d','/run/systemd/system','/dev/kvm']:
+    for path in ['/Applications','/usr/local/bin','/usr/local/share/doc/jerboa','/usr/local/libexec/jerboa','/var/lib/jerboa','/etc/jerboa','/etc/systemd/system','/etc/modules-load.d','/run/systemd/system','/dev/kvm']:
         script=script.replace(path,str(root)+path)
     (root/'etc/systemd/system').mkdir(parents=True)
     (root/'run/systemd/system').mkdir(parents=True)
@@ -197,6 +204,41 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     serve(generated='2026-10-22T10:00:00Z')
     result=subprocess.run(['bash',str(released)],env=env,capture_output=True,text=True)
     assert result.returncode==0,result.stderr
+    # License texts: a release that publishes none (no inventory, as above)
+    # installs without them; one that does installs the files its signed
+    # inventory lists, each checked against it, and refuses anything else
+    # before changing the system.
+    docs=root/'usr/local/share/doc/jerboa'
+    assert not docs.exists()
+    (root/'licenses').mkdir()
+    texts={'LICENSE':b'Apache License','NOTICE':b'Jerboa notice','THIRD_PARTY_LICENSES-go.txt':b'Go module licenses'}
+    for name,text in texts.items(): (root/'licenses'/name).write_bytes(text)
+    def inventory(version='v0.51.2',names=tuple(texts)):
+        (root/'inventory').write_text(json.dumps({'version':version,'run_id':'7','assets':{
+            f'releases/v0.51.2/{n}':{'sha256':hashlib.sha256(texts[n]).hexdigest(),'size':len(texts[n])} for n in names}}))
+    inventory(names=('LICENSE',))
+    run()
+    assert sorted(p.name for p in docs.iterdir())==['LICENSE'] and (docs/'LICENSE').read_bytes()==texts['LICENSE']
+    inventory()
+    (root/'calls').write_text('')
+    run()
+    for name,text in texts.items():
+        assert (docs/name).read_bytes()==text,name
+        assert (docs/name).stat().st_mode & 0o777 == 0o644
+    assert '/releases/v0.51.2/inventory.json.minisig' in (root/'calls').read_text()
+    before=(root/'usr/local/bin/jerboa').stat().st_mtime_ns
+    for overrides,error in [(dict(CORRUPT_LICENSE='1'),'checksum verification failed'),
+                            (dict(BAD_INVENTORY_SIGNATURE='1'),'inventory signature verification failed'),
+                            (dict(INVENTORY_COMMENT='candidate:7 version:v0.51.1'),'not signed for v0.51.2'),
+                            (dict(INVENTORY_COMMENT='timestamp:1700000000'),'not signed for v0.51.2')]:
+        result=run(ok=False,**overrides)
+        assert error in result.stderr,(overrides,result.stderr)
+    inventory(version='v0.51.1')
+    result=run(ok=False,INVENTORY_COMMENT='candidate:7 version:v0.51.2')
+    assert 'not the one of v0.51.2' in result.stderr,result.stderr
+    inventory()
+    assert (root/'usr/local/bin/jerboa').stat().st_mtime_ns==before
+    for name,text in texts.items(): assert (docs/name).read_bytes()==text,name
     # Uninstall: --keep-data removes the programs and the service only; a plain
     # uninstall removes the data, the service user and the CLI configuration.
     for args in [('--keep-data',),('--uninstall','--version','0.51.2')]: run(*args,ok=False)
@@ -210,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert 'systemctl disable --now jerboad.service' in calls and 'userdel' not in calls
     # The guard tables go even with --keep-data: they are runtime state.
     for family in ['inet','bridge']: assert f'nft delete table {family} jerboa_guard' in calls,calls
-    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/bin/firecracker','etc/systemd/system/jerboad.service','etc/modules-load.d/jerboa-kvm.conf']:
+    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/bin/firecracker','etc/systemd/system/jerboad.service','etc/modules-load.d/jerboa-kvm.conf','usr/local/share/doc/jerboa']:
         assert not (root/gone).exists(),gone
     for kept in ['var/lib/jerboa/.jerboa/images','etc/jerboa/daemon.env','home/.jerboa/config.toml']:
         assert (root/kept).exists(),kept
@@ -221,7 +263,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     calls=(root/'calls').read_text()
     assert 'userdel jerboa' in calls and 'apt-get' not in calls and 'curl' not in calls
     for family in ['inet','bridge']: assert f'nft delete table {family} jerboa_guard' in calls,calls
-    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/bin/firecracker','etc/systemd/system/jerboad.service','var/lib/jerboa','etc/jerboa','home/.jerboa']:
+    for gone in ['usr/local/bin/jerboa','usr/local/bin/jerboad','usr/local/bin/firecracker','etc/systemd/system/jerboad.service','var/lib/jerboa','etc/jerboa','home/.jerboa','usr/local/share/doc/jerboa']:
         assert not (root/gone).exists(),gone
     assert (root/'home/other/file').read_text()=='keep'
     assert (root/'usr/local/bin').is_dir()
@@ -231,7 +273,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     run('--uninstall',DAEMON_RUNNING='1')
     assert 'nft delete' not in (root/'calls').read_text()
     print('PASS: uninstall with and without data, twice, root required, guard kept while jerboad runs.')
-    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, QEMU without KVM, upgrades, token preservation, signature/checksum/download failures, firecracker checksum, channel and freshness.')
+    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, QEMU without KVM, upgrades, token preservation, signature/checksum/download failures, firecracker checksum, channel and freshness, license texts checked against the signed inventory.')
 
     manifest['components']['macos']={'version':'v0.51.2','platforms':{'darwin-arm64':{
         'sha256':digest,'url':'https://releases.jerboa.dev/macos/v0.51.2/jerboa-0.51.2-macos-arm64.pkg'}}}
