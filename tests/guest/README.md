@@ -220,7 +220,8 @@ with `--timeout`), then reboot the same disk for `EXTEND GAP CRASH PASS`.
 
 `uninit_integrity.c` fills freed blocks with a stale pattern, then checks a
 fallocated file through partial, overlapping and concurrent writes, truncate
-and regrow, byte for byte. Use a 512 MiB disk and 256 MiB RAM. Modes `full`
+and regrow, byte for byte. Use a 512 MiB disk and 512 MiB RAM (with 256 MiB, an
+x86 guest runs out of kernel memory in the first fsync). Modes `full`
 (`UNINIT INTEGRITY PASS`, then `UNINIT INTEGRITY RESTART PASS`), `post`
 (synced writes into the regrown range: `UNINIT POST PASS`, then
 `UNINIT POST RESTART PASS`) and `crash` (kill the VMM after
