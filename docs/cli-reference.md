@@ -850,7 +850,9 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 ### `jerboa version`
 
-Read-only readout of the installed CLI and kernel versions alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+Read-only readout of the installed CLI, the running daemon and the kernel it boots, alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+
+The kernel line is the version the daemon reports, since its toolset is not always the client's: on Windows it lives inside the WSL2 distro, and Jerboa Desktop for macOS bundles its own. When no daemon answers (it is never started for this, and is given 2 seconds), or the daemon predates reporting it, the version marker of a local toolset is shown instead (`~/.jerboa/tools`, or on macOS the `tools` directory beside the `jerboa` executable); `(unknown)` means neither is known. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
 Add `--channel beta` to query the beta channel instead of stable.
 

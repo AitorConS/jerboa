@@ -230,6 +230,9 @@ type DaemonHypervisor struct {
 type DaemonInfo struct {
 	Version    string
 	Hypervisor DaemonHypervisor
+	// Kernel is the version of the kernel the daemon boots VMs with; empty
+	// when it is unknown or the daemon predates reporting it.
+	Kernel string
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon

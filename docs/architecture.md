@@ -51,7 +51,7 @@ Responsibilities:
 - manage image builds
 - manage image storage
 - manage VM lifecycle
-- manage networks, compose workflows, and cluster membership
+- manage networks, volumes, snapshots and cluster membership
 - expose observability endpoints
 
 ### VM Layer
@@ -135,7 +135,10 @@ own — it dials the same daemon endpoint and rendezvous file as the CLI.
 
 Path: `internal/compose/`
 
-The compose package only parses and orders stack definitions. The CLI command layer drives the actual orchestration through the daemon and client-side volume store.
+The compose package only parses and orders stack definitions. The CLI command
+layer drives the orchestration: it creates the project's volumes and networks
+and runs its services through daemon RPCs (`Volume.*`, `Network.*`, `VM.*`),
+and records what it created in a client-side compose state file.
 
 ### Windows Support
 
@@ -186,33 +189,42 @@ Recent code and docs use the `opt/uni/*` keys; older `opt/jerboa/*` names are st
 
 ## Persistence
 
-Client-owned local state:
+Client-owned local state, under the user's `~/.jerboa` on the machine the CLI
+runs on (on Windows, the Windows side):
 
-- config file
-- WSL daemon rendezvous file
-- package caches
-- cached `jerboa` package index
-- volume store
-- compose state file
+- config file (`config.toml`)
+- WSL daemon rendezvous file (`daemon.json`)
+- registry credentials (`credentials.json`)
+- package caches and the cached `jerboa` package index
+- compose state, one file per project under `compose/` (earlier versions kept
+  it beside the compose file, and it is taken over from there)
+- the legacy volume store (`volumes/`) of versions that created volumes on the
+  client. Nothing uses it any more except `jerboa volume migrate`, which copies
+  a volume from it into the daemon's store
 
-Daemon-owned state:
+Daemon-owned state, under the `~/.jerboa` of the user running `jerboad` (on
+Windows, inside the WSL distro):
 
-- image store
+- image store and the content-addressed blob store beside it
 - VM registry
-- network store
+- network store and address leases
+- volume store (`volumes/`, beside the image store)
+- snapshot store (macOS with Spark)
 
 VM persistence backends:
 
 - file
 - SQLite
 
-Volumes are raw TFS disk images created (sparse) on the client and labeled by the
-daemon. They are formatted lazily on first attach, or pre-populated up front with
-`jerboa volume seed`: the client streams a package subtree to the daemon, which
-builds a children-only Nanos manifest and runs `mkfs` to write the files into the
-volume's filesystem. This lets a volume carry initialized data (e.g. a database
-cluster that cannot be initialized inside the single-process unikernel) before it
-is ever mounted.
+Volumes are raw TFS disk images that the daemon creates (sparse) in its own
+store on `Volume.Create` and labels. They are referenced by name: `VM.Run`
+resolves a volume name to its disk in the store, and never accepts a disk path
+from the client. They are formatted lazily on first attach, or pre-populated up
+front with `jerboa volume seed`: the client streams a package subtree to the
+daemon, which builds a children-only Nanos manifest and runs `mkfs` to write
+the files into the volume's filesystem. This lets a volume carry initialized
+data (e.g. a database cluster that cannot be initialized inside the
+single-process unikernel) before it is ever mounted.
 
 ## Tests And CI
 
