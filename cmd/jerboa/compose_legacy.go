@@ -308,14 +308,21 @@ func writeClientCopy(composeFile string, p api.ComposeProject) error {
 // by the next command) is left.
 func removeClientCopy(composeFile string) error {
 	path := stateFilePath(composeFile)
-	state, err := readStateFile(path, composeFile)
-	if err != nil || !state.KeptByDaemon {
+	if !isClientCopy(path, composeFile) {
 		return nil
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove %s: %w", path, err)
 	}
 	return nil
+}
+
+// isClientCopy reports whether path holds a copy this CLI wrote of the
+// daemon's project. A file that is missing, fails the checks or is not
+// marked is not one.
+func isClientCopy(path, composeFile string) bool {
+	state, err := readStateFile(path, composeFile)
+	return err == nil && state.KeptByDaemon
 }
 
 // syncClientCopy brings the copy of composeFile's project up to date with
