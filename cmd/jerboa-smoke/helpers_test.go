@@ -37,7 +37,3 @@ func TestPrintResults(t *testing.T) {
 		})
 	})
 }
-
-func TestStaticClusterListerMembers(t *testing.T) {
-	require.NotEmpty(t, staticClusterLister{}.Members())
-}

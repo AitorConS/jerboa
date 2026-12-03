@@ -141,6 +141,17 @@ Which versions exist, and where:
   was. Files with fewer extents, appends and preallocated files are mapped
   as before.
 
+### Removed
+
+- **Cluster membership is removed.** `jerboa node ls`, the `jerboad` flags
+  `--cluster-addr`, `--cluster-token-file`, `--cluster-token`,
+  `--insecure-cluster` and `--join`, the `JERBOA_CLUSTER_TOKEN` variable, the
+  `Node.List` RPC and the agent's `GET /v1/nodes` are gone. It only gossiped
+  membership between daemons; nothing scheduled VMs across them. A daemon
+  started with one of those flags now refuses to start and says cluster
+  support was removed: drop the flags from its command line or service unit.
+  Single-node daemons are unaffected. (#368)
+
 ### Fixed
 
 - **UDP port mappings work on Windows (WSL2), with `jerboad --port-publish

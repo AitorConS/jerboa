@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
@@ -85,7 +85,7 @@ func mustAnswer(t *testing.T, s *Server, query []byte, src string) (dnsmessage.H
 // never passed on to the upstream resolver.
 func TestFaults_TruncatedQueryAtEveryLength(t *testing.T) {
 	addr, asked := upstream(t)
-	s := New(scheduler.NewResolver(appGuests()), addr)
+	s := New(vmdns.NewResolver(appGuests()), addr)
 	for _, name := range []string{"postgres", "example.com"} {
 		full := question(t, name, dnsmessage.TypeA)
 		for size := range len(full) {
@@ -135,7 +135,7 @@ func malformedQueries() map[string][]byte {
 
 func TestFaults_MalformedQueriesGetNoAnswer(t *testing.T) {
 	addr, asked := upstream(t)
-	s := New(scheduler.NewResolver(appGuests()), addr)
+	s := New(vmdns.NewResolver(appGuests()), addr)
 	for name, query := range malformedQueries() {
 		for _, src := range []string{clientIP, "10.9.9.9", "", "not-an-ip"} {
 			resp, err := s.Answer(query, src)
@@ -149,7 +149,7 @@ func TestFaults_MalformedQueriesGetNoAnswer(t *testing.T) {
 // Odd but readable questions are answered, not dropped: the answer carries the
 // asker's ID and question back, which is how a resolver matches it.
 func TestFaults_UnusualQuestionsAreAnsweredInKind(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	build := func(id uint16, name string, typ dnsmessage.Type, class dnsmessage.Class, extra int) []byte {
 		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id})
 		require.NoError(t, b.StartQuestions())
@@ -200,7 +200,7 @@ func TestFaults_UnusualQuestionsAreAnsweredInKind(t *testing.T) {
 // is no IPv4 address own their name but have no A record: an authoritative
 // empty answer, never a forwarded question.
 func TestFaults_NamesThatMustNotResolve(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	for _, name := range []string{"retired", "booting", "vault", "vault.other", "VAULT.other", "nobody", "POSTGRES.example"} {
 		hdr, answers := mustAnswer(t, s, question(t, name, dnsmessage.TypeA), clientIP)
 		require.Equal(t, dnsmessage.RCodeNameError, hdr.RCode, name)
@@ -236,7 +236,7 @@ func TestFaults_SharedAliasResolves(t *testing.T) {
 		{ID: "w1", State: vm.StateRunning, Cfg: vm.Config{Name: "web-1", NetworkName: "app", IPAddress: "172.25.0.11", NetworkAliases: []string{"web"}}},
 		{ID: "w2", State: vm.StateRunning, Cfg: vm.Config{Name: "web-2", NetworkName: "app", IPAddress: "172.25.0.12", NetworkAliases: []string{"web"}}},
 	}
-	s := New(scheduler.NewResolver(guests), addr)
+	s := New(vmdns.NewResolver(guests), addr)
 	first := map[string]int{}
 	for range 6 {
 		hdr, answers := mustAnswer(t, s, question(t, "web", dnsmessage.TypeA), clientIP)
@@ -275,7 +275,7 @@ func TestFaults_SharedAliasWithManyReplicas(t *testing.T) {
 		guests = append(guests, &vm.VM{ID: fmt.Sprintf("w%d", i), State: vm.StateRunning, Cfg: vm.Config{
 			Name: fmt.Sprintf("web-%d", i), NetworkName: "app", IPAddress: fmt.Sprintf("172.25.1.%d", i+1), NetworkAliases: []string{"web"}}})
 	}
-	s := New(scheduler.NewResolver(guests), "")
+	s := New(vmdns.NewResolver(guests), "")
 	seen := map[string]bool{}
 	for range replicas {
 		resp, err := s.buildResponse(question(t, "web", dnsmessage.TypeA), clientIP)
@@ -305,7 +305,7 @@ func TestFaults_UpstreamUnreachable(t *testing.T) {
 		"forwarding disable": "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := New(scheduler.NewResolver(appGuests()), addr)
+			s := New(vmdns.NewResolver(appGuests()), addr)
 			began := time.Now()
 			hdr, answers := mustAnswer(t, s, question(t, "example.com", dnsmessage.TypeA), clientIP)
 			require.Equal(t, dnsmessage.RCodeNameError, hdr.RCode)
@@ -341,7 +341,7 @@ func TestFaults_LargeUpstreamAnswerIsRelayedWhole(t *testing.T) {
 		sent.Store(&out)
 		return out
 	})
-	s := New(scheduler.NewResolver(appGuests()), addr)
+	s := New(vmdns.NewResolver(appGuests()), addr)
 	resp, err := s.Answer(question(t, "example.com", dnsmessage.TypeTXT), clientIP)
 	require.NoError(t, err)
 	require.Greater(t, len(*sent.Load()), 2048)
@@ -400,7 +400,7 @@ func exchange(t *testing.T, conn *net.UDPConn, query []byte, wait time.Duration)
 // (a reply to junk is how a server becomes a reflector) and the server goes
 // on answering.
 func TestFaults_ServerSurvivesJunkPackets(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	conn := serving(t, s)
 
 	junk := malformedQueries()
@@ -433,7 +433,7 @@ func TestFaults_ServerSurvivesJunkPackets(t *testing.T) {
 func TestFaults_SilentUpstreamDoesNotBlockOtherQueries(t *testing.T) {
 	t.Parallel()
 	addr, asked := scriptedUpstream(t, func([]byte) []byte { return nil })
-	s := New(scheduler.NewResolver(appGuests()), addr)
+	s := New(vmdns.NewResolver(appGuests()), addr)
 	conn := serving(t, s)
 	asked.Store(0)
 
@@ -468,7 +468,7 @@ func TestFaults_SilentUpstreamDoesNotBlockOtherQueries(t *testing.T) {
 // dropped rather than queued without bound, and service resumes as soon as a
 // worker is free.
 func TestFaults_SaturatedServerDropsThenRecovers(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	conn := serving(t, s)
 
 	for range maxConcurrentQueries {
@@ -492,7 +492,7 @@ func TestFaults_SaturatedServerDropsThenRecovers(t *testing.T) {
 
 // Many guests asking at once all get their own answer back.
 func TestFaults_ConcurrentQueries(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	first := serving(t, s)
 	server := first.RemoteAddr().(*net.UDPAddr)
 
@@ -544,7 +544,7 @@ func TestFaults_OneGuestCannotStarveTheOthers(t *testing.T) {
 		{ID: "quiet", State: vm.StateRunning, Cfg: vm.Config{Name: "quiet", NetworkName: "netb", IPAddress: "127.0.0.2"}},
 		{ID: "db", State: vm.StateRunning, Cfg: vm.Config{Name: "db", NetworkName: "netb", IPAddress: "172.25.0.20"}},
 	}
-	s := New(scheduler.NewResolver(guests), addr)
+	s := New(vmdns.NewResolver(guests), addr)
 	first := serving(t, s)
 	server := first.RemoteAddr().(*net.UDPAddr)
 	from := func(ip string) *net.UDPConn {
@@ -589,7 +589,7 @@ func TestFaults_OneGuestCannotStarveTheOthers(t *testing.T) {
 // The forwarding slots: a source holds at most its share, every source
 // together at most the pool, and a slot given back is free again.
 func TestTakeForwardLimits(t *testing.T) {
-	s := New(scheduler.NewResolver(vms{}), "")
+	s := New(vmdns.NewResolver(vms{}), "")
 	var dones []func()
 	for range maxForwardsPerSource {
 		done, ok := s.takeForward("10.0.0.1")
@@ -620,7 +620,7 @@ func TestTakeForwardLimits(t *testing.T) {
 // The address cannot be bound: ListenAndServe says so instead of serving
 // nothing, and a server that never listened closes without error.
 func TestFaults_ListenFailures(t *testing.T) {
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	require.NoError(t, s.Close(), "closing a server that never listened")
 	require.ErrorContains(t, s.ListenAndServe("not an address"), "resolve")
 	require.ErrorContains(t, s.ListenAndServe("127.0.0.1:99999"), "resolve")
@@ -647,7 +647,7 @@ func FuzzAnswer(f *testing.F) {
 		f.Add(query, true)
 		f.Add(query, false)
 	}
-	s := New(scheduler.NewResolver(appGuests()), "")
+	s := New(vmdns.NewResolver(appGuests()), "")
 	f.Fuzz(func(t *testing.T, query []byte, known bool) {
 		src := "203.0.113.7"
 		if known {

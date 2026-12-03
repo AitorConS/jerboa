@@ -59,8 +59,8 @@ func newUpgraded(t *testing.T, f *upgradetest.Fixture) *upgraded {
 
 func (u *upgraded) serve(ctx context.Context) error {
 	data := u.f.Data()
-	return serve(ctx, u.endpoint, u.token, "", "", "qemu-that-does-not-exist", filepath.Join(data, "images"), "file",
-		"", "", "text", "", "", "", "qemu", "firecracker-that-does-not-exist", "", filepath.Join(data, "tools"), filepath.Join(data, "vm-disks"))
+	return serve(ctx, u.endpoint, u.token, "", "qemu-that-does-not-exist", filepath.Join(data, "images"), "file",
+		"", "", "text", "", "qemu", "firecracker-that-does-not-exist", "", filepath.Join(data, "tools"), filepath.Join(data, "vm-disks"))
 }
 
 // start serves until the test ends (or stop is called) and returns a client.

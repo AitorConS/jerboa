@@ -14,9 +14,9 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,7 +217,7 @@ func TestHandlers_LeasesAreNotAClientOperation(t *testing.T) {
 
 func TestHandlers_StoresDisabled(t *testing.T) {
 	mgr := vm.NewMockManager()
-	s := &Server{mgr: mgr, resolver: scheduler.NewResolver(mgr)}
+	s := &Server{mgr: mgr, resolver: vmdns.NewResolver(mgr)}
 	e := &faultEnv{t: t, s: s, mgr: mgr}
 	cases := []struct {
 		method string
@@ -239,7 +239,9 @@ func TestHandlers_StoresDisabled(t *testing.T) {
 		{"Volume.Remove", api.VolumeRemoveParams{Name: "data"}, -32000, "volume store disabled"},
 		{"VM.Run", api.RunParams{Image: "web:latest"}, -32000, "image store disabled"},
 		{"VM.Run", api.RunParams{ImagePath: "/x.img", Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}}, -32000, "volume store disabled"},
-		{"Node.List", struct{}{}, -32000, "cluster is disabled"},
+		// Cluster support was removed: an older client asking for members gets
+		// method-not-found, not an empty list.
+		{"Node.List", struct{}{}, -32601, "method not found: Node.List"},
 		{"VM.SnapshotCreate", api.SnapshotParams{ID: "a", Name: "b"}, -32000, "snapshots require"},
 		{"VM.SnapshotRestore", api.SnapshotParams{ID: "a", Name: "b"}, -32000, "snapshots require"},
 		{"Snapshot.List", struct{}{}, -32000, "snapshots require"},

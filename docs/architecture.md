@@ -51,7 +51,7 @@ Responsibilities:
 - manage image builds
 - manage image storage
 - manage VM lifecycle
-- manage networks, volumes, snapshots, compose projects and cluster membership
+- manage networks, volumes, snapshots and compose projects
 - expose observability endpoints
 
 ### VM Layer
@@ -124,7 +124,7 @@ Paths:
 
 A loopback HTTP/SSE facade over the daemon's JSON-RPC API, used as the backend
 sidecar by the Jerboa Desktop app. Every request requires a bearer token
-(`JERBOA_AGENT_TOKEN`); REST endpoints cover VMs, images, networks, DNS, nodes,
+(`JERBOA_AGENT_TOKEN`); REST endpoints cover VMs, images, networks, DNS
 and daemon lifecycle (start/stop/ensure via WSL on Windows), and SSE endpoints
 stream the serial console and a VM/daemon event feed. It holds no state of its
 own — it dials the same daemon endpoint and rendezvous file as the CLI.

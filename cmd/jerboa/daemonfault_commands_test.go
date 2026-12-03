@@ -58,7 +58,6 @@ func TestDaemonFault_JSONOutputForEmptyResults(t *testing.T) {
 	}
 
 	objects := []fdCommand{
-		{"node ls", []string{"node", "ls"}},
 		{"system df", []string{"system", "df"}},
 		{"system prune", []string{"system", "prune", "--dry-run"}},
 		{"system prune yes", []string{"system", "prune", "--yes"}},

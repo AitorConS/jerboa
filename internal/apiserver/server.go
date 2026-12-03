@@ -28,25 +28,11 @@ import (
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
-
-type ClusterMemberLister interface {
-	Members() []ClusterMember
-}
-
-type ClusterMember struct {
-	ID       string
-	Addr     string
-	Status   string
-	VMCount  int
-	CPUCap   int
-	MemCap   int64
-	LastSeen time.Time
-}
 
 // Server listens on a Unix socket and dispatches JSON-RPC requests to a
 // vm.Manager.
@@ -61,8 +47,7 @@ type Server struct {
 	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
 	// empty when that kernel did not come from a toolset with a marker.
 	kernelDir string
-	resolver  *scheduler.Resolver
-	cluster   ClusterMemberLister
+	resolver  *vmdns.Resolver
 	imgStore  *image.Store
 	volStore  *volume.Store
 	// compose runs the Compose.* methods; nil disables them.
@@ -165,12 +150,12 @@ func (s *Server) SetVolumeStore(store *volume.Store) {
 // shutdownFn is called (in a goroutine) when a Daemon.Shutdown RPC is received;
 // pass nil to disable remote shutdown.
 // version is returned by Daemon.Version RPC; pass "" if unknown.
-func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdownFn func(), version string, clusterLister ClusterMemberLister) (*Server, error) {
+func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdownFn func(), version string) (*Server, error) {
 	l, err := api.Listen(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{mgr: mgr, netStore: netStore, listener: l, shutdownFn: shutdownFn, version: version, resolver: scheduler.NewResolver(mgr), cluster: clusterLister, handshakes: make(chan struct{}, maxPendingHandshake),
+	return &Server{mgr: mgr, netStore: netStore, listener: l, shutdownFn: shutdownFn, version: version, resolver: vmdns.NewResolver(mgr), handshakes: make(chan struct{}, maxPendingHandshake),
 		handshakeTimeout: handshakeTimeout, authFailureDelay: authFailureDelay}, nil
 }
 
@@ -579,8 +564,6 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleDNSResolve(req.Params)
 	case "DNS.List":
 		return s.handleDNSList(req.Params)
-	case "Node.List":
-		return s.handleNodeList()
 	case "DNS.ResolveAll":
 		return s.handleDNSResolveAll(req.Params)
 	case "VM.SnapshotCreate":
@@ -1620,29 +1603,6 @@ func (s *Server) handleDNSList(params json.RawMessage) (any, *api.RPCError) {
 		out[i] = api.DNSRecord{Name: rec.Name, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
 	}
 	return out, nil
-}
-
-func (s *Server) handleNodeList() (any, *api.RPCError) {
-	if s.cluster == nil {
-		// Cluster mode is an application-level feature toggle, not a protocol
-		// mismatch, so return an app-range code (no "(rpc -32601)" suffix) with
-		// actionable guidance instead of a raw method-not-found (E2E follow-up).
-		return nil, &api.RPCError{Code: -32000, Message: "Node.List unavailable: cluster is disabled; start the daemon with --cluster-addr to enable it"}
-	}
-	members := s.cluster.Members()
-	rows := make([]api.NodeRow, len(members))
-	for i, m := range members {
-		rows[i] = api.NodeRow{
-			ID:       m.ID,
-			Addr:     m.Addr,
-			Status:   m.Status,
-			VMCount:  m.VMCount,
-			CPUCap:   m.CPUCap,
-			MemCap:   m.MemCap,
-			LastSeen: m.LastSeen.Format(time.RFC3339),
-		}
-	}
-	return api.NodeListResponse{Nodes: rows}, nil
 }
 
 func (s *Server) handleDNSResolveAll(params json.RawMessage) (any, *api.RPCError) {

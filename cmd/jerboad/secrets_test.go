@@ -33,29 +33,14 @@ func TestCheckTokenStrength(t *testing.T) {
 }
 
 func TestCheckExposure(t *testing.T) {
-	require.NoError(t, checkExposure("127.0.0.1:9090", "", "", "", "", false, false))
-	require.ErrorContains(t, checkExposure("", "localhost:8080", "", "", "", false, false), "--ui-addr")
-	require.NoError(t, checkExposure("", "127.0.0.1:8080", "obs-token", "", "", false, false))
-	require.NoError(t, checkExposure("", "127.0.0.1:8080", "", "", "", true, false))
-	require.ErrorContains(t, checkExposure(":9090", "", "", "", "", false, false), "--metrics-addr")
-	require.ErrorContains(t, checkExposure("", "0.0.0.0:8080", "", "", "", false, false), "--ui-addr")
-	require.NoError(t, checkExposure(":9090", ":8080", "obs-token", "", "", false, false))
-	require.NoError(t, checkExposure(":9090", "", "", "", "", true, false))
-	require.ErrorContains(t, checkExposure("", "", "", ":7946", "", false, false), "cluster")
-	require.NoError(t, checkExposure("", "", "", ":7946", "cluster-token", false, false))
-	require.NoError(t, checkExposure("", "", "", ":7946", "", false, true))
-}
-
-// The minimum length used to apply to the API token only: a short cluster or
-// observability token on a network listener could be guessed.
-func TestClusterTokenStrength(t *testing.T) {
-	require.NoError(t, checkClusterTokenStrength(""), "no token is checkExposure's refusal")
-	require.NoError(t, checkClusterTokenStrength("0123456789abcdef0123456789abcdef"))
-	err := checkClusterTokenStrength("gossip-token")
-	require.ErrorContains(t, err, "cluster token is too short")
-	require.ErrorContains(t, err, "openssl rand -hex 32")
-	require.ErrorContains(t, err, "every node")
-	require.NotContains(t, err.Error(), "gossip-token")
+	require.NoError(t, checkExposure("127.0.0.1:9090", "", "", false))
+	require.ErrorContains(t, checkExposure("", "localhost:8080", "", false), "--ui-addr")
+	require.NoError(t, checkExposure("", "127.0.0.1:8080", "obs-token", false))
+	require.NoError(t, checkExposure("", "127.0.0.1:8080", "", true))
+	require.ErrorContains(t, checkExposure(":9090", "", "", false), "--metrics-addr")
+	require.ErrorContains(t, checkExposure("", "0.0.0.0:8080", "", false), "--ui-addr")
+	require.NoError(t, checkExposure(":9090", ":8080", "obs-token", false))
+	require.NoError(t, checkExposure(":9090", "", "", true))
 }
 
 func TestObservabilityTokenStrength(t *testing.T) {

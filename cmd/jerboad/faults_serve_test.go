@@ -66,8 +66,8 @@ func newDaemon(t *testing.T) *daemon {
 }
 
 func (d *daemon) serve(ctx context.Context) error {
-	return serve(ctx, d.endpoint, d.token, "", "", "qemu-that-does-not-exist", d.store, d.vmStore,
-		"", "", "text", "", "", "", d.hypervisor, d.fcBin, "", d.tools, d.disks)
+	return serve(ctx, d.endpoint, d.token, "", "qemu-that-does-not-exist", d.store, d.vmStore,
+		"", "", "text", "", d.hypervisor, d.fcBin, "", d.tools, d.disks)
 }
 
 // fails runs a startup that must not get as far as serving and returns its error.

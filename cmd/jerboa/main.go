@@ -125,7 +125,6 @@ func newRootCmd() *cobra.Command {
 		newSnapshotCmd(&endpoint, &outputFmt),
 		newDNSCmd(&endpoint, &outputFmt),
 		newStatsCmd(&endpoint, &outputFmt),
-		newNodeCmd(&endpoint, &outputFmt),
 		newConfigCmd(),
 		newSystemCmd(&endpoint, &outputFmt),
 		newDoctorCmd(&endpoint, &outputFmt),

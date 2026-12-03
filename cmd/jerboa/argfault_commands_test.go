@@ -186,7 +186,7 @@ func TestUnknownCommandsAndFlags(t *testing.T) {
 // subcommand believes it succeeded.
 func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel", "node"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel"} {
 		res := e.run(group, "no-such-subcommand", "x")
 		if res.err == nil {
 			t.Skipf("BUG: `jerboa %s no-such-subcommand` prints the group help and exits 0; command groups need an argument check (cobra.NoArgs) so a typo is an error", group)
@@ -198,7 +198,7 @@ func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 // A group named alone is a request for its help, never an action.
 func TestBareGroupsOnlyPrintHelp(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel", "node"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel"} {
 		res := e.run(group)
 		require.NoError(t, res.err, group)
 		require.Contains(t, res.stdout, "Usage:", group)

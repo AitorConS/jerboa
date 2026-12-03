@@ -24,7 +24,7 @@ func TestServe_StartsAndShutsDown(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		err := serve(ctx, socketPath, "", "", "", "fake-qemu", t.TempDir(), "file", "", "", "text", "", "", "", "qemu", "", "", "", t.TempDir())
+		err := serve(ctx, socketPath, "", "", "fake-qemu", t.TempDir(), "file", "", "", "text", "", "qemu", "", "", "", t.TempDir())
 		if err != nil && !strings.Contains(err.Error(), "context canceled") {
 			t.Logf("serve returned: %v", err)
 		}
@@ -76,8 +76,9 @@ func TestNewRootCmd_Flags(t *testing.T) {
 	require.NotNil(t, cmd.Flag("ui-addr"))
 	require.NotNil(t, cmd.Flag("log-format"))
 	require.NotNil(t, cmd.Flag("trace-addr"))
-	require.NotNil(t, cmd.Flag("cluster-addr"))
-	require.NotNil(t, cmd.Flag("join"))
+	// Cluster support was removed, and its flags with it.
+	require.Nil(t, cmd.Flag("cluster-addr"))
+	require.Nil(t, cmd.Flag("join"))
 	require.NotNil(t, cmd.Flag("hypervisor"))
 	require.NotNil(t, cmd.Flag("fc-bin"))
 	require.NotNil(t, cmd.Flag("fc-kernel"))
@@ -92,7 +93,7 @@ func TestServe_VersionQuery(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		_ = serve(ctx, socketPath, "", "", "", "fake-qemu", t.TempDir(), "file", "", "", "text", "", "", "", "qemu", "", "", "", t.TempDir())
+		_ = serve(ctx, socketPath, "", "", "fake-qemu", t.TempDir(), "file", "", "", "text", "", "qemu", "", "", "", t.TempDir())
 	}()
 
 	require.Eventually(t, func() bool {

@@ -23,7 +23,7 @@ func startComposeServer(t *testing.T, enable bool) (*api.Client, *vm.MockManager
 	mgr := vm.NewMockManager()
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	s, err := NewServer(mgr, netStore, "tcp://127.0.0.1:0", nil, "test", nil)
+	s, err := NewServer(mgr, netStore, "tcp://127.0.0.1:0", nil, "test")
 	require.NoError(t, err)
 	vols, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
