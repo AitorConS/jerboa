@@ -910,7 +910,7 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 	backoff := autoRemoveRetryMin
 	deadline := time.Now().Add(autoRemoveRetryFor)
 	for {
-		err := s.removeAutoRemoved(ctx, v)
+		err := s.removeAutoRemoved(ctx, v, deadline)
 		if err == nil {
 			return
 		}
@@ -931,12 +931,16 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 // removeAutoRemoved removes v, the registration that asked for automatic
 // removal, and nothing else: once it is gone or replaced, its ID may
 // resolve to another VM (by name or prefix), which is left alone. It gives
-// up without removing when ctx ended while it waited for resourceMu.
-func (s *Server) removeAutoRemoved(ctx context.Context, v *vm.VM) error {
+// up without removing when ctx ended, or the retries' deadline passed,
+// while it waited for resourceMu.
+func (s *Server) removeAutoRemoved(ctx context.Context, v *vm.VM, deadline time.Time) error {
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("auto-remove %s: %w", v.ID, err)
+	}
+	if time.Now().After(deadline) {
+		return fmt.Errorf("auto-remove %s: gave up after %s", v.ID, autoRemoveRetryFor)
 	}
 	if cur, err := s.mgr.Get(v.ID); err != nil || cur != v {
 		return fmt.Errorf("auto-remove %s: the VM was removed or replaced", v.ID)
