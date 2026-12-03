@@ -25,13 +25,20 @@ import (
 // project it is found for. Nothing it names may be stopped or removed.
 var errForeignState = errors.New("not written by compose up for this project")
 
+// canonicalComposePath is the absolute path of composeFile with symlinks
+// resolved. A compose file that is gone resolves through its directory, so
+// that a project whose file was deleted keeps its identity and can still be
+// taken down.
 func canonicalComposePath(composeFile string) string {
 	canonical, err := filepath.Abs(composeFile)
 	if err != nil {
 		canonical = filepath.Clean(composeFile)
 	}
 	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
-		canonical = resolved
+		return resolved
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(canonical)); err == nil {
+		return filepath.Join(dir, filepath.Base(canonical))
 	}
 	return canonical
 }
@@ -139,10 +146,13 @@ func checkState(composeFile string, state compose.State) error {
 }
 
 // importClientState hands the daemon the state an earlier version kept on
-// this machine for composeFile, if there is one, and then removes it. Every
-// service it records must be in the compose file; the daemon checks that each
-// VM it names is that service's. A state that fails a check is left where it
-// is and reported, and nothing it names is touched.
+// this machine for composeFile, if there is one, and then removes it. The
+// daemon checks that each VM it names is that service's, by full ID and name.
+// While the compose file can be read, every service the state records must
+// also be in it. A stack whose compose file was deleted, moved or broken
+// since is still handed over, as the previous version's down read only the
+// state, so that it can be stopped. A state that fails a check is left where
+// it is and reported, and nothing it names is touched.
 func importClientState(ctx context.Context, client *api.Client, composeFile string) error {
 	state, path, err := loadState(composeFile)
 	if errors.Is(err, os.ErrNotExist) {
@@ -151,13 +161,11 @@ func importClientState(ctx context.Context, client *api.Client, composeFile stri
 	if err != nil {
 		return err
 	}
-	f, err := readComposeFile(composeFile)
-	if err != nil {
-		return fmt.Errorf("check the compose state in %s against its compose file: %w", path, err)
-	}
-	for name := range state.Services {
-		if _, ok := f.Services[name]; !ok {
-			return fmt.Errorf("state file %s is %w: service %q is not in the compose file", path, errForeignState, name)
+	if f, err := readComposeFile(composeFile); err == nil {
+		for name := range state.Services {
+			if _, ok := f.Services[name]; !ok {
+				return fmt.Errorf("state file %s is %w: service %q is not in the compose file", path, errForeignState, name)
+			}
 		}
 	}
 	state.Name = canonicalComposePath(composeFile)

@@ -178,7 +178,9 @@ state to the daemon and removes the client's copy; nothing else changes and
 the stack's VMs keep running. A client copy is removed only once the daemon
 holds the state, so an interrupted hand-over is simply done again. A daemon
 older than the CLI cannot take it: the command says to restart the daemon, and
-the state stays on the client.
+the state stays on the client. A stack whose compose file was deleted or no
+longer parses is handed over too, so `jerboa compose down <path>` with the
+file's old path still takes it down.
 
 Downgrading after the hand-over: an older CLI no longer finds the state and
 reports nothing to take down. Take stacks down with `compose down` before

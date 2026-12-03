@@ -170,6 +170,50 @@ func TestComposeClientStateIsImported(t *testing.T) {
 	}
 }
 
+// A stack an earlier version brought up can still be taken down once its
+// compose file is gone or no longer parses, as the previous version's down
+// read only the state: the state is handed over (the daemon checks its VMs)
+// and the project is taken down.
+func TestComposeDownImportsWithoutTheComposeFile(t *testing.T) {
+	for _, broken := range []string{"deleted", "invalid"} {
+		for _, where := range []string{"home", "next to the compose file"} {
+			t.Run(broken+"/"+where, func(t *testing.T) {
+				file := fdComposeProject(t, fdComposeFile)
+				project := composeProject(file)
+				want := compose.State{
+					Project:         project,
+					Services:        map[string]string{"db": "vm-db", "web": "vm-web"},
+					CreatedNetworks: []string{fdScoped(file, "back")},
+				}
+				var path string
+				if where == "home" {
+					path = writeClientState(t, file, want)
+				} else {
+					path = writeLegacyState(t, file, want, 0o600)
+				}
+				if broken == "deleted" {
+					require.NoError(t, os.Remove(file))
+				} else {
+					require.NoError(t, os.WriteFile(file, []byte("services: [\n"), 0o600))
+				}
+				d := fdNew(t).on("Compose.Import", fdComposeProjectOf(want)).on("Compose.Down", fdOK(api.ComposeResult{}))
+				res := fdRunHere(t, d.endpoint, "compose", "down", file)
+				require.NoError(t, res.err)
+				assert.Equal(t, []string{"Compose.Import", "Compose.Down"}, d.methods())
+
+				var got api.ComposeImportParams
+				d.params("Compose.Import", 0, &got)
+				assert.Equal(t, want.Services, got.State.Services)
+				var down api.ComposeDownParams
+				d.params("Compose.Down", 0, &down)
+				assert.Equal(t, project, down.Project)
+				_, err := os.Stat(path)
+				require.ErrorIs(t, err, os.ErrNotExist, "the daemon holds the state now")
+			})
+		}
+	}
+}
+
 // A daemon that cannot take the state (gone, dying, or older than the CLI)
 // leaves it where it is, so the stack can still be taken down later.
 func TestComposeClientStateKeptWhenImportFails(t *testing.T) {
