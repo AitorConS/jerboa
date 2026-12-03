@@ -1408,6 +1408,9 @@ static void tfs_pub_arm_timer(tfs fs)
  * tuple options. tfs_fail_pub_entries:N: the next N publication entries to be
  * created fail as when the kernel is out of memory. tfs_halt_on_pub_entry:N:
  * creating the Nth halts the kernel, with the filesystem lock held.
+ * They ship in every kernel, so that CI tests the kernel it releases. They
+ * act only on the guest whose manifest sets them, whose author already
+ * controls the program it runs and can stop it; no host input reaches them.
  * Filesystem lock held. */
 static boolean tfs_pub_entry_fault(void)
 {
