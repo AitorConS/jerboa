@@ -182,7 +182,7 @@ void *mem_alloc(heap h, bytes size, u32 flags)
     void *p = allocate(h, size);
     if ((p == INVALID_ADDRESS) && (flags & MEM_NOFAIL))
         halt("Out of memory: cannot allocate %d bytes\n", size);
-    if (flags & MEM_ZERO)
+    if ((p != INVALID_ADDRESS) && (flags & MEM_ZERO))
         zero(p, size);
     return p;
 }
