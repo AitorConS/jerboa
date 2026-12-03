@@ -8,6 +8,8 @@
  * then written again and synced. A kernel whose error path loses the write's
  * completion hangs in the first fsync. Boot the same disk again to check that
  * the rewritten blocks persisted. */
+/* The checks run in assert(): keep them in every build. */
+#undef NDEBUG
 #define _GNU_SOURCE
 #include <assert.h>
 #include <errno.h>

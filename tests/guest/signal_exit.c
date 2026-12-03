@@ -7,6 +7,8 @@
  * Argument: abort (SIGABRT) or term (SIGUSR1). The first boot raises the
  * signal; booting the same disk again checks the data.
  */
+/* The checks run in assert(): keep them in every build. */
+#undef NDEBUG
 #define _GNU_SOURCE
 #include <assert.h>
 #include <fcntl.h>

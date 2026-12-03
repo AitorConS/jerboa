@@ -9,6 +9,8 @@
  * kernel's halt message appears and the VMM exits; a kernel that syncs the
  * volume on the way out waits for that lock forever. Boot the same disk again
  * to check the reference file (PUB HALT RESTART PASS). */
+/* The checks run in assert(): keep them in every build. */
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
