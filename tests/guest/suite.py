@@ -36,6 +36,14 @@ CASES = [
      ["DISK WRITE PASS", "DISK FULL PASS"]),
     ("concurrent_append", "concurrent_append.c", ["--memory", "2048", "--disk-size", "6G"], [],
      ["CONCURRENT APPEND PASS", "CONCURRENT APPEND RESTART PASS"]),
+    ("sparse_random_write", "sparse_random_write.c",
+     ["--memory", "2048", "--disk-size", "6G"], [],
+     ["SPARSE RANDOM WRITE PASS", "SPARSE RANDOM WRITE RESTART PASS"]),
+    # 400 000 scattered writes: one extent each without the windows of
+    # tfs_sparse_window(), and an exit that does not complete in time.
+    ("sparse_random_write_many", "sparse_random_write.c",
+     ["--memory", "2048", "--disk-size", "6G", "--timeout", "300"], ["100000"],
+     ["SPARSE RANDOM WRITE PASS", "SPARSE RANDOM WRITE RESTART PASS"]),
     ("extend_gap", "extend_gap.c", ["--disk-size", "256M"], ["clean"],
      ["EXTEND GAP PASS", "EXTEND GAP RESTART PASS"]),
     ("uninit_integrity", "uninit_integrity.c", ["--memory", "256", "--disk-size", "512M"], ["full"],
