@@ -78,6 +78,20 @@ func TestMain(m *testing.M) {
 	}
 	suite.cache = cache
 	suite.lacks = reportPreflight()
+	// Every daemon of the suite binds the guest DNS address. Taken before
+	// the first test, it fails most of them, each for a reason that seems
+	// to be its own: stop here and say why.
+	if held := guestDNSHolders(); len(held) > 0 {
+		msg := fmt.Sprintf("the guest DNS address %s is held by %s before any test ran, so no daemon of the suite could serve guest DNS. "+
+			"Stop it; a daemon of an earlier run is the usual one (on the CI runner, python3 scripts/release/kvm-runner-cleanup.py removes those)",
+			guestDNSAddr, strings.Join(held, ", "))
+		fmt.Fprintln(os.Stderr, "e2e:", msg)
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			fmt.Fprintf(os.Stderr, "::error title=Guest DNS address taken::%s\n", msg)
+		}
+		_ = os.RemoveAll(cache)
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(cache)
 	os.Exit(code)
@@ -291,6 +305,12 @@ func (e *env) startDaemon() {
 	logf, err := os.OpenFile(e.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(e.t, err)
 	defer func() { _ = logf.Close() }()
+	// No two daemons of the suite run at once: a holder now is a process an
+	// earlier test left, and this daemon would run without guest DNS.
+	if held := guestDNSHolders(); len(held) > 0 {
+		e.t.Fatalf("the guest DNS address %s is held by %s before this test's daemon started: an earlier test left it running",
+			guestDNSAddr, strings.Join(held, ", "))
+	}
 	// A socket left by a daemon that was killed.
 	_ = os.Remove(e.sock)
 	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"), e.daemonArgs()...)

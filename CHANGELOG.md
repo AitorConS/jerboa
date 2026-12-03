@@ -34,6 +34,10 @@ Which versions exist, and where:
   in `st_blocks`, for each MiB it was written in, even where only one block
   was. Files with fewer extents, appends and preallocated files are mapped
   as before.
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
 
 ### Fixed
 
@@ -86,6 +90,12 @@ Which versions exist, and where:
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
+- **A program killed by a signal no longer crashes the kernel while the VM
+  shuts down.** When a signal's default action ended a program (for example
+  `SIGTERM`, `SIGUSR1` or `SIGPIPE` without a handler), a disk read finishing
+  during shutdown could stop the VM with `assertion !ctx->fault_handler
+  failed` instead of the signal's exit code, possibly before data was synced.
+  (#372)
 
 ## [0.63.0] - 2026-11-22
 
