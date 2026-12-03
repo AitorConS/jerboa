@@ -44,6 +44,8 @@ CASES = [
     ("sparse_random_write_many", "sparse_random_write.c",
      ["--memory", "2048", "--disk-size", "6G", "--timeout", "300"], ["100000"],
      ["SPARSE RANDOM WRITE PASS", "SPARSE RANDOM WRITE RESTART PASS"]),
+    ("sparse_window", "sparse_window.c", ["--memory", "512", "--disk-size", "1G"], [],
+     ["SPARSE WINDOW PASS", "SPARSE WINDOW RESTART PASS"]),
     ("extend_gap", "extend_gap.c", ["--disk-size", "256M"], ["clean"],
      ["EXTEND GAP PASS", "EXTEND GAP RESTART PASS"]),
     # 512 MiB: the program holds two 64 MiB images. With 256 MiB an x86 guest

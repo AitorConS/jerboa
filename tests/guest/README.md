@@ -208,6 +208,13 @@ reboot check finds the blocks missing (a kernel that also loses the failed
 writes' completions hangs in that sync instead). With the 1 MiB windows of
 `tfs_sparse_window()` the run takes seconds.
 
+`sparse_window.c` covers the edge cases of the 1 MiB windows: writes that
+span a window boundary, that sit right before or after an existing extent,
+that reach the partial last block, and a truncate into the middle of a window
+followed by an extension. Every byte is compared with a model of the file.
+Run it with `--memory 512 --disk-size 1G` and expect `SPARSE WINDOW PASS`,
+then `SPARSE WINDOW RESTART PASS` with `--reuse-disk`.
+
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 `--reuse-disk --memory 2048` and expect `LARGE WRITE RESTART PASS`. This exercises
