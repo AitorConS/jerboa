@@ -48,6 +48,9 @@ CASES = [
     ("pub_enomem", "pub_enomem.c",
      ["--disk-size", "256M", "--option", "tfs_fail_pub_entries:1"], [],
      ["PUB ENOMEM PASS", "PUB ENOMEM RESTART PASS"]),
+    ("pub_halt", "pub_halt.c",
+     ["--disk-size", "256M", "--option", "tfs_halt_on_pub_entry:64", "--any-exit"], [],
+     ["tfs: test halt with the filesystem lock held", "PUB HALT RESTART PASS"]),
 ]
 
 

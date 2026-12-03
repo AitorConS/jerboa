@@ -172,6 +172,15 @@ data and syncs again (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
 `PUB ENOMEM RESTART PASS`. A kernel that loses the failed write's completion
 hangs in the first `fsync()`.
 
+`pub_halt.c` checks a fatal kernel error with the filesystem lock held. Run
+it with `--disk-size 256M --option tfs_halt_on_pub_entry:64 --any-exit
+--expect 'tfs: test halt with the filesystem lock held'`: the kernel halts
+when it creates its 64th publication entry, inside a write. The VMM must
+exit; a kernel that syncs its volumes on the way out waits for the lock
+forever. Boot again with `--reuse-disk` for `PUB HALT RESTART PASS`: the file
+synced before the halt is intact. `--any-exit` accepts the failed exit when
+the marker is present.
+
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 `--reuse-disk --memory 2048` and expect `LARGE WRITE RESTART PASS`. This exercises

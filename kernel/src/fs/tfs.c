@@ -1404,13 +1404,15 @@ static void tfs_pub_arm_timer(tfs fs)
 }
 
 #ifdef KERNEL
-/* Fault injection for tests/guest/pub_enomem.c: with the root tuple option
- * tfs_fail_pub_entries:N, the next N publication entries to be created fail
- * as when the kernel is out of memory. Filesystem lock held. */
+/* Fault injection for tests/guest/pub_enomem.c and pub_halt.c, from root
+ * tuple options. tfs_fail_pub_entries:N: the next N publication entries to be
+ * created fail as when the kernel is out of memory. tfs_halt_on_pub_entry:N:
+ * creating the Nth halts the kernel, with the filesystem lock held.
+ * Filesystem lock held. */
 static boolean tfs_pub_entry_fault(void)
 {
     static boolean read;
-    static u64 failures;
+    static u64 failures, halt_at, created;
     if (!read) {
         tuple root = get_root_tuple();
         if (!root)
@@ -1418,7 +1420,11 @@ static boolean tfs_pub_entry_fault(void)
         read = true;
         if (!get_u64(root, sym(tfs_fail_pub_entries), &failures))
             failures = 0;
+        if (!get_u64(root, sym(tfs_halt_on_pub_entry), &halt_at))
+            halt_at = 0;
     }
+    if (halt_at && ++created == halt_at)
+        halt("tfs: test halt with the filesystem lock held\n");
     if (!failures)
         return false;
     failures--;

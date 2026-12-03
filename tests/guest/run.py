@@ -22,6 +22,8 @@ def main():
     p.add_argument("--timeout", type=int, default=180)
     p.add_argument("--expect", default="BENCHMARK REGRESSIONS PASS")
     p.add_argument("--reuse-disk", action="store_true")
+    p.add_argument("--any-exit", action="store_true",
+                   help="accept a failed exit (the marker is still required)")
     p.add_argument("--option", action="append", default=[], metavar="NAME:VALUE",
                    help="add a root tuple option to the manifest (repeatable)")
     p.add_argument("--io-engine", choices=["Sync", "Async"],
@@ -81,7 +83,7 @@ def main():
             raise SystemExit(f"FAIL: guest timed out; see {a.work / 'console.log'}")
     output = (a.work / "console.log").read_text(errors="replace")
     print(output, end="")
-    if result.returncode or a.expect not in output:
+    if (result.returncode and not a.any_exit) or a.expect not in output:
         raise SystemExit(f"FAIL: exit={result.returncode}, required marker={a.expect!r}")
 
 
