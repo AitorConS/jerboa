@@ -54,6 +54,13 @@ Which versions exist, and where:
   that needed megabytes of contiguous memory while a flush or compaction was
   in flight; it now lives in virtual memory like the records. That memory
   is also given back when its buffers are freed, which it never was. (#374)
+- **A guest whose memory the page cache has filled no longer halts when the
+  kernel needs more memory.** The memory kept back for the kernel's own
+  allocations counted free bytes, which the page cache and programs leave
+  scattered in 4 KiB pages, while the kernel grows by 2 MiB blocks: with
+  megabytes free a table could not grow and the guest stopped with
+  `resize_table: allocate fail`. The reserve is now kept in whole blocks,
+  and a table that cannot grow keeps working with the buckets it has. (#374)
 - **Random 4 KiB writes into sparse files no longer crash the guest.** fio
   `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
   extent of its own; a few hundred thousand of them exhausted the kernel's
