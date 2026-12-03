@@ -187,6 +187,13 @@ class DNSHolders(unittest.TestCase):
         ])
 
 
+class Run(unittest.TestCase):
+    def test_a_missing_tool_is_a_failed_command(self):
+        res = c.run(['/nonexistent/jerboa-no-such-tool', 'list'])
+        self.assertEqual(res.returncode, 127)
+        self.assertTrue(res.stderr)
+
+
 class Main(unittest.TestCase):
     def test_does_nothing_outside_linux(self):
         if c.sys.platform.startswith('linux'):

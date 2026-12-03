@@ -191,7 +191,10 @@ def dns_holders(ss_output):
 
 
 def run(args):
-    return subprocess.run(args, capture_output=True, text=True, check=False)
+    try:
+        return subprocess.run(args, capture_output=True, text=True, check=False)
+    except OSError as e:  # the tool is not installed
+        return subprocess.CompletedProcess(args, 127, '', str(e))
 
 
 class Report:
