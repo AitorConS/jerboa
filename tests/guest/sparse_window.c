@@ -14,6 +14,8 @@
  * the same writes takes about 5 MiB, so a kernel that stopped mapping
  * windows fails. The program exits without syncing; boot the same disk again for
  * the same check after the shutdown sync (SPARSE WINDOW RESTART PASS). */
+/* The checks run in assert(): keep them in every build. */
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
