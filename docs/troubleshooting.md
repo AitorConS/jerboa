@@ -494,6 +494,13 @@ and `CAP_NET_RAW`. Older published installers omitted that capability. Update
 the service definition from the current installer and restart the daemon when
 its guests can be stopped.
 
+If it fails with `address already in use`, another process holds
+`10.53.0.53:53` (or port 53 on every address), and the daemon runs without
+guest DNS. The error line's `held_by` field names it, for example
+`pid 4242 (/usr/local/bin/jerboad ...)`: most often a second `jerboad` that
+was started by hand or survived a stop. Stop that process, then restart the
+daemon. `sudo ss -lunp 'sport = :53'` lists the same sockets.
+
 A successful bind does not prove the host firewall permits guest queries.
 Check `sudo journalctl -k` for blocked UDP traffic to `10.53.0.53`, and use
 `jerboa network inspect <name>` to find the network's `bridge` field. For
