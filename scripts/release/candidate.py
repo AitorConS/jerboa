@@ -24,9 +24,6 @@ KERNEL_FILES = {'mkfs': 'mkfs-linux-amd64', 'dump': 'dump-linux-amd64',
                 'boot.img': 'boot.img', 'kernel.img': 'kernel.img',
                 'kernel-fc.img': 'kernel-fc.img'}
 
-# Host tools published beside each newly built kernel, so a client can run the
-# mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel
-# component's own mkfs; the others come from their native build jobs.
 # License texts the WSL rootfs must carry next to what it redistributes
 # (distro/build.sh, distro/Dockerfile): the kernel's third-party code (lwIP,
 # ACPICA and others), jerboa's own license, Firecracker's, and the Ubuntu
@@ -37,6 +34,10 @@ ROOTFS_LICENSES = ('root/.jerboa/tools/THIRD_PARTY_LICENSES',
                    'usr/local/share/doc/firecracker/LICENSE', 'usr/local/share/doc/firecracker/NOTICE',
                    'usr/local/share/doc/firecracker/THIRD-PARTY',
                    'usr/share/doc/base-files/copyright')
+
+# Host tools published beside each newly built kernel, so a client can run the
+# mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel
+# component's own mkfs; the others come from their native build jobs.
 TOOLSET_MKFS = {'linux-arm64': Path('mkfs-linux-arm64') / 'mkfs',
                 'darwin-arm64': Path('mkfs-darwin-arm64') / 'mkfs'}
 
