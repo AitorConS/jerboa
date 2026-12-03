@@ -32,6 +32,11 @@ Which versions exist, and where:
   now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
   in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
   The kernel files the Linux CLI downloads do not include them yet. (#362)
+- **The Windows (WSL) root filesystem carries the licenses of what it ships.**
+  Each Ubuntu package's `/usr/share/doc/<package>/copyright` (QEMU, iptables,
+  nftables and the rest) is no longer deleted, and Firecracker's and Jerboa's
+  license and notice files are in `/usr/local/share/doc/firecracker/` and
+  `/usr/local/share/doc/jerboa/`. (#364)
 
 ### Fixed
 
