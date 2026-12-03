@@ -185,8 +185,9 @@ the marker is present.
 shutdown, unlike a kernel failure. With argument `abort` it writes `/note`
 without fsync and calls `abort()` while eight threads read a file larger than
 the page cache. Run it with `--cpus 1 --memory 128 --disk-size 1G --option
-expected_exit_code:6 --expect 'RAISING SIGNAL 6'`: only exit code 6 counts as
-a clean exit. Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
+expected_exit_code:6 --expect 'RAISING SIGNAL 6'`: on macOS only exit code 6
+counts as a clean exit (Firecracker on Linux exits 0 whatever the guest's
+code). Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
 shutdown synced `/note`. A kernel that skips the shutdown handlers and the
 sync fails both boots.
 
