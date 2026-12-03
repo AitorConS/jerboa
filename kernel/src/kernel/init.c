@@ -930,6 +930,18 @@ closure_func_basic(timer_handler, void, halt_timer_expired,
  * it once KERNEL_HALT_TIMEOUT has passed. */
 void __attribute__((noreturn)) kernel_halt(int status)
 {
+    /* A second halt (a failed assertion or allocation in the halt itself), or
+     * one during a shutdown, comes from the shutdown: running it again would
+     * only fail again. Exit at once, without even the exit options of
+     * vm_exit(), whose lookups may need a lock the first failure holds. */
+    static u32 halting;
+    if (!compare_and_swap_32(&halting, 0, 1) || (shutting_down & SHUTDOWN_ONGOING)) {
+        if (vm_halt) {
+            apply(vm_halt, status);
+            machine_halt();
+        }
+        vm_shutdown(status);
+    }
     halt_timer.status = status;
     init_timer(&halt_timer.t);
     register_timer(kernel_timers, &halt_timer.t, CLOCK_ID_MONOTONIC,
