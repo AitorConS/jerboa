@@ -1412,6 +1412,29 @@ closure_function(2, 1, boolean, dirty_range_handler,
     return true;
 }
 
+/* Fault injection for tests/guest/commit_chunks.c, from a root tuple option:
+ * pagecache_fail_commit_ops:N makes the next N allocations of a node's second
+ * or later commit operation fail as when memory runs out. It ships in every
+ * kernel, so that CI tests the kernel it releases, and acts only on the guest
+ * whose manifest sets it. */
+static boolean pagecache_commit_op_fault(void)
+{
+    static boolean read;
+    static u64 failures;
+    if (!read) {
+        tuple root = get_root_tuple();
+        if (!root)
+            return false;
+        read = true;
+        if (!get_u64(root, sym(pagecache_fail_commit_ops), &failures))
+            failures = 0;
+    }
+    if (!failures)
+        return false;
+    failures--;
+    return true;
+}
+
 static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler complete)
 {
     pagecache_debug("committing dirty node %p\n", pn);
@@ -1422,7 +1445,7 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
     if (pn->truncating && !mutex_is_acquired(&pn->write_lock)) {
         pagecache_unlock_node(pn);
         if (complete)
-            apply(complete, timm("result", "truncate in progress", "fsstatus", "%d", -EAGAIN));
+            apply(complete, timm_append(timm("result", "truncate in progress"), "fsstatus", "%d", -EAGAIN));
         return false;
     }
     heap h = pn->pv->pc->h;
@@ -1448,7 +1471,8 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
         }
         while (rangemap_count(&pn->dirty) != 0) {
             u64 count = MIN(rangemap_count(&pn->dirty), PAGECACHE_COMMIT_RANGES);
-            buffer b = allocate_buffer(h, count * sizeof(range));
+            buffer b = (sh && pagecache_commit_op_fault()) ? INVALID_ADDRESS :
+                       allocate_buffer(h, count * sizeof(range));
             struct pagecache_node_op_commit *op = (b == INVALID_ADDRESS) ? INVALID_ADDRESS :
                                                   allocate(h, sizeof(*op));
             if (op == INVALID_ADDRESS) {
@@ -1485,7 +1509,7 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
     if (!busy && sh)
         apply(sh, STATUS_OK);
     if (merge_sh)
-        apply(merge_sh, oom ? timm("result", "out of memory", "fsstatus", "%d", -ENOMEM) :
+        apply(merge_sh, oom ? timm_append(timm("result", "out of memory"), "fsstatus", "%d", -ENOMEM) :
                               STATUS_OK);
     return !oom;
   oom:

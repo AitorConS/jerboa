@@ -173,7 +173,19 @@ preallocated file fails, its data stays dirty, and the program expects
 retries (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
 `PUB ENOMEM RESTART PASS`, which checks the data. A kernel that loses the
 failed write's completion hangs in `fsync()`; one whose sync does not retry
-returns `EIO`.
+returns `EIO`. With `--option tfs_fail_pub_entries:1000000` and argument
+`exhaust`, every retry fails too: the program expects `fsync()` to give up
+with `EIO` instead of retrying forever (`PUB ENOMEM EXHAUST PASS`).
+
+`commit_chunks.c` checks the writeback of a file with more dirty ranges than
+one commit operation takes. Run it with `--disk-size 256M --option
+pagecache_fail_commit_ops:2`: the option makes the kernel fail the next two
+allocations of a second or later commit operation of a file as if memory had
+run out. The program writes every other page of an 8 MiB preallocated file,
+1024 separate dirty ranges, and expects `fsync()` to succeed
+(`COMMIT CHUNKS PASS`): the ranges left dirty are written by the retries.
+Boot again with `--reuse-disk` for `COMMIT CHUNKS RESTART PASS`, which checks
+every page. A kernel whose sync does not retry returns `EIO`.
 
 `pub_halt.c` checks a fatal kernel error with the filesystem lock held. Run
 it with `--disk-size 256M --option tfs_halt_on_pub_entry:64 --any-exit

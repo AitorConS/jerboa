@@ -8,7 +8,11 @@
  * memory once it has reclaimed some, must succeed. A kernel whose error path
  * loses the write's completion hangs in the fsync; one whose sync does not
  * retry returns EIO. Boot the same disk again to check that the blocks
- * persisted. */
+ * persisted.
+ *
+ * With argument "exhaust" and tfs_fail_pub_entries large enough to fail every
+ * attempt, the sync must give up after its retries and return EIO, not hang;
+ * there is no second boot. */
 /* The checks run in assert(): keep them in every build. */
 #undef NDEBUG
 #define _GNU_SOURCE
@@ -39,8 +43,9 @@ static int write_all(int fd, int pass)
     return fsync(fd);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    int exhaust = argc > 1 && !strcmp(argv[1], "exhaust");
     setvbuf(stdout, 0, _IONBF, 0);
     unsigned char b[BLOCK], want[BLOCK];
     int fd = open(PATH, O_RDWR);
@@ -62,6 +67,14 @@ int main(void)
     assert(fallocate(fd, 0, 0, 1 << 20) == 0);
     assert(fsync(fd) == 0);
     int r = write_all(fd, 1);
+    if (exhaust) {
+        if (r != -1 || errno != EIO) {
+            fprintf(stderr, "fsync returned %d (%s), want EIO\n", r, strerror(errno));
+            return 1;
+        }
+        puts("PUB ENOMEM EXHAUST PASS");
+        return 0;
+    }
     if (r != 0) {
         fprintf(stderr, "fsync returned %d (%s), want 0\n", r, strerror(errno));
         return 1;

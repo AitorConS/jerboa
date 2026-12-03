@@ -45,7 +45,9 @@ Which versions exist, and where:
   volume fail. Writeback now takes the ranges a page at a time, a sync that
   runs out of memory reclaims some (writing back dirty data if needed) and
   tries again, and publication retries in the next cycle. Memory freed by
-  that writeback is now also returned to the allocation that waited for it.
+  that writeback is now also returned to the allocation that waited for it,
+  and a retried `fsync()` also writes the file metadata the failed attempt
+  skipped. (#374)
 - **Random 4 KiB writes into sparse files no longer crash the guest.** fio
   `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
   extent of its own; a few hundred thousand of them exhausted the kernel's
