@@ -37,7 +37,7 @@ Which versions exist, and where:
   stopped** after its attached `jerboa run` was killed. The removal could
   find the VM still owned by the stop and give up, leaving it listed as
   `stopped` until removed by hand. It is now tried again once the stop
-  has finished. (#PR)
+  has finished. (#377)
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
