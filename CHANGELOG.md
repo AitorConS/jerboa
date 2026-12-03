@@ -24,7 +24,23 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
+
 ### Fixed
+
+- **`jerboa version` shows the kernel the daemon boots** instead of
+  `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
+  distro, and with Jerboa Desktop for macOS, which bundles its own. It also
+  shows the daemon's version when one is running, never starts one, and
+  gives up on the latest-release lookup after 5 seconds instead of 15 on a
+  machine that is offline. The Windows distro now carries the kernel version
+  marker; an older daemon or distro still shows the local toolset's version,
+  or `(unknown)`. (#352)
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next

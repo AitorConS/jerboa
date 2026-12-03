@@ -297,7 +297,9 @@ func TestWorkerEndToEnd(t *testing.T) {
 		require.NotEmpty(t, token, "JERBOA_REGISTRY_E2E_TOKEN, or permissions: id-token: write in GitHub Actions")
 		require.NotEmpty(t, ns, "JERBOA_REGISTRY_E2E_NAMESPACE")
 		repo := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
-		runFlow(t, ctx, client.New(host), token, ns, repo, true)
+		cl := client.New(host)
+		sweepStaleRepos(t, ctx, cl, token, ns)
+		runFlow(t, ctx, cl, token, ns, repo, true)
 		return
 	}
 	gh := fakeGitHub(t)
@@ -494,19 +496,9 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	token, err := cl.PushToken(ctx, credential, ns, repo)
 	require.NoError(t, err)
 	if remote {
-		t.Cleanup(func() {
-			// The repository too, not only its tags, so runs leave nothing
-			// behind. A registry without the delete action takes a push token.
-			del, err := cl.DeleteToken(context.Background(), credential, ns, repo)
-			if err != nil {
-				del = token
-			}
-			if err := cl.DeleteRepo(context.Background(), del, ns, repo); err != nil {
-				for _, tag := range []string{"v1", "v2", "v2-arm64", "multi", "moving"} {
-					_ = cl.DeleteTag(context.Background(), del, ns, repo, tag)
-				}
-			}
-		})
+		// The repository too, not only its tags, so runs leave nothing behind:
+		// on a public registry a leftover repository is a public page.
+		t.Cleanup(func() { removeRepo(t, cl, credential, token, ns, repo) })
 	}
 	ref := func(tag string) naming.ImageReference { return refOf(t, cl, ns+"/"+repo+":"+tag) }
 
