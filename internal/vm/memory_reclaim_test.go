@@ -109,8 +109,15 @@ func TestParseQEMUBalloonHelp(t *testing.T) {
 		"  deflate-on-oom=<bool>  - on/off (default: off)\n" +
 		"  free-page-hint=<bool>  - on/off (default: off)\n" +
 		"  vectors=<uint32>       -  (default: 4294967295)\n"
+	// A build whose balloon device has free page reporting but no vectors
+	// property: QEMU refuses "vectors=5" with "Property
+	// 'virtio-balloon-pci.vectors' not found".
+	noVectors := "virtio-balloon-pci options:\n" +
+		"  deflate-on-oom=<bool>  - on/off (default: off)\n" +
+		"  free-page-reporting=<bool> - on/off (default: off)\n"
 	require.True(t, parseQEMUBalloonHelp(current))
 	require.False(t, parseQEMUBalloonHelp(old))
+	require.False(t, parseQEMUBalloonHelp(noVectors))
 	require.False(t, parseQEMUBalloonHelp(""))
 	require.False(t, parseQEMUBalloonHelp("qemu-system-x86_64: -device virtio-balloon-pci,help: 'virtio-balloon-pci' is not a valid device model name\n"))
 }
