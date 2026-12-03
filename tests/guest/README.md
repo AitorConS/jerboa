@@ -171,9 +171,11 @@ python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIR
 python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIRECRACKER" --program ./signal-exit --work /tmp/signal-abort --cpus 1 --memory 128 --reuse-disk --expect 'SIGNAL RESTART PASS'
 ```
 
-`expected_exit_code` turns only that exit code into a clean VM exit, so any
-other code fails the first boot. `run.py` fails any run whose console shows a
-kernel assertion. With a single CPU, every read completion during shutdown runs
+`expected_exit_code` turns only that exit code into a clean VM exit, so on
+macOS any other code fails the first boot. Firecracker on Linux exits 0
+whatever the guest's code; there the assertion check and the reboot check
+catch a failure. `run.py` fails any run whose console shows a kernel
+assertion. With a single CPU, every read completion during shutdown runs
 on the CPU that handled the signal: a kernel that leaves the thread's fault
 handler installed there fails `term` with `assertion !ctx->fault_handler
 failed` on every run.
