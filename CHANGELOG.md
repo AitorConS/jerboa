@@ -38,6 +38,13 @@ Which versions exist, and where:
   older kernel leaves the device unused, and its VM keeps its peak memory as
   before. (#359)
 
+### Changed
+
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
