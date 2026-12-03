@@ -81,7 +81,7 @@ def classify(text):
     flat = normalize(text)
     found = [name for name, variants in PERMISSIVE.items()
              if any(all(phrase in flat for phrase in variant) for variant in variants)]
-    if 'BSD-3-Clause' in found:
+    if 'BSD-3-Clause' in found and 'BSD-2-Clause' in found:
         found.remove('BSD-2-Clause')
     restrictive = [term for term in RESTRICTIVE if term in flat.replace(MPL_SECONDARY, '')]
     if restrictive:

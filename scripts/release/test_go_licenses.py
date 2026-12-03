@@ -45,6 +45,8 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(g.classify(MIT), ['MIT'])
         self.assertEqual(g.classify(BSD3), ['BSD-3-Clause'])
         self.assertEqual(g.classify(BSD3.replace('endorse or promote products', '')), ['BSD-2-Clause'])
+        # A BSD-3 wording without "this list of conditions" is still BSD-3.
+        self.assertEqual(g.classify(BSD3.replace('this list of conditions', 'these conditions')), ['BSD-3-Clause'])
         self.assertEqual(g.classify(MPL), ['MPL-2.0'])
 
     def test_restrictive_and_unknown_licenses_fail(self):
