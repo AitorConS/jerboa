@@ -75,6 +75,10 @@ func (m *MockManager) Stop(ctx context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("mock manager: vm %s not found", id)
 	}
+	// Like the real managers, stopping a stopped VM is a no-op.
+	if v.GetState() == StateStopped {
+		return nil
+	}
 	if err := v.transition(StateStopping); err != nil {
 		return err
 	}
@@ -112,8 +116,8 @@ func (m *MockManager) Remove(ctx context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("mock manager: vm %s not found", id)
 	}
-	if v.GetState() != StateStopped {
-		return fmt.Errorf("mock manager: vm %s is %s, must be stopped", id, v.GetState())
+	if st := v.GetState(); st != StateStopped && st != StateCreated {
+		return fmt.Errorf("mock manager: vm %s is %s, must be stopped", id, st)
 	}
 	delete(m.vms, id)
 	return nil

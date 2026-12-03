@@ -17,7 +17,6 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
-	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/volume"
 	"github.com/spf13/cobra"
 )
@@ -473,8 +472,7 @@ func legacyStateFilePath(composeFile string) string { return composeProject(comp
 // composeScopePrefix is what the project puts before the names of the
 // networks and volumes it owns.
 func composeScopePrefix(composeFile string) string {
-	sum := sha256.Sum256([]byte(composeProject(composeFile)))
-	return naming.ComposeScopedPrefix(sum[:])
+	return compose.ScopePrefix(composeProject(composeFile))
 }
 
 // composeStateDir holds the state of every compose project of this user,
@@ -599,27 +597,7 @@ func checkState(composeFile string, state compose.State) error {
 	if state.Project != composeProject(composeFile) {
 		return fmt.Errorf("it records project %q", state.Project)
 	}
-	prefix := composeScopePrefix(composeFile)
-	scoped := func(kind string, names []string) error {
-		for _, name := range names {
-			if !strings.HasPrefix(name, prefix) || len(name) == len(prefix) || naming.ValidateResourceName(kind, name) != nil {
-				return fmt.Errorf("%s %q is not one of this project's", kind, name)
-			}
-		}
-		return nil
-	}
-	if err := scoped("volume", state.CreatedVolumes); err != nil {
-		return err
-	}
-	if err := scoped("network", state.CreatedNetworks); err != nil {
-		return err
-	}
-	for name, id := range state.Services {
-		if id == "" {
-			return fmt.Errorf("service %q has no VM", name)
-		}
-	}
-	return nil
+	return compose.CheckState(state)
 }
 
 // stateVM is what the daemon answered for a VM a state names.
@@ -782,78 +760,11 @@ func waitForHealthy(cmd *cobra.Command, client *api.Client, id, name string, tim
 // resolveComposeImages makes image file paths relative to the compose file,
 // not to the current directory, as Docker Compose does for paths.
 func resolveComposeImages(f *compose.File, path string) {
-	dir := filepath.Dir(path)
-	for key, svc := range f.Services {
-		img := svc.Image
-		if img == "" || filepath.IsAbs(img) {
-			continue
-		}
-		candidate := filepath.Join(dir, img)
-		if _, err := os.Stat(candidate); isFilePath(img) || err == nil {
-			if abs, err := filepath.Abs(candidate); err == nil {
-				svc.Image = abs
-				f.Services[key] = svc
-			}
-		}
-	}
+	compose.ResolveImages(f, filepath.Dir(path))
 }
 
 // scopeComposeResources renames the networks and volumes the compose file
-// owns to names scoped to its project, as Docker Compose does, so a compose
-// file cannot attach a volume or join a network of another project by naming
-// it. Only entries marked external keep their name and must already exist.
+// owns to names scoped to its project (see compose.ScopeResources).
 func scopeComposeResources(f *compose.File, path string) error {
-	prefix := composeScopePrefix(path)
-	scoped := func(kind, name string) (string, error) {
-		n := prefix + name
-		if err := naming.ValidateResourceName(kind, n); err != nil {
-			return "", fmt.Errorf("%s %q: name too long for a project-scoped name: %w", kind, name, err)
-		}
-		return n, nil
-	}
-	networks := map[string]string{}
-	for name, n := range f.Networks {
-		if n.External {
-			continue
-		}
-		s, err := scoped("network", name)
-		if err != nil {
-			return err
-		}
-		networks[name] = s
-	}
-	volumes := map[string]string{}
-	for name, v := range f.Volumes {
-		if v.External {
-			continue
-		}
-		s, err := scoped("volume", name)
-		if err != nil {
-			return err
-		}
-		volumes[name] = s
-	}
-	for from, to := range networks {
-		f.Networks[to] = f.Networks[from]
-		delete(f.Networks, from)
-	}
-	for from, to := range volumes {
-		f.Volumes[to] = f.Volumes[from]
-		delete(f.Volumes, from)
-	}
-	for key, svc := range f.Services {
-		for i, network := range svc.Networks {
-			if to, ok := networks[network]; ok {
-				svc.Networks[i] = to
-			}
-		}
-		for i, spec := range svc.Volumes {
-			name, rest, _ := strings.Cut(spec, ":")
-			if to, ok := volumes[name]; ok {
-				svc.Volumes[i] = to + ":" + rest
-			}
-		}
-		f.Services[key] = svc
-	}
-	return nil
+	return compose.ScopeResources(f, composeProject(path))
 }

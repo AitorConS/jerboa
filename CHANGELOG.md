@@ -53,6 +53,11 @@ Which versions exist, and where:
 
 ### Changed
 
+- **`jerboad` refuses an ELF binary given as an image file**, from any
+  client: Jerboa Desktop and other API clients now get the error `jerboa run`
+  already gave, which says to build the binary with `jerboa build` first.
+  (#353)
+
 - **On Linux, `jerboad` names the process holding the guest DNS address**
   when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
   example a second `jerboad`). It then runs without guest DNS, as before:

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
@@ -59,11 +60,13 @@ type Server struct {
 	hypervisor api.DaemonHypervisor
 	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
 	// empty when that kernel did not come from a toolset with a marker.
-	kernelDir    string
-	resolver     *scheduler.Resolver
-	cluster      ClusterMemberLister
-	imgStore     *image.Store
-	volStore     *volume.Store
+	kernelDir string
+	resolver  *scheduler.Resolver
+	cluster   ClusterMemberLister
+	imgStore  *image.Store
+	volStore  *volume.Store
+	// compose runs the Compose.* methods; nil disables them.
+	compose      *compose.Orchestrator
 	mkfsMu       sync.Mutex
 	mkfsResolver func(context.Context) (image.MkfsFunc, error)
 	mkfsCached   image.MkfsFunc
@@ -566,6 +569,10 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleVolumeRemove(req.Params)
 	case "Volume.Create", "Volume.Get", "Volume.List":
 		return s.handleVolume(req.Method, req.Params)
+	case "Compose.Up", "Compose.Down", "Compose.Get", "Compose.List", "Compose.Import":
+		// The caller travels with the request: a service image given as a
+		// path is accepted only from a local client that owns the file.
+		return s.handleCompose(withPeer(ctx, conn), req.Method, req.Params)
 	case "VM.Stats":
 		return s.handleStats(req.Params)
 	case "DNS.Resolve":
@@ -695,6 +702,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 		imagePath = checked
+		if err := rejectELFImage(imagePath); err != nil {
+			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
+		}
 	}
 
 	architecture := ""
@@ -827,6 +837,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		DiskBPS:        p.DiskBPS,
 		DiskIOEngine:   p.DiskIOEngine,
 		VolumeCache:    p.VolumeCache,
+		Compose:        composeOwnerOf(ctx),
 	}
 	if p.HealthCheck != nil {
 		cfg.HealthCheck = &vm.HealthCheckConfig{
@@ -1034,8 +1045,28 @@ func (s *Server) handleStart(ctx context.Context, params json.RawMessage) (any, 
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
+	// A compose project that records the stopped VM records its replacement
+	// before it boots, so the project never loses track of a running VM.
+	// The replacement keeps the VM's compose owner too, so down finds it
+	// even if the daemon dies before the project records it.
+	if s.compose != nil {
+		if err := s.compose.Replaced(old.ID, v.ID); err != nil {
+			if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
+				slog.Warn("vm start: failed to remove unrecorded replacement", "vm_id", v.ID, "err", rerr)
+			}
+			if errors.Is(err, compose.ErrBusy) {
+				return nil, &api.RPCError{Code: api.CodeComposeBusy, Message: fmt.Sprintf("vm %s: its compose project is busy: %v", old.ID, err)}
+			}
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("vm %s: %v", old.ID, err)}
+		}
+	}
 	if err := s.mgr.Start(ctx, v.ID); err != nil {
 		s.recordVMError()
+		if s.compose != nil {
+			if rerr := s.compose.Replaced(v.ID, old.ID); rerr != nil {
+				slog.Warn("vm start: failed to give the compose project back its stopped VM", "vm_id", old.ID, "err", rerr)
+			}
+		}
 		if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
 			slog.Warn("vm start: failed to remove unstartable replacement", "vm_id", v.ID, "err", rerr)
 		}
