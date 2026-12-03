@@ -910,11 +910,11 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 	backoff := autoRemoveRetryMin
 	deadline := time.Now().Add(autoRemoveRetryFor)
 	for {
-		err := s.removeVM(ctx, v.ID)
+		err := s.removeAutoRemoved(ctx, v)
 		if err == nil {
 			return
 		}
-		if !errors.Is(err, vm.ErrVMBusy) || time.Now().After(deadline) {
+		if !errors.Is(err, vm.ErrVMBusy) || time.Now().Add(backoff).After(deadline) {
 			slog.Warn("auto-remove vm", "vm_id", v.ID, "err", err)
 			return
 		}
@@ -926,6 +926,22 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 		}
 		backoff = min(2*backoff, autoRemoveRetryMax)
 	}
+}
+
+// removeAutoRemoved removes v, the registration that asked for automatic
+// removal, and nothing else: once it is gone or replaced, its ID may
+// resolve to another VM (by name or prefix), which is left alone. It gives
+// up without removing when ctx ended while it waited for resourceMu.
+func (s *Server) removeAutoRemoved(ctx context.Context, v *vm.VM) error {
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if cur, err := s.mgr.Get(v.ID); err != nil || cur != v {
+		return fmt.Errorf("auto-remove %s: the VM was removed or replaced", v.ID)
+	}
+	return s.removeVMLocked(ctx, v.ID)
 }
 
 // Bounds of the retries of an automatic removal that finds the VM busy with

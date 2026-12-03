@@ -209,3 +209,33 @@ func TestAutoRemoveStopsWithDaemon(t *testing.T) {
 		t.Fatal("auto-remove kept retrying after the daemon stopped")
 	}
 }
+
+// A retry removes the registration that asked for it, never another VM its
+// ID resolves to once that registration is gone (a VM named after it).
+func TestAutoRemoveRetryLeavesOtherVMAlone(t *testing.T) {
+	shortAutoRemoveRetries(t, time.Minute)
+	ctx := context.Background()
+	mgr := vm.NewMockManager()
+	s := &Server{mgr: mgr}
+	v, err := mgr.Create(ctx, vm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(ctx, v.ID))
+	require.NoError(t, mgr.Stop(ctx, v.ID))
+	other, err := mgr.Create(ctx, vm.Config{Name: v.ID})
+	require.NoError(t, err)
+	replaced := false
+	mgr.GetFn = func(string) (*vm.VM, error) {
+		if replaced {
+			return other, nil
+		}
+		return v, nil
+	}
+	calls := 0
+	mgr.RemoveFn = func(context.Context, string) error {
+		calls++
+		replaced = true
+		return fmt.Errorf("remove: %w: stop", vm.ErrVMBusy)
+	}
+	s.autoRemove(ctx, v)
+	require.Equal(t, 1, calls, "the VM that now answers to the old ID must not be removed")
+}
