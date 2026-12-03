@@ -278,26 +278,44 @@ class WorkflowContracts(unittest.TestCase):
   boot=text.split('  kernel-test:',1)[1].split('  build-release:',1)[0]
   self.assertLess(boot.index('kvm-runner-guard.py check-installed'),boot.index('validate-kernel.py'))
  def test_kvm_jobs_that_run_as_root_clean_the_runner(self):
-  # Processes started under sudo outlive a cancelled job: each job that
-  # starts some removes what an earlier run left before it does, and what
-  # its own left afterwards, whatever its other steps did.
+  # Processes started under sudo outlive a cancelled job: the runner kills
+  # only its own user's. Each KVM job that starts some removes what an
+  # earlier run left before it does, and what its own left afterwards,
+  # whatever its other steps did.
   cleanup='python3 scripts/release/kvm-runner-cleanup.py'
   starters=('scripts/run-kvm-tests.sh','scripts/run-e2e.sh','scripts/nightly-image-bench.sh start')
-  seen=0
+  # sudo other than the hint to join the kvm group and the probe that
+  # reports whether passwordless sudo works.
+  as_root=re.compile(r'\bsudo\b(?! usermod)(?! -n true 2>/dev/null &&)')
+  rooted,unrooted=set(),set()
   for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
    text=path.read_text()
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
-    if 'self-hosted' not in job or not any(s in job for s in starters):continue
-    seen+=1
-    with self.subTest(workflow=path.name,job=job.split(':',1)[0]):
-     first=min(job.index(s) for s in starters if s in job)
-     last=max(job.rindex(s) for s in starters if s in job)
+    if 'self-hosted' not in job or not re.search(r'(- kvm\n|, kvm\])',job):continue
+    name=f'{path.name}:{job.split(":",1)[0]}'
+    # Comments say "sudo" too; only what runs counts.
+    job='\n'.join(l for l in job.split('\n') if not l.lstrip().startswith('#'))
+    if not any(s in job for s in starters) and not as_root.search(job):
+     unrooted.add(name);continue
+    rooted.add(name)
+    with self.subTest(job=name):
+     first=min([job.index(s) for s in starters if s in job]+[m.start() for m in as_root.finditer(job)])
+     last=max([job.rindex(s) for s in starters if s in job]+[m.start() for m in as_root.finditer(job)])
      self.assertLess(job.index(cleanup+'\n'),first)
      after=job.index(cleanup+' --after\n')
      self.assertLess(last,after)
      # Also when the job failed or was cancelled.
      self.assertIn('if: always()\n      run: '+cleanup+' --after\n',job)
-  self.assertGreaterEqual(seen,5)
+  self.assertEqual(rooted,{'validate.yml:integration-tests','validate.yml:e2e-tests','nightly.yml:integration-tests',
+                           'nightly.yml:e2e-tests','nightly.yml:image-benchmarks'})
+  # These run everything as the runner user, which the runner kills when a
+  # job ends or is cancelled: the release boot test runs QEMU and
+  # Firecracker itself, the upgrade test runs jerboad inside a QEMU machine
+  # with user-mode networking, the guest storage tests run Firecracker
+  # themselves, the benchmarks are go test. A new KVM job lands in one list
+  # or the other on purpose.
+  self.assertEqual(unrooted,{'release.yml:kernel-test','validate.yml:upgrade-e2e','validate.yml:guest-tests',
+                             'nightly.yml:benchmarks'})
  def test_promotion_runs_from_a_checkout_that_holds_the_evidence(self):
   # promote reads docs/releases/<version>/native-macos.json from its own
   # checkout of main, never from the candidate.
