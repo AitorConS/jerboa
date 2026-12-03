@@ -69,6 +69,12 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
+    # The tests run under sudo, and a job that is cancelled or times out
+    # leaves their daemons running: the runner cannot kill root's processes.
+    # They keep the guest DNS address and their bridges, and every daemon of
+    # the next job then runs without guest DNS.
+    - name: Remove what earlier test runs left on the runner
+      run: python3 scripts/release/kvm-runner-cleanup.py
     # The Firecracker tests boot the in-tree kernel, which no step of this
     # job used to build: they failed every night.
     - name: Build kernel and tools
@@ -81,6 +87,9 @@ jobs:
         # the runner user gets from sudo (see scripts/run-kvm-tests.sh).
         scripts/run-kvm-tests.sh integration ./tests/integration -test.v -test.timeout 10m
         go test -tags integration -count=1 -timeout 10m -v ./internal/tools
+    - name: Remove what the tests left on the runner
+      if: always()
+      run: python3 scripts/release/kvm-runner-cleanup.py --after
     if: inputs.suite != 'kernel'
   e2e-tests:
     name: E2E Tests (all scenarios)
@@ -103,6 +112,12 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
+    # The tests run under sudo, and a job that is cancelled or times out
+    # leaves their daemons running: the runner cannot kill root's processes.
+    # They keep the guest DNS address and their bridges, and every daemon of
+    # the next job then runs without guest DNS.
+    - name: Remove what earlier test runs left on the runner
+      run: python3 scripts/release/kvm-runner-cleanup.py
     - name: Build kernel and tools
       run: make kernel && make -C kernel tools
     - name: Build CLI binaries
@@ -121,6 +136,9 @@ jobs:
       run: scripts/run-e2e.sh -test.v -test.timeout 30m
       env:
         JERBOA_E2E_HYPERVISOR: qemu
+    - name: Remove what the tests left on the runner
+      if: always()
+      run: python3 scripts/release/kvm-runner-cleanup.py --after
     if: always() && inputs.suite != 'kernel'
   benchmarks:
     name: Benchmark Suite
@@ -168,6 +186,12 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
+    # The tests run under sudo, and a job that is cancelled or times out
+    # leaves their daemons running: the runner cannot kill root's processes.
+    # They keep the guest DNS address and their bridges, and every daemon of
+    # the next job then runs without guest DNS.
+    - name: Remove what earlier test runs left on the runner
+      run: python3 scripts/release/kvm-runner-cleanup.py
     - name: Verify toolchain
       run: "for tool in gcc nasm qemu-system-x86_64 firecracker; do\n  command -v \"$tool\" || { echo\
         \ \"ERROR: $tool not found \u2014 see runner setup docs (apt for gcc/nasm/qemu, GitHub releases\
@@ -217,6 +241,9 @@ jobs:
     - name: Remove the benchmark directory
       if: always()
       run: scripts/nightly-image-bench.sh clean
+    - name: Remove what the tests left on the runner
+      if: always()
+      run: python3 scripts/release/kvm-runner-cleanup.py --after
     if: inputs.suite != 'kernel'
   fuzz-extended:
     name: Fuzz (extended)
