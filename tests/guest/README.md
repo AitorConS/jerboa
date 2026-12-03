@@ -4,6 +4,19 @@ These tests boot the locally built kernel in an isolated VM. They do not use the
 installed daemon or modify existing images and volumes. Keep each work directory
 to inspect its `console.log` and disk; never reuse another workload's directory.
 
+`suite.py` builds and runs the storage tests, each followed by its reboot
+check on the same disk; CI runs it on the KVM runner with the kernel of the
+change (`validate.yml`, job `guest-tests`). To run it locally:
+
+```sh
+python3 tests/guest/suite.py build --out /tmp/guest-bin
+python3 tests/guest/suite.py run --bin /tmp/guest-bin --kernel "$KERNEL" \
+  --mkfs "$MKFS" --firecracker "$FIRECRACKER" --work /tmp/guest-suite
+```
+
+On macOS pass a Linux cross compiler with `--cc`. Add a test to its `CASES`
+when it needs nothing but a disk. The sections below describe each test.
+
 Compile the C files as static Linux executables for the guest architecture:
 
 ```sh
@@ -149,6 +162,15 @@ without other benchmark guests or Docker workloads on that host.
 then boot the same disk with `--reuse-disk` and expect
 `CONCURRENT APPEND RESTART PASS`. A kernel that gives each of these writes an
 extent of its own halts on a failed allocation before the files are written.
+
+`pub_enomem.c` checks a write whose filesystem bookkeeping cannot be
+allocated. Run it with `--disk-size 256M --option tfs_fail_pub_entries:1`:
+the option, read from the root tuple, makes the kernel fail the next
+publication entry it creates as if memory had run out. The program expects
+the first `fsync()` of a preallocated file to fail with `EIO`, rewrites the
+data and syncs again (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
+`PUB ENOMEM RESTART PASS`. A kernel that loses the failed write's completion
+hangs in the first `fsync()`.
 
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
