@@ -37,6 +37,13 @@ Which versions exist, and where:
   nftables and the rest) is no longer deleted, and Firecracker's and Jerboa's
   license and notice files are in `/usr/local/share/doc/firecracker/` and
   `/usr/local/share/doc/jerboa/`. (#364)
+- **The license texts of the Go modules in `jerboa` and `jerboad` ship with
+  them.** `THIRD_PARTY_LICENSES-go.txt` (gRPC, OpenTelemetry, sigstore, gVisor
+  and the rest, plus the Go runtime) is in the macOS distribution, in
+  `/usr/local/share/doc/jerboa/` of the Windows (WSL) root filesystem, next to
+  `jerboa.exe` in Jerboa Desktop, and is published with `LICENSE` and `NOTICE`
+  at `https://releases.jerboa.dev/releases/<version>/` for the Linux and
+  Windows downloads. (#367)
 
 ### Changed
 

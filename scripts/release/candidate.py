@@ -26,14 +26,23 @@ KERNEL_FILES = {'mkfs': 'mkfs-linux-amd64', 'dump': 'dump-linux-amd64',
 
 # License texts the WSL rootfs must carry next to what it redistributes
 # (distro/build.sh, distro/Dockerfile): the kernel's third-party code (lwIP,
-# ACPICA and others), jerboa's own license, Firecracker's, and the Ubuntu
-# packages' copyright files, of which base-files stands for all of them since
-# the same cleanup step keeps or deletes every one.
+# ACPICA and others), jerboa's own license and those of the Go modules in
+# jerboad, Firecracker's, and the Ubuntu packages' copyright files, of which
+# base-files stands for all of them since the same cleanup step keeps or
+# deletes every one.
 ROOTFS_LICENSES = ('root/.jerboa/tools/THIRD_PARTY_LICENSES',
                    'usr/local/share/doc/jerboa/LICENSE', 'usr/local/share/doc/jerboa/NOTICE',
+                   'usr/local/share/doc/jerboa/THIRD_PARTY_LICENSES-go.txt',
                    'usr/local/share/doc/firecracker/LICENSE', 'usr/local/share/doc/firecracker/NOTICE',
                    'usr/local/share/doc/firecracker/THIRD-PARTY',
                    'usr/share/doc/base-files/copyright')
+
+# jerboa's license, notice and the license texts of the Go modules linked into
+# jerboa and jerboad, published from the checkout at releases/<version>/ beside
+# the installer. The Linux binaries are downloaded one file at a time through
+# the signed manifest, which released clients parse strictly, so the texts are
+# signed through the inventory like the installer and the notes.
+RELEASE_LICENSES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES-go.txt')
 
 # Host tools published beside each newly built kernel, so a client can run the
 # mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel
@@ -586,6 +595,8 @@ def assemble():
     # Keep bootstrap bytes in the signed candidate inventory; promotion must
     # never read an installer from a newer checkout.
     stage(pin_installer(Path('scripts/install.sh'), root / 'install.sh', manifest['generated']), f'releases/{v}/install.sh')
+    for name in RELEASE_LICENSES:
+        stage(Path(name), f'releases/{v}/{name}')
     # The release notes are the changelog entry of the engine revision that
     # was built; promotion publishes these bytes beside the release.
     (root / 'notes.md').write_text(release_notes(v), encoding='utf-8')
@@ -820,8 +831,13 @@ def promote():
     # The stable signature is made here, after every promotion check, and is
     # the only one clients accept for the stable channel.
     sign(stable, f'release:{v}')
+    # The license texts are served as text so a browser shows them.
+    texts = {f'releases/{v}/{name}' for name in RELEASE_LICENSES}
     for key in sorted(inv['assets']):
-        put(root/'payload'/key, key)
+        if key in texts:
+            put(root/'payload'/key, key, True, 'text/plain')
+        else:
+            put(root/'payload'/key, key)
     for name in ['inventory.json', 'inventory.json.minisig', 'latest.yml']:
         put(root/name, f'releases/{v}/{name}')
     # The candidate manifest stays inspectable beside the inventory naming its

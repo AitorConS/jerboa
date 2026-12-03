@@ -586,12 +586,14 @@ jobs:
           jerboa-windows-amd64.exe manifest.json
       env:
         BINARIES: ${{ needs.build-release.outputs.binaries_windows_amd64 }}
+    # The last argument is this checkout: Desktop copies its LICENSE, NOTICE
+    # and THIRD_PARTY_LICENSES-go.txt next to jerboa.exe in the installer.
     - name: Stage candidate CLI with explicit version and checksum
       run: |-
         ./cli/jerboa-windows-amd64.exe --version
         cd desktop
         npm ci
-        node scripts/stage-candidate.mjs ../cli/manifest.json ../cli/jerboa-windows-amd64.exe "$VERSION"
+        node scripts/stage-candidate.mjs ../cli/manifest.json ../cli/jerboa-windows-amd64.exe "$VERSION" ..
         npm run typecheck
         node --test scripts/desktop-version.test.mjs scripts/stage-candidate.test.mjs
         npm run build
