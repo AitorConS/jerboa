@@ -50,8 +50,9 @@ RUN curl -fsSL "https://github.com/firecracker-microvm/firecracker/releases/down
 # jerboad daemon, staged into the build context by distro/build.sh.
 COPY jerboad /usr/local/bin/jerboad
 RUN chmod 0755 /usr/local/bin/jerboad
-# Jerboa's own license and notice, staged by distro/build.sh.
-COPY LICENSE NOTICE /usr/local/share/doc/jerboa/
+# Jerboa's own license and notice and the license texts of the Go modules
+# linked into jerboad, staged by distro/build.sh.
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES-go.txt /usr/local/share/doc/jerboa/
 
 # Kernel build toolchain at the daemon's default cache dir (root's home), so
 # image builds and the firecracker kernel resolve locally without downloads.
