@@ -89,6 +89,18 @@ Which versions exist, and where:
   attached, because QEMU gives it fewer interrupt vectors than the kernel
   needs. (#358)
 
+- **Memory a guest frees goes back to the host** on Linux, with Firecracker
+  and QEMU. A VM used to keep the host memory of its peak use for its whole
+  life. Now the guest kernel reports free 2 MiB pages through a virtio-balloon
+  device and the hypervisor releases them, so `jerboa stats` shows the memory
+  going down a few seconds after the program frees it. It is on by default.
+  `jerboad --memory-reclaim=false` turns it off. The guest kernel has to
+  support it. Firecracker boots the daemon's kernel, so its VMs get it with
+  this release's kernel toolset. An image that carries its own kernel
+  (standard layout, run by QEMU) gets it when rebuilt with that toolset. An
+  older kernel leaves the device unused, and its VM keeps its peak memory as
+  before. (#359)
+
 ### Changed
 
 - **The daemon now runs compose stacks and keeps their state**, instead of

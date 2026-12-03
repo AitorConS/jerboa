@@ -173,7 +173,10 @@ Return full VM detail as JSON.
 
 ### `jerboa stats <id>`
 
-Show runtime stats.
+Show runtime stats. On Linux the memory figure is the resident memory of the
+VM's hypervisor process on the host. With memory reclaim (on by default, see
+`jerboad --memory-reclaim`) it goes down a few seconds after the program frees
+memory. Without it, it stays at the most the VM has used.
 
 Flags:
 
@@ -1010,6 +1013,7 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
+| `--memory-reclaim` | Linux, Firecracker and QEMU: give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and the hypervisor releases their host memory. The balloon never takes memory a guest is using. QEMU needs version 5.1 or later; the daemon checks once and leaves the device out otherwise. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
 | `--log-format` | Log format: `text` (default) or `json` |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
