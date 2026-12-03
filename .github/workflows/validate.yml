@@ -176,6 +176,12 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
+    # The tests run under sudo, and a job that is cancelled or times out
+    # leaves their daemons running: the runner cannot kill root's processes.
+    # They keep the guest DNS address and their bridges, and every daemon of
+    # the next job then runs without guest DNS.
+    - name: Remove what earlier test runs left on the runner
+      run: python3 scripts/release/kvm-runner-cleanup.py
     # The Firecracker shutdown test boots this change's kernel, not a release.
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
@@ -195,6 +201,9 @@ jobs:
         # the runner user gets from sudo (see scripts/run-kvm-tests.sh).
         scripts/run-kvm-tests.sh integration ./tests/integration -test.v -test.timeout 10m
         go test -tags integration -count=1 -timeout 10m -v ./internal/tools
+    - name: Remove what the tests left on the runner
+      if: always()
+      run: python3 scripts/release/kvm-runner-cleanup.py --after
     # Self-hosted KVM runner: never for pull requests from forks, whose
     # workflow changes it would run. A maintainer pushes such a branch here.
     # A fork can edit these lines, so the runner job-started hook
@@ -224,6 +233,12 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
+    # The tests run under sudo, and a job that is cancelled or times out
+    # leaves their daemons running: the runner cannot kill root's processes.
+    # They keep the guest DNS address and their bridges, and every daemon of
+    # the next job then runs without guest DNS.
+    - name: Remove what earlier test runs left on the runner
+      run: python3 scripts/release/kvm-runner-cleanup.py
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: kernel-linux
@@ -250,6 +265,9 @@ jobs:
     # (JERBOA_E2E_SLOW) run nightly.
     - name: Run E2E tests
       run: scripts/run-e2e.sh -test.v -test.timeout 30m
+    - name: Remove what the tests left on the runner
+      if: always()
+      run: python3 scripts/release/kvm-runner-cleanup.py --after
     # Self-hosted KVM runner: never for pull requests from forks, whose
     # workflow changes it would run. A maintainer pushes such a branch here.
     # A fork can edit these lines, so the runner job-started hook
