@@ -245,3 +245,16 @@ func TestFaults_EnsureIsAllOrNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkNameNoneIsReserved(t *testing.T) {
+	s := openNet(t, t.TempDir())
+	for _, name := range []string{"none", "None", "NONE"} {
+		_, err := s.Create(name, "", "bridge")
+		require.ErrorContains(t, err, "reserved", name)
+		_, _, err = s.Ensure(name, "bridge")
+		require.ErrorContains(t, err, "reserved", name)
+	}
+	assert.Empty(t, netNames(t, s))
+	_, err := s.Create("nonesuch", "", "bridge")
+	require.NoError(t, err, "only the exact name is reserved")
+}

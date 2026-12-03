@@ -347,6 +347,8 @@ Important (Linux and Windows):
 
 - `-p/--port` without `--network` uses the `default` network; there is no
   SLIRP fallback
+- `--network none` runs a VM without any network, even when its image has
+  `[run] ports` (they are then not published)
 - TCP and UDP ports are published through kernel NAT (nftables), the default
   on Linux where it is available
 - On WSL2, with `jerboad --port-publish proxy`, or where kernel NAT is missing,

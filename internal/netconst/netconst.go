@@ -36,3 +36,8 @@ const BridgeMTU = 9000
 // holds. Compose projects never use it unless a compose file names it as an
 // external network: their implicit "default" is scoped to the project.
 const DefaultNetwork = "default"
+
+// NoNetwork, given as a run's network, runs the VM with no network at all,
+// even when its image has ports baked in. No network can be created under
+// this name.
+const NoNetwork = "none"

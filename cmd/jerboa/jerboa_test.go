@@ -563,6 +563,32 @@ func TestRun_PortWithoutNetworkJoinsTheDefaultNetwork(t *testing.T) {
 	require.Equal(t, "default", nets[0].Name)
 }
 
+// --network default works before the network exists, and --network none
+// runs a VM with no network.
+func TestRun_ReservedNetworkNames(t *testing.T) {
+	client, socketPath := startDaemon(t)
+	storePath := t.TempDir()
+	diskPath := filepath.Join(t.TempDir(), "disk.img")
+	require.NoError(t, os.WriteFile(diskPath, []byte("fake"), 0o600))
+
+	out := execRoot(t, socketPath, storePath, "run", "--network", "default", "--name", "web", diskPath)
+	id := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	n, err := client.NetworkGet(context.Background(), "default")
+	require.NoError(t, err)
+	detail, err := client.Inspect(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, n.Gateway, detail.GatewayIP)
+
+	out = execRoot(t, socketPath, storePath, "run", "--network", "none", "--name", "batch", diskPath)
+	id = strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+	detail, err = client.Inspect(context.Background(), id)
+	require.NoError(t, err)
+	require.Empty(t, detail.IPAddress)
+
+	msg := execRootExpectError(t, socketPath, storePath, "network", "create", "none")
+	require.Contains(t, msg, "reserved")
+}
+
 // freeTCPPort returns a loopback port nothing listens on.
 func freeTCPPort(t *testing.T) int {
 	t.Helper()

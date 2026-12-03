@@ -24,6 +24,15 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **`jerboa run --network none`** runs a VM with no network, as in Docker,
+  even when its image has `[run] ports`: they are not published, and the run
+  prints a notice saying so. Linux and Windows only. `none` is now reserved:
+  `jerboa network create none` is refused; a network called `none` made by
+  an earlier version can no longer be joined by name, so remove it and
+  create it under another name. (#351)
+
 ### Changed
 
 - **`jerboa run -p 8080:80 app` works on Linux and Windows without
@@ -35,9 +44,15 @@ Which versions exist, and where:
   host without nftables such a run fails with the `guest network isolation
   is not available` error until nftables is installed. VMs that publish no
   ports still get no network. `jerboa network rm default` removes the
-  network like any other. (#351)
+  network like any other, `--network default` creates it when it does not
+  exist yet, and a run that creates it and then fails removes it again.
+  (#351)
 
 ### Fixed
+
+- **A malformed entry in an image's `[run] ports` is reported**: the daemon
+  logs a warning naming the image and the entry, and publishes the other
+  entries, instead of silently publishing none of them. (#351)
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next

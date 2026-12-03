@@ -3,8 +3,10 @@
 package apiserver
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -212,7 +214,7 @@ func TestConcurrentFault_RunsCreateOneDefaultNetwork(t *testing.T) {
 	e.requireNoLeak()
 }
 
-func TestFaults_DefaultNetworkStartFailureNamesItAndFreesTheAddress(t *testing.T) {
+func TestFaults_DefaultNetworkStartFailureNamesItAndLeavesNothing(t *testing.T) {
 	joinDefaultNetwork(t, true)
 	e := newFaultEnv(t)
 	e.failStart()
@@ -220,19 +222,112 @@ func TestFaults_DefaultNetworkStartFailureNamesItAndFreesTheAddress(t *testing.T
 	requireRPCError(t, rpcErr, -32000, errInjected.Error())
 	assert.Contains(t, rpcErr.Message, `joined the "default" network`, "the user named no network, so the error says which one")
 	require.Empty(t, e.mgr.List())
-	assert.Empty(t, e.defaultLeases(), "the address of a VM that failed to start stays leased")
+	assert.False(t, e.hasDefaultNetwork(), "a failed run removes the network it created")
 
-	// The network stays for the next run, which gets the address back.
+	// Once a VM uses it, a later failed run frees its address and keeps it.
 	e.mgr.StartFn = nil
 	_, rpcErr = e.run(api.RunParams{Name: "web", PortMaps: publish(8080, 80)})
 	require.Nil(t, rpcErr)
-	assert.Equal(t, e.defaultVMAddrs(), e.defaultLeases())
+	e.failStart()
+	_, rpcErr = e.run(api.RunParams{Name: "api", PortMaps: publish(8081, 80)})
+	requireRPCError(t, rpcErr, -32000, errInjected.Error())
+	require.True(t, e.hasDefaultNetwork(), "a network a VM uses is never removed")
+	assert.Equal(t, e.defaultVMAddrs(), e.defaultLeases(), "the failed VM's address stays leased")
 
 	// A start failure on a network the user named is not annotated.
-	e.failStart()
-	_, rpcErr = e.run(api.RunParams{Name: "other", NetworkName: faultNet, PortMaps: publish(8081, 80)})
+	_, rpcErr = e.run(api.RunParams{Name: "other", NetworkName: faultNet, PortMaps: publish(8082, 80)})
 	requireRPCError(t, rpcErr, -32000, errInjected.Error())
 	assert.NotContains(t, rpcErr.Message, "default")
+}
+
+func TestFaults_RunRefusedLaterLeavesNoDefaultNetwork(t *testing.T) {
+	joinDefaultNetwork(t, true)
+	e := newFaultEnv(t)
+	_, rpcErr := e.run(api.RunParams{Name: "web"})
+	require.Nil(t, rpcErr)
+	// The name is taken: the run is refused after the network was ensured.
+	_, rpcErr = e.run(api.RunParams{Name: "web", PortMaps: publish(8080, 80)})
+	requireRPCError(t, rpcErr, -32000, "already in use")
+	assert.False(t, e.hasDefaultNetwork())
+
+	// A default network that existed before the failed run stays.
+	_, err := e.nets.Create(netconst.DefaultNetwork, "10.120.0.0/24", "bridge")
+	require.NoError(t, err)
+	_, rpcErr = e.run(api.RunParams{Name: "web", PortMaps: publish(8080, 80)})
+	requireRPCError(t, rpcErr, -32000, "already in use")
+	assert.True(t, e.hasDefaultNetwork(), "only the network this run created is removed")
+}
+
+func TestDefaultNetwork_NamedExplicitlyIsCreatedOnFirstUse(t *testing.T) {
+	for _, joins := range []bool{true, false} {
+		t.Run(fmt.Sprintf("implicit-join=%v", joins), func(t *testing.T) {
+			joinDefaultNetwork(t, joins)
+			e := newFaultEnv(t)
+			info, rpcErr := e.run(api.RunParams{Name: "web", NetworkName: netconst.DefaultNetwork})
+			require.Nil(t, rpcErr)
+			v := e.vmByID(info.ID)
+			assert.Equal(t, netconst.DefaultNetwork, v.Cfg.NetworkName)
+			assert.NotEmpty(t, v.Cfg.IPAddress)
+			assert.True(t, e.hasDefaultNetwork())
+		})
+	}
+}
+
+func TestNoNetwork_BakedPortsAreNotPublished(t *testing.T) {
+	joinDefaultNetwork(t, true)
+	e := newFaultEnv(t)
+	storeImageWithPorts(t, e, "nginx", []string{"8080:80", "8443:443"})
+
+	info, rpcErr := e.run(api.RunParams{Name: "web", Image: "nginx:v1", NetworkName: netconst.NoNetwork})
+	require.Nil(t, rpcErr)
+	v := e.vmByID(info.ID)
+	assert.Empty(t, v.Cfg.NetworkName, "none is no network, not a network called none")
+	assert.Empty(t, v.Cfg.IPAddress)
+	assert.Empty(t, v.Cfg.PortMaps)
+	require.Len(t, info.Notices, 1)
+	assert.Contains(t, info.Notices[0], "8080:80, 8443:443")
+	assert.Contains(t, info.Notices[0], "--network none")
+	assert.False(t, e.hasDefaultNetwork())
+
+	// No baked ports, no notice.
+	info, rpcErr = e.run(api.RunParams{Name: "plain", NetworkName: netconst.NoNetwork})
+	require.Nil(t, rpcErr)
+	assert.Empty(t, info.Notices)
+}
+
+func TestNoNetwork_RefusesWhatNeedsANetwork(t *testing.T) {
+	joinDefaultNetwork(t, true)
+	e := newFaultEnv(t)
+	_, rpcErr := e.run(api.RunParams{Name: "a", NetworkName: netconst.NoNetwork, PortMaps: publish(8080, 80)})
+	requireRPCError(t, rpcErr, -32602, "publishes no ports")
+	_, rpcErr = e.run(api.RunParams{Name: "b", NetworkName: netconst.NoNetwork, IPAddress: "10.100.0.9"})
+	requireRPCError(t, rpcErr, -32602, "drop --ip")
+	assert.Empty(t, e.mgr.List())
+	assert.False(t, e.hasDefaultNetwork())
+
+	joinDefaultNetwork(t, false) // macOS: every VM has a network of its own
+	_, rpcErr = e.run(api.RunParams{Name: "c", NetworkName: netconst.NoNetwork})
+	requireRPCError(t, rpcErr, -32602, "not supported on macOS")
+	assert.Empty(t, e.mgr.List())
+}
+
+func TestDefaultNetwork_MalformedBakedPortsAreLoggedAndSkipped(t *testing.T) {
+	joinDefaultNetwork(t, true)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	e := newFaultEnv(t)
+	storeImageWithPorts(t, e, "mixed", []string{"8080:80", "http:web"})
+	info, rpcErr := e.run(api.RunParams{Name: "web", Image: "mixed:v1"})
+	require.Nil(t, rpcErr)
+	v := e.vmByID(info.ID)
+	require.Len(t, v.Cfg.PortMaps, 1, "the valid entry still publishes")
+	assert.EqualValues(t, 8080, v.Cfg.PortMaps[0].HostPort)
+	assert.Contains(t, logs.String(), "image port ignored")
+	assert.Contains(t, logs.String(), "mixed:v1")
+	assert.Contains(t, logs.String(), "http:web")
 }
 
 func TestFaults_UnreadableDefaultNetworkIsReportedWithTheWayOut(t *testing.T) {

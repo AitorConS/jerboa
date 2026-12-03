@@ -107,7 +107,7 @@ Key flags:
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
 | `-d, --detach` | Detached mode, default `true` |
-| `--network` | Managed network name. On Linux and Windows, a VM that publishes ports without one joins the [`default` network](#the-default-network) |
+| `--network` | Managed network name, or `none` for no network (Linux and Windows): image ports are then not published, with a notice. On Linux and Windows, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
@@ -585,6 +585,8 @@ Flags:
   10.100.0.0/16 is chosen.
 - `--driver` (currently `bridge`)
 
+The name `none` is reserved: `jerboa run --network none` means no network.
+
 ### `jerboa network ls`
 ### `jerboa network inspect <name>`
 ### `jerboa network rm <name>`
@@ -613,7 +615,18 @@ holds for every client of the daemon, not only the CLI.
 - A compose stack does not use it: the implicit `default` network of a
   compose file is created per stack, under a name scoped to the stack.
 - On macOS every VM has its own userspace network, so the daemon creates no
-  `default` network there.
+  `default` network there unless a run names it (`--network default`).
+- `--network default` joins it explicitly, and creates it when it does not
+  exist yet, with or without published ports.
+- A run that creates it and then fails (a taken VM name, a VM that does not
+  start) removes it again, unless a VM uses it.
+- `--network none` runs a VM with no network at all, even when its image has
+  `[run] ports`: those are not published, and `jerboa run` prints a notice
+  saying so. `-p` and `--ip` are refused with `--network none`. `none` cannot
+  be the name of a network (`network create none` is refused). macOS refuses
+  `--network none`, because every VM there has its own userspace network.
+- An entry of `[run] ports` that does not parse is skipped, and the daemon
+  logs a warning naming the image and the entry; the other entries publish.
 
 ### `jerboa dns resolve <name>`
 ### `jerboa dns resolve-all <name>`

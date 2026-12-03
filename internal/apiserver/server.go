@@ -642,7 +642,7 @@ func maskFromCIDR(subnet string) string {
 	return ""
 }
 
-func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
+func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result any, runErr *api.RPCError) {
 	var p api.RunParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
@@ -729,12 +729,33 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, rerr
 	}
 
+	// --network none: no network at all, even for an image with baked
+	// ports. It is what a run without --network already is where VMs have
+	// no network of their own; macOS gives every VM a userspace network and
+	// cannot leave it out yet.
+	var notices []string
+	noNetwork := p.NetworkName == netconst.NoNetwork
+	if noNetwork {
+		if !portsJoinDefaultNetwork {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none is not supported on macOS: every VM there has its own userspace network"}
+		}
+		if len(p.PortMaps) > 0 {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none publishes no ports: drop -p, or name a network"}
+		}
+		if p.IPAddress != "" {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none gives the VM no address: drop --ip, or name a network"}
+		}
+		p.NetworkName = ""
+	}
+
 	// Ports baked into the image ([run] in unikernel.toml) publish when the
 	// client asked for none. An image cannot choose their bind address.
 	var bakedPorts []vm.PortMap
 	if m := resolvedManifest; m != nil && len(p.PortMaps) == 0 && len(m.Config.Ports) > 0 {
-		if specs, perr := bakedPortMaps(m.Config.Ports); perr == nil {
-			bakedPorts = portMapsFromSpec(specs)
+		bakedPorts = s.imagePorts(m)
+		if noNetwork && len(bakedPorts) > 0 {
+			notices = append(notices, fmt.Sprintf("the image's ports (%s) are not published: the VM runs with --network none", strings.Join(m.Config.Ports, ", ")))
+			bakedPorts = nil
 		}
 	}
 	// A published port is forwarded to the guest's address on a network.
@@ -745,12 +766,25 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 	// giving each of them outbound access and a neighbor on a shared bridge
 	// is not something a run without --network should do silently.
 	joinedDefault := false
-	if p.NetworkName == "" && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
-		if rerr := s.ensureDefaultNetwork(); rerr != nil {
-			return nil, rerr
-		}
+	if p.NetworkName == "" && !noNetwork && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
 		p.NetworkName = netconst.DefaultNetwork
 		joinedDefault = true
+	}
+	// The default network, named or implied, is created on first use. One
+	// this run created goes again if the run fails and no VM uses it, so a
+	// refused run leaves nothing behind.
+	if p.NetworkName == netconst.DefaultNetwork {
+		created, rerr := s.ensureDefaultNetwork()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if created {
+			defer func() {
+				if runErr != nil {
+					s.dropUnusedDefaultNetwork()
+				}
+			}()
+		}
 	}
 
 	// The daemon owns each reservation until creation succeeds, rolling it back on failure.
@@ -894,7 +928,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		}
 		go s.autoRemoveSession(ctx, v, session)
 	}
-	return toInfo(v), nil
+	info := toInfo(v)
+	info.Notices = notices
+	return info, nil
 }
 
 func (s *Server) autoRemove(ctx context.Context, v *vm.VM) {
@@ -1499,24 +1535,54 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 // ports. A variable so tests on macOS can exercise the Linux behavior.
 var portsJoinDefaultNetwork = runtime.GOOS != "darwin"
 
-// ensureDefaultNetwork creates the default network when it does not exist.
-// It is created like any other network (jerboa network create default), so
-// it is listed, inspected and removed like one, and a removed one is created
-// again by the next run that needs it.
-func (s *Server) ensureDefaultNetwork() *api.RPCError {
+// ensureDefaultNetwork creates the default network when it does not exist,
+// and reports whether it did. It is created like any other network (jerboa
+// network create default), so it is listed, inspected and removed like one,
+// and a removed one is created again by the next run that needs it.
+func (s *Server) ensureDefaultNetwork() (bool, *api.RPCError) {
 	if s.netStore == nil {
-		return &api.RPCError{Code: -32000, Message: "publishing ports needs a network, and this daemon has no network store"}
+		return false, &api.RPCError{Code: -32000, Message: "publishing ports needs a network, and this daemon has no network store"}
 	}
 	n, created, err := s.netStore.Ensure(netconst.DefaultNetwork, "bridge")
 	if err != nil {
-		return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+		return false, &api.RPCError{Code: -32000, Message: fmt.Sprintf(
 			"publishing ports without --network uses the %q network, which cannot be used: %v. Pass --network <name>, or, if the network is damaged, remove it with 'jerboa network rm %s' and the next run creates it again",
 			netconst.DefaultNetwork, err, netconst.DefaultNetwork)}
 	}
 	if created {
 		slog.Info("created the default network for VMs that publish ports without one", "network", n.Name, "subnet", n.Subnet, "bridge", n.Bridge)
 	}
-	return nil
+	return created, nil
+}
+
+// dropUnusedDefaultNetwork removes the default network when no VM refers to
+// it, after a run that created it failed. Runs are serialized by
+// resourceMu, so no other run can be joining it meanwhile.
+func (s *Server) dropUnusedDefaultNetwork() {
+	for _, v := range s.mgr.List() {
+		if v.Cfg.NetworkName == netconst.DefaultNetwork {
+			return
+		}
+	}
+	if err := s.netStore.Remove(netconst.DefaultNetwork); err != nil {
+		slog.Warn("run failed: could not remove the default network it created", "network", netconst.DefaultNetwork, "err", err)
+	}
+}
+
+// imagePorts returns the ports baked into an image's manifest. An entry that
+// does not parse is left out with a warning naming it, so one bad entry
+// neither publishes nor hides the others.
+func (s *Server) imagePorts(m *image.Manifest) []vm.PortMap {
+	var out []vm.PortMap
+	for _, entry := range m.Config.Ports {
+		specs, err := bakedPortMaps([]string{entry})
+		if err != nil {
+			slog.Warn("image port ignored: it does not parse", "image", m.Name+":"+m.Tag, "entry", entry, "err", err)
+			continue
+		}
+		out = append(out, portMapsFromSpec(specs)...)
+	}
+	return out
 }
 
 func (s *Server) handleNetworkCreate(params json.RawMessage) (any, *api.RPCError) {

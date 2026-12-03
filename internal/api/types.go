@@ -155,6 +155,9 @@ type VMInfo struct {
 	Image  string `json:"image"`
 	Name   string `json:"name,omitempty"`
 	Health string `json:"health,omitempty"`
+	// Notices are one-line messages for the user about how the request was
+	// carried out (VM.Run), such as image ports left unpublished.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // AttachParams requests terminal status after the console stream. Framed is

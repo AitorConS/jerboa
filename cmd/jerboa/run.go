@@ -15,6 +15,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/naming"
+	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/signing"
 	"github.com/spf13/cobra"
 )
@@ -110,7 +111,9 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				bridgeNm  string
 				subnetMsk string
 			)
-			if network != "" {
+			// "none" and "default" are resolved by the daemon: the first is
+			// no network, the second is created when it does not exist yet.
+			if network != "" && network != netconst.NoNetwork && network != netconst.DefaultNetwork {
 				client, err := api.Dial(*socketPath)
 				if err != nil {
 					return fmt.Errorf("run: connect to daemon: %w", err)
@@ -251,6 +254,9 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("run: %w", err)
 			}
 			startElapsed := time.Since(startTime)
+			for _, n := range info.Notices {
+				fmt.Fprintf(cmd.ErrOrStderr(), "notice: %s\n", n)
+			}
 
 			if attach {
 				// Collect the serial stream so known Nanos failure signatures can
@@ -280,7 +286,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", true, "run VM in the background")
 	cmd.Flags().StringVar(&ipAddr, "ip", "", "static IP address (requires --network)")
-	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'; on Linux and WSL a VM that publishes ports without one joins the \"default\" network)")
+	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'), or \"none\" for no network; on Linux and WSL a VM that publishes ports without one joins the \"default\" network, created on first use")
 	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "explicitly emulate an x86 image on macOS (TCG, slower than ARM64/HVF)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
 	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")
