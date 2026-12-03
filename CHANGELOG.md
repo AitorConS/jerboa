@@ -32,11 +32,13 @@ Which versions exist, and where:
   now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
   in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
   (#362)
+
 - **The Windows (WSL) root filesystem carries the licenses of what it ships.**
   Each Ubuntu package's `/usr/share/doc/<package>/copyright` (QEMU, iptables,
   nftables and the rest) is no longer deleted, and Firecracker's and Jerboa's
   license and notice files are in `/usr/local/share/doc/firecracker/` and
   `/usr/local/share/doc/jerboa/`. (#364)
+
 - **The license texts of the Go modules in `jerboa` and `jerboad` ship with
   them.** `THIRD_PARTY_LICENSES-go.txt` (gRPC, OpenTelemetry, sigstore, gVisor
   and the rest, plus the Go runtime) is in the macOS distribution, in
@@ -44,6 +46,7 @@ Which versions exist, and where:
   `jerboa.exe` in Jerboa Desktop, and is published with `LICENSE` and `NOTICE`
   at `https://releases.jerboa.dev/releases/<version>/` for the Linux and
   Windows downloads. (#367)
+
 - **Linux installs carry the license texts too.** `install.sh` installs
   `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES-go.txt` in
   `/usr/local/share/doc/jerboa`, each checked against the release's signed
@@ -51,7 +54,23 @@ Which versions exist, and where:
   third-party license texts next to them as `THIRD_PARTY_LICENSES`. An installed
   toolset gets them at its next `jerboa kernel update`. (#370)
 
+- **`jerboa compose ls`** lists every stack the daemon keeps, by compose file,
+  with how many of its services are running. (#360)
+
 ### Changed
+
+- **The daemon now runs compose stacks and keeps their state**, instead of
+  the CLI. `compose up` sends the compose file to `jerboad`, which creates the
+  volumes and networks, starts the services and records each step under its
+  own `~/.jerboa/compose-projects`; `down`, `ps` and `logs` ask it. Any client
+  now sees the same stacks, including the CLI on the Windows side of a WSL
+  daemon. A stack the previous version brought up is handed to the daemon by
+  the first compose command for its file, and the client's state file is then
+  removed; nothing has to be restarted. Upgrade the CLI and the daemon
+  together: a daemon older than the CLI is reported, and the state is kept.
+  Before downgrading, take stacks down with `compose down`: an older CLI no
+  longer finds their state. `compose down` of a stack that is not up still
+  does nothing, but now needs the daemon to say so. (#360)
 
 - **`jerboad` refuses an ELF binary given as an image file**, from any
   client: Jerboa Desktop and other API clients now get the error `jerboa run`
@@ -74,6 +93,14 @@ Which versions exist, and where:
   marker; an older daemon or distro still shows the local toolset's version,
   or `(unknown)`. (#352)
 
+- **A compose service's VM is no longer lost after `jerboa stop` and
+  `jerboa start`.** `start` boots a stopped VM as a new one with a new ID,
+  and the stack kept the old ID: `compose ps` showed the service as unknown
+  and `compose down` left the VM running. The daemon now records the new VM,
+  and `compose down` also takes away any VM it started for the stack but had
+  not recorded. A VM left behind this way by an earlier version is not
+  found; stop and remove it with `jerboa stop` and `jerboa rm`. (#353)
+
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
@@ -87,6 +114,7 @@ Which versions exist, and where:
   such as a DNS client closing its socket after each query, could hit it,
   and a remote sender could make it likelier. Images pick this up with the
   next kernel toolset. (#365)
+
 - **The kernel takes nine fixes from upstream Nanos.** A guest program could
   crash the kernel with a deep chain of symbolic links: a path now follows at
   most 40 links in total, nested ones included, as on Linux (it was 9 in a

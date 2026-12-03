@@ -811,3 +811,46 @@ func TestStoreProjectOf(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceRunParams(t *testing.T) {
+	p, err := compose.ServiceRunParams("web", compose.Service{
+		Image:       "web:latest",
+		Memory:      "512M",
+		CPUs:        2,
+		Environment: []string{"FOO=bar"},
+		Ports:       []string{"127.0.0.1:18080:8080/udp", "8080:80"},
+		Aliases:     []string{"www"},
+		HealthCheck: "http:8080:healthz",
+		Restart:     "always:3",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "web", p.Name)
+	require.Equal(t, "512M", p.Memory)
+	require.Equal(t, 2, p.CPUs)
+	require.Equal(t, []string{"FOO=bar"}, p.Env)
+	require.Equal(t, api.PortMapSpec{HostPort: 18080, GuestPort: 8080, Protocol: "udp", BindAddr: "127.0.0.1"}, p.PortMaps[0])
+	require.Equal(t, api.PortMapSpec{HostPort: 8080, GuestPort: 80, Protocol: "tcp"}, p.PortMaps[1])
+	require.Equal(t, []string{"www"}, p.NetworkAliases)
+	require.Equal(t, &api.HealthCheckSpec{Type: "http", Port: 8080, Path: "/healthz"}, p.HealthCheck)
+	require.Equal(t, &api.RestartSpec{Policy: "always", MaxRetries: 3}, p.Restart)
+
+	for name, svc := range map[string]compose.Service{
+		"health_check": {Image: "x:1", HealthCheck: "udp:53"},
+		"restart":      {Image: "x:1", Restart: "sometimes"},
+		"ports":        {Image: "x:1", Ports: []string{"bad"}},
+		"volumes":      {Image: "x:1", Volumes: []string{"nopath"}},
+	} {
+		_, err := compose.ServiceRunParams("web", svc)
+		require.ErrorContains(t, err, name)
+	}
+}
+
+// A relative path that does not exist yet is still a path of the compose
+// file's directory, so the daemon reports the missing file, not a missing
+// image of the store.
+func TestResolveImagesMissingRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	f := parse(t, "services:\n  a:\n    image: ./sub/other.img\n")
+	compose.ResolveImages(&f, dir)
+	require.Equal(t, filepath.Join(dir, "sub", "other.img"), f.Services["a"].Image)
+}

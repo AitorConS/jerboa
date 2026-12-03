@@ -372,6 +372,7 @@ func TestUpgrade_ComposeProjectFromBeforeScopedNames(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, before, after)
 		assert.Empty(t, newComposeStateFiles(t, f))
+		assert.Empty(t, daemonComposeFiles(t, f), "a refused state is not handed to the daemon")
 
 		// The way out: remove what the project created by name, and its
 		// state file; the project can then be brought up again.
@@ -403,12 +404,36 @@ func readComposeState(t *testing.T, path string) upgradetest.ComposeState {
 	return s
 }
 
-// newComposeStateFiles lists the state files in ~/.jerboa/compose.
+// newComposeStateFiles lists the state files in ~/.jerboa/compose, where
+// the client kept them from 0.60.0 until the daemon took them over.
 func newComposeStateFiles(t *testing.T, f *upgradetest.Fixture) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(f.Data(), "compose", "*.json"))
 	require.NoError(t, err)
 	return files
+}
+
+// daemonComposeFiles lists the projects the daemon keeps.
+func daemonComposeFiles(t *testing.T, f *upgradetest.Fixture) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(f.Data(), "compose-projects", "*.json"))
+	require.NoError(t, err)
+	return files
+}
+
+// assertDaemonHoldsCompose checks that the daemon, and nothing on the client,
+// now keeps the project's state, whole and private.
+func assertDaemonHoldsCompose(t *testing.T, f *upgradetest.Fixture) {
+	t.Helper()
+	want := f.Expected.Compose
+	assert.NoFileExists(t, want.StateFile)
+	assert.Empty(t, newComposeStateFiles(t, f))
+	held := daemonComposeFiles(t, f)
+	require.Len(t, held, 1)
+	assert.Equal(t, want.State, readComposeState(t, held[0]))
+	info, err := os.Stat(held[0])
+	require.NoError(t, err)
+	assert.Zero(t, info.Mode().Perm()&0o077)
 }
 
 func TestUpgrade_ComposeProjectIsTakenOver(t *testing.T) {
@@ -434,14 +459,8 @@ func TestUpgrade_ComposeProjectIsTakenOver(t *testing.T) {
 			assert.Equal(t, "stopped", ps[i]["state"])
 		}
 
-		// The state moved into the user's own directory, whole, and private.
-		assert.NoFileExists(t, want.StateFile)
-		moved := newComposeStateFiles(t, f)
-		require.Len(t, moved, 1)
-		assert.Equal(t, want.State, readComposeState(t, moved[0]))
-		info, err := os.Stat(moved[0])
-		require.NoError(t, err)
-		assert.Zero(t, info.Mode().Perm()&0o077)
+		// The daemon took the state over.
+		assertDaemonHoldsCompose(t, f)
 
 		// The project is still managed: asked again it answers the same, a
 		// second `up` is refused, and `down` removes what `up` created with
@@ -469,14 +488,16 @@ func TestUpgrade_ComposeProjectIsTakenOver(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, vols, len(f.Expected.Volumes)-len(want.State.CreatedVolumes))
 		assert.Empty(t, newComposeStateFiles(t, f))
+		assert.Empty(t, daemonComposeFiles(t, f))
 		_, err = u.cli(project, "compose", "ps", "compose.yaml")
 		require.Error(t, err, "a project that was taken down has no state, old or new")
 	})
 }
 
 // TestUpgrade_ComposeProjectInHome opens a project whose released version
-// already kept its state in ~/.jerboa/compose: it is still managed, as it
-// was, and `down` removes what `up` created and the state with it.
+// kept its state in ~/.jerboa/compose: the daemon takes it over, it is still
+// managed, as it was, and `down` removes what `up` created and the state
+// with it.
 func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		if f.Before(composeStateInHomeSince) {
@@ -496,7 +517,7 @@ func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 			assertStillPrints(t, row, ps[i], "compose ps", "state")
 			assert.Equal(t, "stopped", ps[i]["state"])
 		}
-		assert.Equal(t, want.State, readComposeState(t, want.StateFile), "reading the project leaves its state as it was")
+		assertDaemonHoldsCompose(t, f)
 		out, err := u.cli(project, "compose", "up", "compose.yaml")
 		require.Error(t, err)
 		assert.Contains(t, out, "already has state")
@@ -515,12 +536,15 @@ func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, vols, len(f.Expected.Volumes)-len(want.State.CreatedVolumes))
 		assert.Empty(t, newComposeStateFiles(t, f))
+		assert.Empty(t, daemonComposeFiles(t, f))
 	})
 }
 
-// TestUpgrade_ComposeTakeoverInterrupted leaves the move of the compose
-// state half done, as a CLI killed in the middle does, and expects the
-// project to stay manageable with nothing lost.
+// TestUpgrade_ComposeTakeoverInterrupted leaves the hand-over of the compose
+// state half done, as a CLI killed between the daemon taking the state and
+// the CLI removing its own copy does, with the copy an older interrupted move
+// left beside it, and expects the project to stay manageable with nothing
+// lost and nothing brought back after down.
 func TestUpgrade_ComposeTakeoverInterrupted(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		if f.Before(scopedComposeSince) {
@@ -536,20 +560,24 @@ func TestUpgrade_ComposeTakeoverInterrupted(t *testing.T) {
 		legacy, err := os.ReadFile(want.StateFile)
 		require.NoError(t, err)
 
-		// Take the state over once to learn where it goes, then put the old
-		// file back: the new one is written, the old one not yet removed.
+		// Hand the state over once, then put the client's copies back: the
+		// one next to the compose file and one in ~/.jerboa/compose, as
+		// the previous version's own interrupted move left them.
 		_, err = u.cli(project, "compose", "ps", "compose.yaml")
 		require.NoError(t, err)
-		moved := newComposeStateFiles(t, f)
-		require.Len(t, moved, 1)
+		assertDaemonHoldsCompose(t, f)
 		require.NoError(t, os.WriteFile(want.StateFile, legacy, 0o600))
-		// And the temporary file of a write that never finished.
-		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(moved[0]), ".compose-state-123456"), legacy[:len(legacy)/2], 0o600))
+		home := filepath.Join(f.Data(), "compose")
+		require.NoError(t, os.MkdirAll(home, 0o700))
+		canonical, err := filepath.EvalSymlinks(want.File)
+		require.NoError(t, err)
+		sum := sha256.Sum256([]byte(canonical))
+		require.NoError(t, os.WriteFile(filepath.Join(home, hex.EncodeToString(sum[:16])+".json"), legacy, 0o600))
 
 		var ps []map[string]any
 		u.cliJSON(project, &ps, "compose", "ps", "compose.yaml", "--output", "json")
 		require.Len(t, ps, len(want.PS))
-		assert.Equal(t, want.State, readComposeState(t, moved[0]))
+		assertDaemonHoldsCompose(t, f)
 
 		out, err := u.cli(project, "compose", "down", "compose.yaml", "--volumes")
 		require.NoError(t, err, out)
@@ -557,12 +585,13 @@ func TestUpgrade_ComposeTakeoverInterrupted(t *testing.T) {
 			_, err := client.Get(context.Background(), id)
 			require.Error(t, err)
 		}
-		// Down is final: the copy the interrupted move left next to the
-		// compose file must not bring the project back.
+		// Down is final: nothing the interrupted hand-over left may bring
+		// the project back.
 		out, err = u.cli(project, "compose", "ps", "compose.yaml")
 		require.Error(t, err, "the project was taken down, but compose ps answers: %s", out)
 		assert.NoFileExists(t, want.StateFile)
 		assert.Empty(t, newComposeStateFiles(t, f))
+		assert.Empty(t, daemonComposeFiles(t, f))
 	})
 }
 
@@ -635,6 +664,7 @@ func TestUpgrade_ComposeStateThatIsNotOurs(t *testing.T) {
 				assert.Equal(t, c.content, append([]byte(nil), after...)[:len(c.content)])
 				assert.Len(t, after, len(c.content))
 				assert.Empty(t, newComposeStateFiles(t, f), "a refused state is not taken over")
+				assert.Empty(t, daemonComposeFiles(t, f), "a refused state is not handed to the daemon")
 			})
 		}
 	})
