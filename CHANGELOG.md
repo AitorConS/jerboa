@@ -24,6 +24,13 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
+
 ### Fixed
 
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
@@ -40,12 +47,14 @@ Which versions exist, and where:
   and a remote sender could make it likelier. Images pick this up with the
   next kernel toolset. (#365)
 - **The kernel takes nine fixes from upstream Nanos.** A guest program could
-  crash the kernel with a deep chain of symbolic links, and a file deleted
-  while its pages were being unmapped could be freed too early. `PROT_NONE` memory is now really
-  inaccessible, `utime*()` and `setxattr()` fail with `EROFS` on a read-only
-  root, lwIP no longer zeroes a failed allocation, and on x86 the relocated
-  `.got` is read-only after boot. Images pick these up with the next kernel
-  toolset. (#363)
+  crash the kernel with a deep chain of symbolic links: a path now follows at
+  most 40 links in total, nested ones included, as on Linux (it was 9 in a
+  row, with no bound on nesting), and more fail with `ELOOP`. A file deleted
+  while its pages were being unmapped could be freed too early. `PROT_NONE`
+  memory is now really inaccessible, `utime*()` and `setxattr()` fail with
+  `EROFS` on a read-only root, lwIP no longer zeroes a failed allocation, and
+  on x86 the relocated `.got` is read-only after boot. Images pick these up
+  with the next kernel toolset. (#363)
 
 ## [0.63.0] - 2026-11-22
 
