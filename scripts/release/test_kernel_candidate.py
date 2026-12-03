@@ -325,9 +325,9 @@ class KernelCandidateTests(unittest.TestCase):
         c.write_json('authorized-run.json', {'run_id': inv['run_id'], 'engine_sha': inv['engine_sha']})
         for name in ['manifest.json', 'inventory.json']:
             Path('candidate/' + name + '.minisig').write_bytes(b'signature')
-        store = {}; events = []
-        def put(path, key, *args, **kwargs):
-            store[key] = Path(path).read_bytes(); events.append(('put', key))
+        store = {}; events = []; types = {}
+        def put(path, key, immutable=True, content_type='application/octet-stream'):
+            store[key] = Path(path).read_bytes(); events.append(('put', key)); types[key] = content_type
         def download(url, target):
             key = url[len(c.BASE) + 1:]
             Path(target).write_bytes(store[key]); events.append(('get', key))
@@ -347,6 +347,12 @@ class KernelCandidateTests(unittest.TestCase):
             key = 'kernel/v0.2.1/' + filename
             self.assertEqual(store[key], Path('kernel-candidate', filename).read_bytes())
             self.assertLess(events.index(('get', key)), switch)
+        for name in c.RELEASE_LICENSES:
+            key = 'releases/v1.0.0/' + name
+            self.assertEqual(store[key], Path(name).read_bytes())
+            self.assertEqual(types[key], 'text/plain')
+            self.assertLess(events.index(('get', key)), switch)
+        self.assertEqual(types['cli/v1.0.0/jerboa-linux-amd64'], 'application/octet-stream')
 
     def test_mac_x86_guest_files_are_the_selected_toolset(self):
         from types import SimpleNamespace

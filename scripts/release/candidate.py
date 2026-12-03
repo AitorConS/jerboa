@@ -831,8 +831,13 @@ def promote():
     # The stable signature is made here, after every promotion check, and is
     # the only one clients accept for the stable channel.
     sign(stable, f'release:{v}')
+    # The license texts are served as text so a browser shows them.
+    texts = {f'releases/{v}/{name}' for name in RELEASE_LICENSES}
     for key in sorted(inv['assets']):
-        put(root/'payload'/key, key)
+        if key in texts:
+            put(root/'payload'/key, key, True, 'text/plain')
+        else:
+            put(root/'payload'/key, key)
     for name in ['inventory.json', 'inventory.json.minisig', 'latest.yml']:
         put(root/name, f'releases/{v}/{name}')
     # The candidate manifest stays inspectable beside the inventory naming its
