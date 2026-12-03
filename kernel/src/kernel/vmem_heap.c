@@ -63,7 +63,9 @@ heap create_vmem_heap(void)
         vmh->h.allocated = 0;
         vmh->h.total = 0;
         vmh->h.management = 0;
-        vmh->physical = heap_physical(kh);
+        /* Mapped from pages wherever they are free: leave the blocks
+         * reserved for kernel heaps to them. */
+        vmh->physical = pageheap_unreserved();
         vmh->virtual = &heap_virtual_page(kh)->h;
         vmh->h.pagesize = vmh->physical->pagesize;
     }

@@ -249,6 +249,74 @@ static void ph_test_multipage(heap h, void *mem_base, u64 mem_size)
     }
 }
 
+/* The unreserved view must leave the reserved max-size pages free, and only them, to the heap
+ * itself. */
+static void ph_test_reserve(heap h, void *mem_base, u64 mem_size)
+{
+#define PH_TEST_RESERVED_BLOCKS 4
+    const int reserved = PH_TEST_RESERVED_BLOCKS;
+    const u64 pages_per_block = PH_TEST_MAX_PAGESIZE / PAGESIZE;
+    heap ph = pageheap_init(h);
+    test_assert(pageheap_add_range(0, 16 * PH_TEST_MAX_PAGESIZE));
+    pageheap_init_done(mem_base, PH_TEST_MAX_PAGESIZE);
+    pageheap_set_reserve(reserved * PH_TEST_MAX_PAGESIZE);
+    heap uh = pageheap_unreserved();
+
+    /* Scattered allocations take every page but the reserved blocks. */
+    u64 *addrs = malloc(16 * pages_per_block * sizeof(u64));
+    test_assert(addrs);
+    u64 count = 0, p;
+    while ((p = allocate_u64(uh, PAGESIZE)) != INVALID_PHYSICAL)
+        addrs[count++] = p;
+    test_assert(heap_allocated(ph) == count * PAGESIZE);
+    test_assert(allocate_u64(uh, PH_TEST_MAX_PAGESIZE) == INVALID_PHYSICAL);
+    u64 blocks[PH_TEST_RESERVED_BLOCKS];
+    for (int i = 0; i < reserved; i++) {
+        blocks[i] = allocate_u64(ph, PH_TEST_MAX_PAGESIZE);
+        test_assert(blocks[i] != INVALID_PHYSICAL);
+    }
+    test_assert(allocate_u64(ph, PAGESIZE) == INVALID_PHYSICAL);    /* nothing else was left */
+
+    /* A block given back is reserved again; a scattered page given back is not. */
+    deallocate_u64(ph, blocks[0], PH_TEST_MAX_PAGESIZE);
+    test_assert(allocate_u64(uh, PAGESIZE) == INVALID_PHYSICAL);
+    deallocate_u64(uh, addrs[--count], PAGESIZE);
+    test_assert(allocate_u64(uh, PAGESIZE) == addrs[count]);
+    count++;
+
+    /* Pages freed into a whole block above the reserve can be taken again. */
+    for (int i = 1; i < reserved; i++)
+        deallocate_u64(ph, blocks[i], PH_TEST_MAX_PAGESIZE);
+    u64 per_block[16] = {0};
+    u64 full = 16;
+    for (u64 i = 0; i < count; i++) {
+        if (++per_block[addrs[i] / PH_TEST_MAX_PAGESIZE] == pages_per_block)
+            full = addrs[i] / PH_TEST_MAX_PAGESIZE;
+    }
+    test_assert(full < 16);
+    u64 freed = 0;
+    for (u64 i = 0; i < count; i++) {
+        if (addrs[i] / PH_TEST_MAX_PAGESIZE == full) {
+            deallocate_u64(uh, addrs[i], PAGESIZE);
+            addrs[i] = INVALID_PHYSICAL;
+            freed++;
+        }
+    }
+    test_assert(freed == pages_per_block);
+    p = allocate_u64(uh, PH_TEST_MAX_PAGESIZE);
+    test_assert(p != INVALID_PHYSICAL);
+    test_assert(allocate_u64(uh, PAGESIZE) == INVALID_PHYSICAL);
+    deallocate_u64(uh, p, PH_TEST_MAX_PAGESIZE);
+
+    /* Without a reserve, the view takes everything. */
+    pageheap_set_reserve(0);
+    u64 taken = 0;
+    while ((p = allocate_u64(uh, PAGESIZE)) != INVALID_PHYSICAL)
+        taken++;
+    test_assert(taken == (reserved + 1) * pages_per_block);
+    free(addrs);
+}
+
 int main(int argc, char **argv)
 {
     heap h = init_process_runtime();
@@ -261,6 +329,7 @@ int main(int argc, char **argv)
         ph_test_basic(h, mem_base, mem_size, max_page_size);
     ph_test_mru(h, mem_base, mem_size);
     ph_test_multipage(h, mem_base, mem_size);
+    ph_test_reserve(h, mem_base, mem_size);
     munmap(mem_base, mem_size);
     return 0;
 }

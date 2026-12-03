@@ -44,6 +44,9 @@ static struct page_heap {
     /* A page area is inserted in the list corresponding to the order of the largest free page
      * present in the area. */
     struct list areas[PAGEHEAP_MAX_ORDER + 1];
+    u64 free_max_pages;     /* free pages of max_order in the areas */
+    u64 reserved_max_pages; /* see pageheap_set_reserve() */
+    struct heap unreserved;
     struct spinlock lock;
 } page_heap;
 build_assert(offsetof(struct page_heap *, h) == 0);
@@ -197,6 +200,8 @@ static pageheap_area pageheap_area_new(void)
                 next = area->free_pages[last_index].next;
             }
         }
+        if (order == page_heap.max_order)
+            page_heap.free_max_pages++;
         page_list_elem e = &area->free_pages[index];
         e->prev = last_index;
         e->next = PAGE_INDEX_INVALID;
@@ -233,6 +238,8 @@ static pageheap_area pageheap_area_from_page(u64 p)
 static boolean pageheap_add_free(pageheap_area area, u16 page_index, int order)
 {
     pageheap_debug("adding free page at 0x%x, order %d", page_index, order);
+    if (order == page_heap.max_order)
+        page_heap.free_max_pages++;
     page_list_elem e = &area->free_pages[page_index];
     u16 next = area->first[order];
     e->prev = PAGE_INDEX_INVALID;
@@ -249,6 +256,8 @@ static boolean pageheap_add_free(pageheap_area area, u16 page_index, int order)
 static boolean pageheap_remove_free(pageheap_area area, u16 page_index, int order)
 {
     pageheap_debug("removing free page at 0x%x, order %d", page_index, order);
+    if (order == page_heap.max_order)
+        page_heap.free_max_pages--;
     page_list_elem e = &area->free_pages[page_index];
     u16 prev = e->prev;
     u16 next = e->next;
@@ -332,7 +341,29 @@ static void pageheap_dealloc(heap h, u64 p, bytes size)
     spin_unlock(&page_heap.lock);
 }
 
-static u64 pageheap_alloc(heap h, bytes size)
+/* Free max_order pages, counting the memory not yet set up in an area. */
+static u64 pageheap_free_max_pages(void)
+{
+    u64 uninited = 0;
+    rangemap_foreach(&page_heap.ranges, n) {
+        pageheap_range r = (pageheap_range)n;
+        uninited += r->n.r.end - r->inited;
+    }
+    return page_heap.free_max_pages + (uninited >> page_heap.max_order);
+}
+
+/* The lowest order of a free page in area that can serve page_order. */
+static int pageheap_area_free_order(pageheap_area area, int page_order)
+{
+    int free_order;
+    for (free_order = page_order; free_order <= page_heap.max_order; free_order++) {
+        if (area->first[free_order] != PAGE_INDEX_INVALID)
+            break;
+    }
+    return free_order;
+}
+
+static u64 pageheap_alloc_internal(bytes size, boolean unreserved)
 {
     int page_order = find_order(size) - PAGELOG;
     pageheap_debug("alloc size 0x%lx, page order %d", size, page_order);
@@ -357,17 +388,29 @@ static u64 pageheap_alloc(heap h, bytes size)
             }
         }
     }
+    if (l && unreserved &&
+        (pageheap_area_free_order(struct_from_field(l, pageheap_area, l), page_order) ==
+         page_heap.max_order)) {
+        /* This allocation would take a whole max_order page: look for an area with a smaller
+         * one first, and take none of the reserved ones. */
+        list_foreach(&page_heap.areas[page_heap.max_order], e) {
+            if (pageheap_area_free_order(struct_from_field(e, pageheap_area, l), page_order) <
+                page_heap.max_order) {
+                l = e;
+                list_order = page_heap.max_order;
+                break;
+            }
+        }
+        if ((pageheap_area_free_order(struct_from_field(l, pageheap_area, l), page_order) ==
+             page_heap.max_order) && (pageheap_free_max_pages() <= page_heap.reserved_max_pages))
+            l = 0;
+    }
     u64 p;
     if (l) {
         pageheap_area area = struct_from_field(l, pageheap_area, l);
         boolean list_deleted = false;
-        u16 page_index;
-        int free_order;
-        for (free_order = page_order; free_order <= page_heap.max_order; free_order++) {
-            page_index = area->first[free_order];
-            if (page_index != PAGE_INDEX_INVALID)
-                break;
-        }
+        int free_order = pageheap_area_free_order(area, page_order);
+        u16 page_index = area->first[free_order];
         p = pageheap_area_base(area) + page_index * PAGESIZE;
         pageheap_debug("alloc: found free page in %p[0x%x], order %d: 0x%lx", area,
                        page_index, free_order, p);
@@ -402,6 +445,16 @@ static u64 pageheap_alloc(heap h, bytes size)
     return p;
 }
 
+static u64 pageheap_alloc(heap h, bytes size)
+{
+    return pageheap_alloc_internal(size, false);
+}
+
+static u64 pageheap_alloc_unreserved(heap h, bytes size)
+{
+    return pageheap_alloc_internal(size, true);
+}
+
 static bytes pageheap_allocated(heap h)
 {
     return page_heap.allocated;
@@ -419,6 +472,9 @@ heap pageheap_init(heap meta)
     page_heap.h.allocated = pageheap_allocated;
     page_heap.h.total = pageheap_total;
     page_heap.h.pagesize = PAGESIZE;
+    page_heap.unreserved = page_heap.h;
+    page_heap.unreserved.alloc = pageheap_alloc_unreserved;
+    page_heap.free_max_pages = page_heap.reserved_max_pages = 0;
     page_heap.meta = meta;
     init_rangemap(&page_heap.ranges, 0);
     return &page_heap.h;
@@ -438,6 +494,24 @@ boolean pageheap_add_range(u64 base, u64 length)
     r->inited = page_start;
     page_heap.total += length;
     return true;
+}
+
+/* Kernel heaps grow by max_order pages of contiguous memory, and nothing
+ * moves an allocated page: once pages of the page cache and of programs are
+ * spread over memory, free memory can be plenty and a kernel heap still
+ * unable to grow. The unreserved view of this heap serves allocations that
+ * can use scattered pages; it does not take the last free max_order pages
+ * that make up reserve bytes, which stay for the kernel heaps. */
+void pageheap_set_reserve(bytes reserve)
+{
+    spin_lock(&page_heap.lock);
+    page_heap.reserved_max_pages = reserve >> (page_heap.max_order + PAGELOG);
+    spin_unlock(&page_heap.lock);
+}
+
+heap pageheap_unreserved(void)
+{
+    return &page_heap.unreserved;
 }
 
 void pageheap_init_done(void *virt_base, u64 max_page_size)

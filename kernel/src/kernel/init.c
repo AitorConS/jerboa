@@ -175,11 +175,13 @@ void init_kernel_heaps(void)
     heaps.virtual_page = create_id_heap_backed(&bootstrap, &bootstrap,
                                                (heap)heaps.virtual_huge, PAGESIZE, true);
     u64 virt_base;
+    range pages_virt;
     boolean kernmem_equals_dmamem = (pageflags_kernel_data().w == pageflags_dma().w);
     if (kernmem_equals_dmamem) {
         heaps.page_backed = heaps.linear_backed;
         init_page_tables((heap)heaps.physical, kvmem.linear);
         virt_base = kvmem.linear.start;
+        pages_virt = kvmem.linear;
     } else {
         /* The linear_backed heap cannot be used for non-DMA kernel data, thus we need another
          * linear mapping for the page tables: do this mapping, then use it to create the
@@ -191,13 +193,20 @@ void init_kernel_heaps(void)
         heaps.page_backed = mem_debug_backed(&bootstrap, heaps.page_backed, PAGESIZE_2M, true);
 #endif
         virt_base = mapped_virt.start;
+        pages_virt = mapped_virt;
     }
 
     boolean is_lowmem = is_low_memory_machine();
     pageheap_init_done(pointer_from_u64(virt_base),
                        is_lowmem ? PAGEHEAP_LOWMEM_PAGESIZE : PAGESIZE_2M);
     u64 memory_reserve = is_lowmem ? PAGEHEAP_LOWMEM_MEMORY_RESERVE : PAGEHEAP_MEMORY_RESERVE;
-    heaps.pages = reserve_heap_wrapper(&bootstrap, (heap)heaps.page_backed, memory_reserve);
+    /* The page cache and programs take their pages wherever they are free:
+     * keep the reserve in whole blocks, which kernel heaps can grow by. */
+    pageheap_set_reserve(memory_reserve);
+    backed_heap pages_backed = allocate_linear_backed_heap(&bootstrap, pageheap_unreserved(),
+                                                           pages_virt, true);
+    assert(pages_backed != INVALID_ADDRESS);
+    heaps.pages = reserve_heap_wrapper(&bootstrap, (heap)pages_backed, memory_reserve);
     int max_mcache_order = is_lowmem ? MAX_LOWMEM_MCACHE_ORDER : MAX_MCACHE_ORDER;
     bytes pagesize = is_lowmem ? U64_FROM_BIT(max_mcache_order + 1) : PAGESIZE_2M;
     heaps.general = allocate_mcache(&bootstrap, (heap)heaps.page_backed, 5, max_mcache_order,
