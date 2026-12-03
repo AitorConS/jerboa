@@ -1373,7 +1373,14 @@ static boolean sync_status_is_oom(status s)
  * Linux does, a sync then reclaims memory, waiting for writeback if needed,
  * and tries again, instead of failing: only a sync that still finds no memory
  * after SYNC_OOM_RETRIES reclaims fails. The completion runs in the syscall's
- * context, which may wait and holds no filesystem lock. */
+ * context, which may wait and holds no filesystem lock.
+ *
+ * Free memory is not enough: kernel heaps grow by 2 MiB blocks of contiguous
+ * physical memory, and once the page cache has filled memory its free pages
+ * are scattered, so a sync can fail with tens of MiB free. Reclaimed pages
+ * come from the cache in LRU order, not from one block, so each retry
+ * reclaims twice as much as the one before: within a few retries the whole
+ * clean cache is dropped, which frees the blocks it held. */
 #define SYNC_OOM_RETRIES    16
 
 closure_function(3, 1, void, sync_complete,
@@ -1388,7 +1395,7 @@ closure_function(3, 1, void, sync_complete,
         bound(retries)++;
         thread_log(t, "%s: out of memory, reclaiming (retry %d)", func_ss, bound(retries));
         timm_dealloc(s);
-        mem_clean(SYNC_OOM_RECLAIM_BYTES, true);
+        mem_clean(SYNC_OOM_RECLAIM_BYTES << MIN(bound(retries) - 1, 32), true);
         sync_start(f, bound(datasync), (status_handler)closure_self());
         return;
     }
