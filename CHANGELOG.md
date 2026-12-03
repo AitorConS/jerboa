@@ -44,10 +44,16 @@ Which versions exist, and where:
   publication that ran out of memory even made every later sync of the
   volume fail. Writeback now takes the ranges a page at a time, a sync that
   runs out of memory reclaims some (writing back dirty data if needed) and
-  tries again, and publication retries in the next cycle. Memory freed by
-  that writeback is now also returned to the allocation that waited for it,
-  and a retried `fsync()` also writes the file metadata the failed attempt
-  skipped. (#374)
+  tries again, reclaiming twice as much each time so that memory fragmented
+  by the page cache yields whole blocks, and publication retries in the next
+  cycle. Memory freed by that writeback is now also returned to the
+  allocation that waited for it, and a retried `fsync()` also writes the
+  file metadata the failed attempt skipped. (#374)
+- **Concurrent appends no longer crash the guest once the page cache fills
+  memory.** The log kept the lengths of its staged records in one buffer
+  that needed megabytes of contiguous memory while a flush or compaction was
+  in flight; it now lives in virtual memory like the records. That memory
+  is also given back when its buffers are freed, which it never was. (#374)
 - **Random 4 KiB writes into sparse files no longer crash the guest.** fio
   `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
   extent of its own; a few hundred thousand of them exhausted the kernel's
