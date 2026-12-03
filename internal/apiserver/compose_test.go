@@ -4,6 +4,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,4 +144,24 @@ func TestComposeUpFailsPartWay(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Error)
 	require.Empty(t, mgr.List(), "down removes the service that was started")
+}
+
+// The daemon refuses an image path that is an ELF binary for every client:
+// compose up as well as run.
+func TestRunRefusesELFImages(t *testing.T) {
+	c, mgr, _ := startComposeServer(t, true)
+	ctx := context.Background()
+	dir := t.TempDir()
+	elf := filepath.Join(dir, "server")
+	require.NoError(t, os.WriteFile(elf, []byte("\x7fELF\x02\x01\x01\x00rest"), 0o600))
+
+	_, err := c.Run(ctx, api.RunParams{ImagePath: elf})
+	require.ErrorContains(t, err, "is an ELF binary, not a bootable disk image")
+
+	res, err := c.ComposeUp(ctx, api.ComposeUpParams{Project: "/home/me/elf/.jerboa-compose-03.json", Dir: dir, File: "services:\n  api:\n    image: ./server\n"})
+	if err == nil {
+		err = errors.New(res.Error)
+	}
+	require.ErrorContains(t, err, "is an ELF binary, not a bootable disk image")
+	require.Empty(t, mgr.List())
 }

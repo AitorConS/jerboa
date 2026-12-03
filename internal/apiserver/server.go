@@ -690,6 +690,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 		imagePath = checked
+		if err := rejectELFImage(imagePath); err != nil {
+			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
+		}
 	}
 
 	architecture := ""
