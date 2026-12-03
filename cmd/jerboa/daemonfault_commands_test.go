@@ -343,7 +343,8 @@ func fdComposeProject(t *testing.T, content string) string {
 func fdScoped(file, name string) string { return composeScopePrefix(file) + name }
 
 // compose up sends the daemon the file and what identifies its project, and
-// prints the steps the daemon took. Nothing is kept on the client.
+// prints the steps the daemon took. The client keeps only a copy of the
+// project the daemon holds, where the previous release reads it.
 func TestDaemonFault_ComposeUpSendsTheProject(t *testing.T) {
 	file := fdComposeProject(t, fdComposeFile)
 	d := fdNew(t).on("Compose.Up", fdOK(api.ComposeResult{Events: []api.ComposeEvent{
@@ -353,7 +354,11 @@ func TestDaemonFault_ComposeUpSendsTheProject(t *testing.T) {
 		{Kind: "service-healthy", Name: "db", ID: "vm-db"},
 		{Kind: "service-started", Name: "web", ID: "vm-web"},
 		{Kind: "warning", Name: "web", Message: `service "web" not healthy: timed out`},
-	}}))
+	}})).on("Compose.Get", fdOK(api.ComposeProject{
+		Project:  composeProject(file),
+		Services: []api.ComposeService{{Service: "db", ID: "vm-db", State: "running"}, {Service: "web", ID: "vm-web", State: "running"}},
+		Volumes:  []string{fdScoped(file, "data")},
+	}))
 	res := fdRunHere(t, d.endpoint, "compose", "up", file)
 	require.NoError(t, res.err)
 	assert.Equal(t, "created volume "+fdScoped(file, "data")+"\n"+
@@ -368,11 +373,11 @@ func TestDaemonFault_ComposeUpSendsTheProject(t *testing.T) {
 	assert.Equal(t, filepath.Dir(canonicalComposePath(file)), p.Dir)
 	assert.Equal(t, fdComposeFile, p.File)
 
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
-	_, err = os.Stat(filepath.Join(home, ".jerboa", "compose"))
-	require.ErrorIs(t, err, os.ErrNotExist, "compose keeps no state on the client")
-	_, err = os.Stat(legacyStateFilePath(file))
+	copied, kept := readClientCopy(t, file)
+	assert.True(t, kept)
+	assert.Equal(t, map[string]string{"db": "vm-db", "web": "vm-web"}, copied.Services)
+	assert.Equal(t, []string{fdScoped(file, "data")}, copied.CreatedVolumes)
+	_, err := os.Stat(legacyStateFilePath(file))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 

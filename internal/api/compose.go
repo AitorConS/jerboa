@@ -63,6 +63,9 @@ type ComposeDownParams struct {
 // daemon takes over the stack it describes.
 type ComposeImportParams struct {
 	State ComposeState `json:"state"`
+	// Replace takes the state over a different one the daemon keeps for the
+	// project: the client knows its own to be newer.
+	Replace bool `json:"replace,omitempty"`
 }
 
 // ComposeService is one service of a compose project and the state of its VM.
@@ -140,9 +143,10 @@ func (c *Client) ComposeList(ctx context.Context) ([]ComposeProject, error) {
 }
 
 // ComposeImport hands the daemon a project state kept by a client. Importing
-// a state the daemon already holds unchanged succeeds again.
-func (c *Client) ComposeImport(ctx context.Context, state ComposeState) (ComposeProject, error) {
+// a state the daemon already holds unchanged succeeds again; a different one
+// replaces the daemon's only with replace set.
+func (c *Client) ComposeImport(ctx context.Context, state ComposeState, replace bool) (ComposeProject, error) {
 	var r ComposeProject
-	err := c.call(ctx, "Compose.Import", ComposeImportParams{State: state}, &r)
+	err := c.call(ctx, "Compose.Import", ComposeImportParams{State: state, Replace: replace}, &r)
 	return r, err
 }

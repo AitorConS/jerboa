@@ -109,12 +109,14 @@ Which versions exist, and where:
   own `~/.jerboa/compose-projects`; `down`, `ps` and `logs` ask it. Any client
   now sees the same stacks, including the CLI on the Windows side of a WSL
   daemon. A stack the previous version brought up is handed to the daemon by
-  the first compose command for its file, and the client's state file is then
-  removed; nothing has to be restarted. Upgrade the CLI and the daemon
-  together: a daemon older than the CLI is reported, and the state is kept.
-  Before downgrading, take stacks down with `compose down`: an older CLI no
-  longer finds their state. `compose down` of a stack that is not up still
-  does nothing, but now needs the daemon to say so. (#360)
+  the first compose command for its file; nothing has to be restarted. The
+  CLI then keeps the file in `~/.jerboa/compose` as a copy of the daemon's
+  project, brought up to date by every compose command, so that after a
+  downgrade the previous version still manages the stack, and what it does to
+  the stack is handed back to the daemon after the next upgrade. Upgrade the
+  CLI and the daemon together: a daemon older than the CLI is reported, and
+  the state is kept. `compose down` of a stack that is not up still does
+  nothing, but now needs the daemon to say so. (#360)
 
 - **`jerboad` refuses an ELF binary given as an image file**, from any
   client: Jerboa Desktop and other API clients now get the error `jerboa run`

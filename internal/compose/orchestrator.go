@@ -577,8 +577,10 @@ func (o *Orchestrator) replace(project, oldID, newID string) error {
 // Import takes over a project state a client kept. The state must pass
 // CheckState, and each VM it names that still exists must be the VM of the
 // service it is recorded for. Importing what the store already holds is a
-// no-op; importing anything else over an existing project is refused.
-func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProject, error) {
+// no-op. Importing anything else over an existing project is refused unless
+// replace is set: the client then knows the state to be newer than the
+// store's, as when an earlier CLI changed the stack after a downgrade.
+func (o *Orchestrator) Import(ctx context.Context, state State, replace bool) (api.ComposeProject, error) {
 	if err := CheckState(state); err != nil {
 		return api.ComposeProject{}, err
 	}
@@ -615,10 +617,12 @@ func (o *Orchestrator) Import(ctx context.Context, state State) (api.ComposeProj
 	existing, err := o.store.Get(state.Project)
 	switch {
 	case err == nil:
-		if !sameState(existing, state) {
+		if sameState(existing, state) {
+			return o.describe(ctx, existing), nil
+		}
+		if !replace {
 			return api.ComposeProject{}, fmt.Errorf("the daemon already keeps a different state for this project; take it down first")
 		}
-		return o.describe(ctx, existing), nil
 	case !errors.Is(err, os.ErrNotExist):
 		return api.ComposeProject{}, err
 	}

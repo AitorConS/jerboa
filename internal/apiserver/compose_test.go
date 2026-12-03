@@ -109,7 +109,7 @@ func TestComposeRPCsRefuseBadInput(t *testing.T) {
 			require.Empty(t, mgr.List())
 		})
 	}
-	_, err := c.ComposeImport(ctx, api.ComposeState{Project: "p", Services: map[string]string{}, CreatedVolumes: []string{"pgdata"}})
+	_, err := c.ComposeImport(ctx, api.ComposeState{Project: "p", Services: map[string]string{}, CreatedVolumes: []string{"pgdata"}}, false)
 	require.ErrorContains(t, err, "not one of this project's")
 }
 

@@ -113,13 +113,14 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
 - the daemon keeps every stack (`compose up` sends it the compose file; the
   daemon creates the volumes and networks, runs the services and records each
   step in `~/.jerboa/compose-projects/` of the user running `jerboad`). The CLI
-  keeps nothing, so any client (another shell, Jerboa Desktop, the CLI on the
+  keeps only a copy for the previous version (see
+  [Upgrading Existing Stacks](#upgrading-existing-stacks)), so any client (another shell, Jerboa Desktop, the CLI on the
   Windows side of a WSL daemon) sees and takes down the same stacks. A stack is
   identified by the canonical path of its compose file; `jerboa compose ls`
   lists them
 - a state file an earlier version kept on the client (`~/.jerboa/compose/<hash>.json`,
   or `.jerboa-compose-<hash>.json` next to the compose file) is handed to the
-  daemon by the first compose command run for that file, then removed (see
+  daemon by the first compose command run for that file (see
   [Upgrading Existing Stacks](#upgrading-existing-stacks)). It is handed over
   only if it is this project's: owned by you and writable by nobody else,
   recording this compose file, naming only networks and volumes with this
@@ -183,9 +184,13 @@ determine shutdown ordering.
 Before compose moved into the daemon, the CLI kept each stack's state on the
 machine it ran on. After upgrading both the CLI and `jerboad`, the first
 compose command for a compose file (`ps`, `up`, `down` or `logs`) hands that
-state to the daemon and removes the client's copy; nothing else changes and
-the stack's VMs keep running. A client copy is removed only once the daemon
-holds the state, so an interrupted hand-over is simply done again. A daemon
+state to the daemon; nothing else changes and the stack's VMs keep running. A
+state file next to the compose file is then removed. The file in
+`~/.jerboa/compose` stays, marked as a copy of the daemon's project, and every
+compose command brings it up to date (and removes it once the stack is down).
+The daemon's state is the one that counts: a marked copy is never handed over
+again. The file is marked only once the daemon holds the state, so an
+interrupted hand-over is simply done again. A daemon
 older than the CLI cannot take it: the command says to restart the daemon, and
 the state stays on the client. A stack whose compose file was deleted or no
 longer parses is handed over too, so `jerboa compose down <path>` with the
@@ -194,9 +199,16 @@ states for one stack (one in `~/.jerboa/compose`, one next to the compose
 file), nothing is handed over: the command names both files, and you remove
 the one that is not current.
 
-Downgrading after the hand-over: an older CLI no longer finds the state and
-reports nothing to take down. Take stacks down with `compose down` before
-downgrading.
+Downgrading after the hand-over: the previous version reads the copy in
+`~/.jerboa/compose` and still manages the stack (`ps`, `logs`, `down`, and `up`
+once it is down). When it writes the file it drops the mark, so after the next
+upgrade the first compose command hands that state to the daemon in place of
+the one the daemon kept from before. A stack the previous version took down
+leaves no file, so the daemon still remembers it after the upgrade: `compose
+ps` shows its services as `unknown` and `compose up` asks for a `compose down`
+first, which clears it. Versions before 0.60.0, which look for the
+state next to the compose file, no longer find it: take stacks down with
+`compose down` before downgrading that far.
 
 ### Stacks from before scoped names
 

@@ -17,7 +17,8 @@ import (
 // Compose projects are kept and run by the daemon (Compose.* RPCs): these
 // commands name a project by its compose file, send the file, and print
 // what the daemon did. State an earlier CLI kept on this machine is handed to
-// the daemon the first time a command meets it (compose_legacy.go).
+// the daemon the first time a command meets it, and a copy of the daemon's
+// project is kept where the previous release reads it (compose_legacy.go).
 
 func newComposeCmd(socketPath, outputFmt *string) *cobra.Command {
 	cmd := &cobra.Command{
@@ -91,6 +92,7 @@ func newComposeUpCmd(socketPath *string) *cobra.Command {
 				return errOldDaemon("compose up", err)
 			}
 			printComposeEvents(cmd.OutOrStdout(), cmd.ErrOrStderr(), res.Events)
+			syncClientCopy(cmd.Context(), client, cmd.ErrOrStderr(), composeFile)
 			if res.Error != "" {
 				return fmt.Errorf("compose up: %s (run 'jerboa compose down %s' to remove what was started)", res.Error, composeFile)
 			}
@@ -114,13 +116,16 @@ func newComposeDownCmd(socketPath *string) *cobra.Command {
 			defer func() { _ = client.Close() }()
 			res, err := client.ComposeDown(cmd.Context(), api.ComposeDownParams{Project: composeProject(args[0]), Force: force, Volumes: removeVolumes})
 			if api.IsNotFound(err) {
-				// Never brought up, or already down: nothing to do.
+				// Never brought up, or already down: nothing to do but drop
+				// a copy left of it.
+				warnClientCopy(cmd.ErrOrStderr(), removeClientCopy(args[0]))
 				return nil
 			}
 			if err != nil {
 				return errOldDaemon("compose down", err)
 			}
 			printComposeEvents(cmd.OutOrStdout(), cmd.ErrOrStderr(), res.Events)
+			syncClientCopy(cmd.Context(), client, cmd.ErrOrStderr(), args[0])
 			if res.Error != "" {
 				return fmt.Errorf("compose down: %s (what was left stays recorded; run down again)", res.Error)
 			}
@@ -133,7 +138,8 @@ func newComposeDownCmd(socketPath *string) *cobra.Command {
 }
 
 // composeGet connects to the daemon and asks it for a compose file's
-// project. The caller closes the client.
+// project, and brings the client's copy of it up to date. The caller closes
+// the client.
 func composeGet(cmd *cobra.Command, endpoint, composeFile, verb string) (*api.Client, api.ComposeProject, error) {
 	client, err := dialCompose(cmd.Context(), endpoint, composeFile)
 	if err != nil {
@@ -143,10 +149,12 @@ func composeGet(cmd *cobra.Command, endpoint, composeFile, verb string) (*api.Cl
 	if err != nil {
 		_ = client.Close()
 		if api.IsNotFound(err) {
+			warnClientCopy(cmd.ErrOrStderr(), removeClientCopy(composeFile))
 			return nil, api.ComposeProject{}, fmt.Errorf("%s: no compose project for %s (run 'jerboa compose up' first)", verb, composeFile)
 		}
 		return nil, api.ComposeProject{}, errOldDaemon(verb, err)
 	}
+	warnClientCopy(cmd.ErrOrStderr(), writeClientCopy(composeFile, p))
 	return client, p, nil
 }
 
