@@ -311,7 +311,7 @@ QEMU_NET+=	-device $(NETWORK)$(NETWORK_BUS_2),mac=7e:b8:7e:87:4b:ea,netdev=n1 -n
 QEMU_USERNET+=  -device $(NETWORK)$(NETWORK_BUS_2),netdev=n1 -netdev user,id=n1
 endif
 ifneq ($(ENABLE_BALLOON),)
-QEMU_BALLOON=   -device virtio-balloon-pci
+QEMU_BALLOON=   -device virtio-balloon-pci,free-page-reporting=on,vectors=5
 endif
 ifneq ($(ENABLE_QMP),)
 QEMU_QMP=	-qmp unix:$(ROOTDIR)/qmp-sock,server,nowait

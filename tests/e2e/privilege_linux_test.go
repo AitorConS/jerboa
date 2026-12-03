@@ -4,12 +4,17 @@ package e2e
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/AitorConS/jerboa/internal/dnsserver"
+	"github.com/AitorConS/jerboa/internal/netconst"
 )
 
 var netAdmin struct {
@@ -35,6 +40,24 @@ func netAdminErr() error {
 // needs.
 const grantNetAdmin = "give the runner service the capabilities (systemctl edit <runner service>: [Service] AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW, then restart it), " +
 	"or let the runner user use sudo without a password (scripts/run-e2e.sh then runs the tests under sudo): echo \"$USER ALL=(ALL) NOPASSWD: ALL\" | sudo tee /etc/sudoers.d/jerboa-e2e"
+
+// guestDNSAddr is the address every daemon of the suite serves guest DNS on.
+var guestDNSAddr = net.JoinHostPort(netconst.DNSAnycastIP, strconv.Itoa(netconst.DNSPort))
+
+// guestDNSHolders describes the processes that hold guestDNSAddr, which a
+// daemon then cannot bind: its guests resolve no names, and tests fail far
+// from the cause. Empty when it is free or cannot be told.
+func guestDNSHolders() []string {
+	hs, err := dnsserver.Holders(guestDNSAddr)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, len(hs))
+	for i, h := range hs {
+		out[i] = h.String()
+	}
+	return out
+}
 
 // requireGuestNetworking makes sure this process, and so the daemons it
 // starts, may create network devices: on Linux every guest network is a
