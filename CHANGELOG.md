@@ -41,14 +41,17 @@ Which versions exist, and where:
 ### Security
 
 - **The kernel takes nine fixes from upstream Nanos.** A guest program could
-  crash the kernel with a deep chain of symbolic links, and a file deleted
-  while its pages were being unmapped could be freed too early. Closing a
-  UDP socket while datagrams arrive is safer but can still crash a guest
-  with more than one vCPU; that race is not fixed yet. `PROT_NONE` memory is now really
-  inaccessible, `utime*()` and `setxattr()` fail with `EROFS` on a read-only
-  root, lwIP no longer zeroes a failed allocation, and on x86 the relocated
-  `.got` is read-only after boot. Images pick these up with the next kernel
-  toolset. (#363)
+  crash the kernel with a deep chain of symbolic links: a path now follows at
+  most 40 links in total, nested ones included, as on Linux (it was 9 in a
+  row, with no bound on nesting), and more fail with `ELOOP`. A file deleted
+  while its pages were being unmapped could be freed too early. `PROT_NONE`
+  memory is now really inaccessible, `utime*()` and `setxattr()` fail with
+  `EROFS` on a read-only root, lwIP no longer zeroes a failed allocation, and
+  on x86 the relocated `.got` is read-only after boot. Closing a UDP socket
+  now stops its receive callback first, but closing one while datagrams for
+  it arrive can still crash a guest with more than one vCPU: that race is not
+  fixed by this change. Images pick these up with the next kernel toolset.
+  (#363)
 
 ## [0.63.0] - 2026-11-22
 
