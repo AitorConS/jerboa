@@ -6,6 +6,7 @@
 #include <linux/stat.h>
 #include <poll.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -198,6 +199,46 @@ static void test_sym_links(void)
     rmdir("dir");
 }
 
+/* The link budget covers the whole resolution, including links met as intermediate path
+ * components: a deep chain must fail with ELOOP instead of exhausting the kernel stack. */
+static void test_sym_link_depth(void)
+{
+    char name[32], target[32];
+    struct stat s;
+    int i;
+
+    test_assert(mkdir("depth", 0755) == 0);
+    test_assert(close(open("depth/f", O_CREAT | O_WRONLY, 0644)) == 0);
+    test_assert(symlink("depth", "nest0") == 0);
+    for (i = 1; i <= 1000; i++) {
+        snprintf(name, sizeof(name), "nest%d", i);
+        snprintf(target, sizeof(target), "nest%d/.", i - 1);
+        test_assert(symlink(target, name) == 0);
+    }
+    test_assert(stat("nest20/f", &s) == 0);
+    test_assert((stat("nest1000/f", &s) == -1) && (errno == ELOOP));
+    for (i = 1; i <= 45; i++) {
+        snprintf(name, sizeof(name), "chain%d", i);
+        if (i == 1)
+            snprintf(target, sizeof(target), "depth/f");
+        else
+            snprintf(target, sizeof(target), "chain%d", i - 1);
+        test_assert(symlink(target, name) == 0);
+    }
+    test_assert(stat("chain40", &s) == 0);
+    test_assert((stat("chain41", &s) == -1) && (errno == ELOOP));
+    for (i = 0; i <= 1000; i++) {
+        snprintf(name, sizeof(name), "nest%d", i);
+        test_assert(unlink(name) == 0);
+    }
+    for (i = 1; i <= 45; i++) {
+        snprintf(name, sizeof(name), "chain%d", i);
+        test_assert(unlink(name) == 0);
+    }
+    test_assert(unlink("depth/f") == 0);
+    test_assert(rmdir("depth") == 0);
+}
+
 static void test_hard_links(void)
 {
     int fd;
@@ -254,5 +295,6 @@ static void test_hard_links(void)
 void test_links(int argc, char **argv)
 {
     test_sym_links();
+    test_sym_link_depth();
     test_hard_links();
 }
