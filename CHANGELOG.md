@@ -232,6 +232,12 @@ Which versions exist, and where:
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
+- **A program killed by a signal no longer crashes the kernel while the VM
+  shuts down.** When a signal's default action ended a program (for example
+  `SIGTERM`, `SIGUSR1` or `SIGPIPE` without a handler), a disk read finishing
+  during shutdown could stop the VM with `assertion !ctx->fault_handler
+  failed` instead of the signal's exit code, possibly before data was synced.
+  (#372)
 
 ### Security
 

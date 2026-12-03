@@ -8,6 +8,7 @@ import argparse
 import json
 from pathlib import Path
 import platform
+import re
 import subprocess
 
 
@@ -83,6 +84,8 @@ def main():
             raise SystemExit(f"FAIL: guest timed out; see {a.work / 'console.log'}")
     output = (a.work / "console.log").read_text(errors="replace")
     print(output, end="")
+    if re.search(r"^assertion .* failed at ", output, re.M):
+        raise SystemExit("FAIL: kernel assertion")
     if (result.returncode and not a.any_exit) or a.expect not in output:
         raise SystemExit(f"FAIL: exit={result.returncode}, required marker={a.expect!r}")
 

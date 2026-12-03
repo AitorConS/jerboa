@@ -237,6 +237,30 @@ with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 large contiguous writeback waves, which must be split into virtio requests no
 larger than the native VMM's 4 MiB request limit.
 
+## Signal exits
+
+`signal_exit.c` raises a signal whose default action ends the program, while
+eight threads keep reading a 192 MiB file that does not fit in the page cache:
+argument `abort` calls `abort()` (core dump action, exit code 6) and `term`
+raises `SIGUSR1` (terminate action, exit code 10). It also writes `/note`
+without fsync, which the shutdown sync must save. Run each mode in a fresh work
+directory with `--cpus 1 --memory 128` and the expected exit code as a root
+option, then boot the same disk again:
+
+```sh
+python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIRECRACKER" --program ./signal-exit --work /tmp/signal-abort --cpus 1 --memory 128 --option expected_exit_code:6 --expect 'RAISING SIGNAL 6' abort
+python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIRECRACKER" --program ./signal-exit --work /tmp/signal-abort --cpus 1 --memory 128 --reuse-disk --expect 'SIGNAL RESTART PASS'
+```
+
+`expected_exit_code` turns only that exit code into a clean VM exit, so on
+macOS any other code fails the first boot. Firecracker on Linux exits 0
+whatever the guest's code; there the assertion check and the reboot check
+catch a failure. `run.py` fails any run whose console shows a kernel
+assertion. With a single CPU, every read completion during shutdown runs
+on the CPU that handled the signal: a kernel that leaves the thread's fault
+handler installed there fails `term` with `assertion !ctx->fault_handler
+failed` on every run.
+
 ## Secondary volume startup
 
 Compile `volume_mount.c` as a static guest executable. Run with `--disk-size 64M
