@@ -297,3 +297,15 @@ makes the writer throttle sync during the workload.
 then deletes or truncates the filler and immediately writes the same amount
 again, eight times, without syncing: allocation must wait for released storage
 rather than fail (`REUSE ENOSPC PASS`).
+
+## Filesystem limits
+
+`fs_limits.c` takes a mode. `links` checks that symbolic links are followed at
+most 40 times while one path is resolved, nested links and the final link
+included, as on Linux: a deep chain of links used as intermediate components
+fails with `ELOOP` instead of overflowing the kernel stack (`FS LINKS PASS`).
+`readonly` needs a read-only root (`readonly_rootfs:t` in the manifest, for
+example `mkfs -t '(readonly_rootfs:t)'`) and checks that `utime*()` and
+`setxattr()` fail with `EROFS` and leave the file unchanged
+(`FS READONLY PASS`). `TestKernelFilesystemLimits` in `tests/e2e` compiles it
+and boots both modes under QEMU in CI.

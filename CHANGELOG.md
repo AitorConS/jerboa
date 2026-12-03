@@ -34,6 +34,10 @@ Which versions exist, and where:
   in `st_blocks`, for each MiB it was written in, even where only one block
   was. Files with fewer extents, appends and preallocated files are mapped
   as before.
+- **On Linux, `jerboad` names the process holding the guest DNS address**
+  when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
+  example a second `jerboad`). It then runs without guest DNS, as before:
+  stop that process and restart the daemon. (#373)
 
 ### Fixed
 
@@ -86,6 +90,24 @@ Which versions exist, and where:
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
+
+### Security
+
+- **Closing a UDP socket while datagrams for it arrive no longer crashes a
+  guest with more than one vCPU.** The kernel could use the socket after
+  freeing it; any program that closes UDP sockets that receive traffic,
+  such as a DNS client closing its socket after each query, could hit it,
+  and a remote sender could make it likelier. Images pick this up with the
+  next kernel toolset. (#365)
+- **The kernel takes nine fixes from upstream Nanos.** A guest program could
+  crash the kernel with a deep chain of symbolic links: a path now follows at
+  most 40 links in total, nested ones included, as on Linux (it was 9 in a
+  row, with no bound on nesting), and more fail with `ELOOP`. A file deleted
+  while its pages were being unmapped could be freed too early. `PROT_NONE`
+  memory is now really inaccessible, `utime*()` and `setxattr()` fail with
+  `EROFS` on a read-only root, lwIP no longer zeroes a failed allocation, and
+  on x86 the relocated `.got` is read-only after boot. Images pick these up
+  with the next kernel toolset. (#363)
 
 ## [0.63.0] - 2026-11-22
 

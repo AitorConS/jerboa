@@ -106,32 +106,36 @@ timestamp filesystem_get_mtime(filesystem fs, tuple t)
     return filesystem_get_time(fs, t, sym(mtime));
 }
 
-static inline void filesystem_set_time(filesystem fs, tuple t, symbol s,
+static inline int filesystem_set_time(filesystem fs, tuple t, symbol s,
         timestamp tim)
 {
+    if (fs->ro)
+        return -EROFS;
     timestamp cur_time = 0;
     value time_val = get(t, s);
     if (time_val) {
         u64_from_value(time_val, &cur_time);
     }
     if (tim != cur_time) {
+        value new_time_val = value_from_u64(tim);
+        if (new_time_val == INVALID_ADDRESS)
+            return -ENOMEM;
+        set(t, s, new_time_val);
         if (time_val) {
             deallocate_value(time_val);
         }
-        time_val = value_from_u64(tim);
-        assert(time_val);
-        set(t, s, time_val);
     }
+    return 0;
 }
 
-void filesystem_set_atime(filesystem fs, tuple t, timestamp tim)
+int filesystem_set_atime(filesystem fs, tuple t, timestamp tim)
 {
-    filesystem_set_time(fs, t, sym(atime), tim);
+    return filesystem_set_time(fs, t, sym(atime), tim);
 }
 
-void filesystem_set_mtime(filesystem fs, tuple t, timestamp tim)
+int filesystem_set_mtime(filesystem fs, tuple t, timestamp tim)
 {
-    filesystem_set_time(fs, t, sym(mtime), tim);
+    return filesystem_set_time(fs, t, sym(mtime), tim);
 }
 
 u64 filesystem_get_rdev(filesystem fs, tuple t)
@@ -1207,11 +1211,9 @@ static tuple lookup_follow(filesystem *fs, tuple t, string a, tuple *p)
  * is updated to point to the new filesystem.
  * The refcount of the filesystem returned via the 'fs' pointer is incremented. */
 // fused buffer wrap, split, and resolve
-int filesystem_resolve_sstring(filesystem *fs, tuple cwd, sstring f, tuple *entry,
-                    tuple *parent)
+static int filesystem_resolve_internal(filesystem *fs, tuple cwd, sstring f,
+                                       tuple *entry, tuple *parent, int *hops)
 {
-    assert(fs_path_helper.get_root_fs);
-
     tuple t;
     if (!sstring_is_empty(f) && (f.ptr[0] == '/')) {
         filesystem root_fs = fs_path_helper.get_root_fs();
@@ -1249,7 +1251,7 @@ int filesystem_resolve_sstring(filesystem *fs, tuple cwd, sstring f, tuple *entr
                     err = -ENOENT;
                     goto done;
                 }
-                err = filesystem_follow_links(fs, t, p, &t);
+                err = filesystem_follow_links(fs, t, p, hops, &t);
                 if (err) {
                     t = false;
                     goto done;
@@ -1287,15 +1289,25 @@ done:
     return (t ? 0 : err);
 }
 
+int filesystem_resolve_sstring(filesystem *fs, tuple cwd, sstring f, tuple *entry,
+                    tuple *parent)
+{
+    assert(fs_path_helper.get_root_fs);
+    int hops = 0;
+    return filesystem_resolve_internal(fs, cwd, f, entry, parent, &hops);
+}
+
 /* Same as filesystem_resolve_sstring(), but if the path resolves to a symbolic link, the link is
  * followed. */
 int filesystem_resolve_sstring_follow(filesystem *fs, tuple cwd, sstring f, tuple *entry,
         tuple *parent)
 {
+    assert(fs_path_helper.get_root_fs);
     tuple t, p;
-    int ret = filesystem_resolve_sstring(fs, cwd, f, &t, &p);
+    int hops = 0;
+    int ret = filesystem_resolve_internal(fs, cwd, f, &t, &p, &hops);
     if (!ret) {
-        ret = filesystem_follow_links(fs, t, p, &t);
+        ret = filesystem_follow_links(fs, t, p, &hops, &t);
     }
     if ((ret == 0) && entry) {
         *entry = t;
@@ -1306,9 +1318,11 @@ int filesystem_resolve_sstring_follow(filesystem *fs, tuple cwd, sstring f, tupl
     return ret;
 }
 
-#define SYMLINK_HOPS_MAX    8
+/* Most symbolic links followed while resolving one path, nested ones included (as Linux). */
+#define SYMLINK_HOPS_MAX    40
 
-int filesystem_follow_links(filesystem *fs, tuple link, tuple parent,
+/* 'hops' counts the links followed so far for the whole path being resolved. */
+int filesystem_follow_links(filesystem *fs, tuple link, tuple parent, int *hops,
                             tuple *target)
 {
     if (!is_symlink(link)) {
@@ -1316,24 +1330,21 @@ int filesystem_follow_links(filesystem *fs, tuple link, tuple parent,
     }
 
     tuple target_t;
-    int hop_count = 0;
     while (true) {
         buffer target_b = linktarget(link);
         if (!target_b) {
             *target = link;
             return 0;
         }
+        if (*hops >= SYMLINK_HOPS_MAX)
+            return -ELOOP;
+        (*hops)++;
         filesystem prev = *fs;
-        int ret = filesystem_resolve_sstring(fs, parent, buffer_to_sstring(target_b), &target_t,
-                &parent);
+        int ret = filesystem_resolve_internal(fs, parent, buffer_to_sstring(target_b),
+                                              &target_t, &parent, hops);
         filesystem_release(prev);
         if (ret) {
             return ret;
-        }
-        if (is_symlink(target_t)) {
-            if (hop_count++ == SYMLINK_HOPS_MAX) {
-                return -ELOOP;
-            }
         }
         link = target_t;
     }
