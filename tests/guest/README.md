@@ -211,7 +211,9 @@ writes' completions hangs in that sync instead). With the 1 MiB windows of
 `sparse_window.c` covers the edge cases of the 1 MiB windows: writes that
 span a window boundary, that sit right before or after an existing extent,
 that reach the partial last block, and a truncate into the middle of a window
-followed by an extension. Every byte is compared with a model of the file.
+followed by an extension. Every byte is compared with a model of the file,
+and the file must take more than 16 MiB of storage, which only the windows
+allocate: a kernel that maps these writes exactly fails.
 Run it with `--memory 512 --disk-size 1G` and expect `SPARSE WINDOW PASS`,
 then `SPARSE WINDOW RESTART PASS` with `--reuse-disk`.
 

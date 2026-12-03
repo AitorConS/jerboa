@@ -9,7 +9,10 @@
  * a truncate into the middle of a window followed by an extension and writes
  * on both sides of the cut, and scattered writes into the regrown range.
  * Every byte is compared with a model of the file: written data, zeros
- * elsewhere. The program exits without syncing; boot the same disk again for
+ * elsewhere. The file must also take more than 16 MiB of storage: the
+ * windows allocate whole MiBs (about 29 MiB here), while exact mapping of
+ * the same writes takes about 5 MiB, so a kernel that stopped mapping
+ * windows fails. The program exits without syncing; boot the same disk again for
  * the same check after the shutdown sync (SPARSE WINDOW RESTART PASS). */
 #include <assert.h>
 #include <errno.h>
@@ -17,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define B 4096L
@@ -79,6 +83,12 @@ static void run(void)
 static void check(int f)
 {
     static unsigned char b[MIB];
+    struct stat st;
+    assert(fstat(f, &st) == 0);
+    if (st.st_blocks * 512L <= 16 * MIB) {
+        fprintf(stderr, "file takes %ld KiB: no windows mapped\n", (long)st.st_blocks / 2);
+        exit(1);
+    }
     assert(lseek(f, 0, SEEK_END) == LEN);
     for (long off = 0; off < LEN; off += MIB) {
         long n = LEN - off < MIB ? LEN - off : MIB;
