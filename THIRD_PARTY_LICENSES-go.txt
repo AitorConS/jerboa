@@ -9,7 +9,9 @@ Builds: jerboa linux/amd64, jerboad linux/amd64, jerboa linux/arm64, jerboad lin
 
 Modules (path, version; license; builds that link it):
 
-github.com/ProtonMail/go-crypto v1.4.1
+filippo.io/edwards25519 v1.2.0
+    BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
+github.com/ProtonMail/go-crypto v1.5.2
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -33,25 +35,25 @@ github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7
     BSD-2-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/dustin/go-humanize v1.1.0
     MIT; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
-github.com/go-jose/go-jose/v4 v4.1.6
+github.com/go-jose/go-jose/v4 v4.1.9
     Apache-2.0, BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-logr/logr v1.4.4
     Apache-2.0; all builds
 github.com/go-logr/stdr v1.2.2
     Apache-2.0; all builds
-github.com/go-openapi/analysis v1.0.0
+github.com/go-openapi/analysis v1.0.1
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-openapi/errors v0.22.9
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/go-openapi/jsonpointer v1.0.1
+github.com/go-openapi/jsonpointer v1.0.2
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/go-openapi/jsonreference v1.0.2
+github.com/go-openapi/jsonreference v1.0.3
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-openapi/loads v0.25.3
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/go-openapi/runtime v0.33.3
+github.com/go-openapi/runtime v0.33.4
     Apache-2.0, MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/go-openapi/runtime/server-middleware v0.33.3
+github.com/go-openapi/runtime/server-middleware v0.33.4
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-openapi/spec v1.0.1
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -75,7 +77,7 @@ github.com/go-openapi/swag/typeutils v0.29.2
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-openapi/swag/yamlutils v0.29.2
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/go-openapi/validate v1.0.0
+github.com/go-openapi/validate v1.0.1
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/go-viper/mapstructure/v2 v2.5.0
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -89,7 +91,7 @@ github.com/google/gopacket v1.1.19
     BSD-3-Clause; jerboad darwin/arm64
 github.com/google/uuid v1.6.0
     BSD-3-Clause; all builds
-github.com/grpc-ecosystem/grpc-gateway/v2 v2.32.0
+github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0
     BSD-3-Clause; all builds
 github.com/in-toto/attestation v1.2.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -99,7 +101,7 @@ github.com/inconshreveable/mousetrap v1.1.0
     Apache-2.0; jerboa windows/amd64
 github.com/jedisct1/go-minisign v0.0.0-20211028175153-1c139d1cc84b
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/klauspost/compress v1.20.4
+github.com/klauspost/compress v1.20.5
     Apache-2.0 AND MIT AND BSD-3-Clause, BSD-3-Clause, MIT; all builds
 github.com/mattn/go-isatty v0.0.24
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64, jerboad darwin/arm64
@@ -121,7 +123,7 @@ github.com/prometheus/client_golang v1.25.0
     Apache-2.0, BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/prometheus/client_model v0.6.3
     Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
-github.com/prometheus/common v0.72.0
+github.com/prometheus/common v0.72.1
     Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/prometheus/procfs v0.22.0
     Apache-2.0; jerboad linux/amd64, jerboad linux/arm64
@@ -133,15 +135,15 @@ github.com/secure-systems-lab/go-securesystemslib v0.11.1
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/shibumi/go-pathspec v1.3.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/sigstore/protobuf-specs v0.5.2
+github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/sigstore/rekor v1.5.5
+github.com/sigstore/rekor v1.6.1
     Apache-2.0, BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/sigstore/rekor-tiles/v2 v2.4.0
+github.com/sigstore/rekor-tiles/v2 v2.4.2
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/sigstore/sigstore v1.11.1
+github.com/sigstore/sigstore v1.11.4
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-github.com/sigstore/sigstore-go v1.4.0
+github.com/sigstore/sigstore-go v1.4.1
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/sigstore/timestamp-authority/v2 v2.2.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -149,7 +151,7 @@ github.com/sirupsen/logrus v1.10.2
     MIT; jerboad darwin/arm64
 github.com/spf13/cobra v1.10.2
     Apache-2.0; all builds
-github.com/spf13/pflag v1.0.10
+github.com/spf13/pflag v1.1.0
     BSD-3-Clause; all builds
 github.com/theupdateframework/go-tuf v0.7.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -181,13 +183,13 @@ go.opentelemetry.io/proto/otlp v1.11.0
     Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 go.yaml.in/yaml/v3 v3.0.5
     Apache-2.0 AND MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-golang.org/x/crypto v0.58.0
+golang.org/x/crypto v0.59.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e
     BSD-3-Clause; jerboad darwin/arm64
-golang.org/x/mod v0.42.0
+golang.org/x/mod v0.43.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-golang.org/x/net v0.62.0
+golang.org/x/net v0.63.0
     BSD-3-Clause; all builds
 golang.org/x/oauth2 v0.37.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -195,22 +197,22 @@ golang.org/x/sync v0.25.0
     BSD-3-Clause; all builds
 golang.org/x/sys v0.50.0
     BSD-3-Clause; all builds
-golang.org/x/term v0.47.0
+golang.org/x/term v0.48.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-golang.org/x/text v0.43.0
+golang.org/x/text v0.44.0
     BSD-3-Clause; all builds
 golang.org/x/time v0.16.0
     BSD-3-Clause; jerboad darwin/arm64
-google.golang.org/genproto/googleapis/api v0.0.0-20261012220534-4341edf3f941
+google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e
     Apache-2.0; all builds
-google.golang.org/genproto/googleapis/rpc v0.0.0-20261005182115-fad411399dd8
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b
     Apache-2.0; all builds
 google.golang.org/grpc v1.85.0
     Apache-2.0; all builds
 google.golang.org/protobuf v1.36.12
     BSD-3-Clause; all builds
 gopkg.in/yaml.v3 v3.0.1
-    Apache-2.0 AND MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
+    Apache-2.0 AND MIT; all builds
 gvisor.dev/gvisor v0.0.0-20260413194555-9680d69bf798
     Apache-2.0 AND MIT AND BSD-3-Clause; jerboad darwin/arm64
 k8s.io/klog/v2 v2.140.0
@@ -221,7 +223,7 @@ modernc.org/mathutil v1.7.1
     BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 modernc.org/memory v1.12.1
     BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
-modernc.org/sqlite v1.62.0
+modernc.org/sqlite v1.63.0
     Apache-2.0 AND MIT AND BSD-3-Clause AND MPL-2.0 AND public-domain, BSD-3-Clause, MIT, public-domain; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 
 ================================================================================
@@ -256,9 +258,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/ProtonMail/go-crypto@v1.4.1/LICENSE (BSD-3-Clause)
-github.com/sigstore/rekor@v1.5.5/internal/pgpv3/adapted/LICENSE (BSD-3-Clause)
-github.com/sigstore/rekor@v1.5.5/internal/pgpv3/upstream/LICENSE (BSD-3-Clause)
+filippo.io/edwards25519@v1.2.0/LICENSE (BSD-3-Clause)
+github.com/ProtonMail/go-crypto@v1.5.2/LICENSE (BSD-3-Clause)
+github.com/sigstore/rekor@v1.6.1/internal/pgpv3/adapted/LICENSE (BSD-3-Clause)
+github.com/sigstore/rekor@v1.6.1/internal/pgpv3/upstream/LICENSE (BSD-3-Clause)
 modernc.org/memory@v1.12.1/LICENSE-GO (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2009 The Go Authors. All rights reserved.
@@ -290,16 +293,16 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/ProtonMail/go-crypto@v1.4.1/PATENTS (notice)
-github.com/sigstore/rekor@v1.5.5/internal/pgpv3/upstream/PATENTS (notice)
-golang.org/x/crypto@v0.58.0/PATENTS (notice)
+github.com/ProtonMail/go-crypto@v1.5.2/PATENTS (notice)
+github.com/sigstore/rekor@v1.6.1/internal/pgpv3/upstream/PATENTS (notice)
+golang.org/x/crypto@v0.59.0/PATENTS (notice)
 golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e/PATENTS (notice)
-golang.org/x/mod@v0.42.0/PATENTS (notice)
-golang.org/x/net@v0.62.0/PATENTS (notice)
+golang.org/x/mod@v0.43.0/PATENTS (notice)
+golang.org/x/net@v0.63.0/PATENTS (notice)
 golang.org/x/sync@v0.25.0/PATENTS (notice)
 golang.org/x/sys@v0.50.0/PATENTS (notice)
-golang.org/x/term@v0.47.0/PATENTS (notice)
-golang.org/x/text@v0.43.0/PATENTS (notice)
+golang.org/x/term@v0.48.0/PATENTS (notice)
+golang.org/x/text@v0.44.0/PATENTS (notice)
 golang.org/x/time@v0.16.0/PATENTS (notice)
 google.golang.org/protobuf@v1.36.12/PATENTS (notice)
 ================================================================================
@@ -401,7 +404,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 github.com/cespare/xxhash/v2@v2.3.0/LICENSE.txt (MIT)
-github.com/klauspost/compress@v1.20.4/zstd/internal/xxhash/LICENSE.txt (MIT)
+github.com/klauspost/compress@v1.20.5/zstd/internal/xxhash/LICENSE.txt (MIT)
 ================================================================================
 Copyright (c) 2016 Caleb Spare
 
@@ -489,15 +492,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 github.com/containers/gvisor-tap-vsock@v0.9.0/LICENSE (Apache-2.0)
-github.com/go-jose/go-jose/v4@v4.1.6/LICENSE (Apache-2.0)
+github.com/go-jose/go-jose/v4@v4.1.9/LICENSE (Apache-2.0)
 github.com/go-logr/stdr@v1.2.2/LICENSE (Apache-2.0)
-github.com/go-openapi/analysis@v1.0.0/LICENSE (Apache-2.0)
+github.com/go-openapi/analysis@v1.0.1/LICENSE (Apache-2.0)
 github.com/go-openapi/errors@v0.22.9/LICENSE (Apache-2.0)
-github.com/go-openapi/jsonpointer@v1.0.1/LICENSE (Apache-2.0)
-github.com/go-openapi/jsonreference@v1.0.2/LICENSE (Apache-2.0)
+github.com/go-openapi/jsonpointer@v1.0.2/LICENSE (Apache-2.0)
+github.com/go-openapi/jsonreference@v1.0.3/LICENSE (Apache-2.0)
 github.com/go-openapi/loads@v0.25.3/LICENSE (Apache-2.0)
-github.com/go-openapi/runtime/server-middleware@v0.33.3/LICENSE (Apache-2.0)
-github.com/go-openapi/runtime@v0.33.3/LICENSE (Apache-2.0)
+github.com/go-openapi/runtime/server-middleware@v0.33.4/LICENSE (Apache-2.0)
+github.com/go-openapi/runtime@v0.33.4/LICENSE (Apache-2.0)
 github.com/go-openapi/spec@v1.0.1/LICENSE (Apache-2.0)
 github.com/go-openapi/strfmt@v0.27.4/LICENSE (Apache-2.0)
 github.com/go-openapi/swag/conv@v0.29.2/LICENSE (Apache-2.0)
@@ -509,28 +512,28 @@ github.com/go-openapi/swag/pools@v0.29.2/LICENSE (Apache-2.0)
 github.com/go-openapi/swag/stringutils@v0.29.2/LICENSE (Apache-2.0)
 github.com/go-openapi/swag/typeutils@v0.29.2/LICENSE (Apache-2.0)
 github.com/go-openapi/swag/yamlutils@v0.29.2/LICENSE (Apache-2.0)
-github.com/go-openapi/validate@v1.0.0/LICENSE (Apache-2.0)
+github.com/go-openapi/validate@v1.0.1/LICENSE (Apache-2.0)
 github.com/google/btree@v1.1.3/LICENSE (Apache-2.0)
 github.com/google/certificate-transparency-go@v1.4.0/LICENSE (Apache-2.0)
 github.com/google/go-containerregistry@v0.22.1/LICENSE (Apache-2.0)
 github.com/oklog/ulid/v2@v2.1.2/LICENSE (Apache-2.0)
 github.com/prometheus/client_golang@v1.25.0/LICENSE (Apache-2.0)
 github.com/prometheus/client_model@v0.6.3/LICENSE (Apache-2.0)
-github.com/prometheus/common@v0.72.0/LICENSE (Apache-2.0)
+github.com/prometheus/common@v0.72.1/LICENSE (Apache-2.0)
 github.com/prometheus/procfs@v0.22.0/LICENSE (Apache-2.0)
 github.com/sassoftware/relic/v8@v8.2.0/LICENSE (Apache-2.0)
-github.com/sigstore/protobuf-specs@v0.5.2/LICENSE (Apache-2.0)
-github.com/sigstore/rekor-tiles/v2@v2.4.0/LICENSE (Apache-2.0)
-github.com/sigstore/rekor@v1.5.5/LICENSE (Apache-2.0)
-github.com/sigstore/sigstore-go@v1.4.0/LICENSE (Apache-2.0)
-github.com/sigstore/sigstore@v1.11.1/LICENSE (Apache-2.0)
+github.com/sigstore/protobuf-specs@v0.5.3-0.20261112181914-a84bc5ff572a/LICENSE (Apache-2.0)
+github.com/sigstore/rekor-tiles/v2@v2.4.2/LICENSE (Apache-2.0)
+github.com/sigstore/rekor@v1.6.1/LICENSE (Apache-2.0)
+github.com/sigstore/sigstore-go@v1.4.1/LICENSE (Apache-2.0)
+github.com/sigstore/sigstore@v1.11.4/LICENSE (Apache-2.0)
 github.com/sigstore/timestamp-authority/v2@v2.2.0/LICENSE (Apache-2.0)
 github.com/transparency-dev/formats@v0.1.1/LICENSE (Apache-2.0)
 github.com/transparency-dev/merkle@v0.0.2/LICENSE (Apache-2.0)
 go.opentelemetry.io/auto/sdk@v1.2.1/LICENSE (Apache-2.0)
 go.opentelemetry.io/proto/otlp@v1.11.0/LICENSE (Apache-2.0)
-google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941/LICENSE (Apache-2.0)
-google.golang.org/genproto/googleapis/rpc@v0.0.0-20261005182115-fad411399dd8/LICENSE (Apache-2.0)
+google.golang.org/genproto/googleapis/api@v0.0.0-20261026165753-2ffab32bce7e/LICENSE (Apache-2.0)
+google.golang.org/genproto/googleapis/rpc@v0.0.0-20261019180522-ce908d29299b/LICENSE (Apache-2.0)
 google.golang.org/grpc@v1.85.0/LICENSE (Apache-2.0)
 ================================================================================
 Apache License
@@ -1048,7 +1051,7 @@ SOFTWARE.
 <http://www.opensource.org/licenses/mit-license.php>
 
 ================================================================================
-github.com/go-jose/go-jose/v4@v4.1.6/json/LICENSE (BSD-3-Clause)
+github.com/go-jose/go-jose/v4@v4.1.9/json/LICENSE (BSD-3-Clause)
 github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -1080,7 +1083,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/go-openapi/jsonpointer@v1.0.1/NOTICE (notice)
+github.com/go-openapi/jsonpointer@v1.0.2/NOTICE (notice)
 ================================================================================
 Copyright 2015-2025 go-swagger maintainers
 
@@ -1123,7 +1126,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-github.com/go-openapi/jsonreference@v1.0.2/NOTICE (notice)
+github.com/go-openapi/jsonreference@v1.0.3/NOTICE (notice)
 ================================================================================
 Copyright 2015-2025 go-swagger maintainers
 
@@ -1166,7 +1169,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-github.com/go-openapi/runtime@v0.33.3/NOTICE (notice)
+github.com/go-openapi/runtime@v0.33.4/NOTICE (notice)
 ================================================================================
 Copyright 2015-2025 go-swagger maintainers
 
@@ -1215,7 +1218,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-github.com/go-openapi/runtime@v0.33.3/middleware/denco/LICENSE (MIT)
+github.com/go-openapi/runtime@v0.33.4/middleware/denco/LICENSE (MIT)
 ================================================================================
 Copyright (c) 2014 Naoya Inada <naoina@kuune.org>
 
@@ -1326,7 +1329,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0/LICENSE (BSD-3-Clause)
+github.com/grpc-ecosystem/grpc-gateway/v2@v2.33.0/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2015, Gengo, Inc.
 All rights reserved.
@@ -1621,7 +1624,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/klauspost/compress@v1.20.4/LICENSE (Apache-2.0 AND MIT AND BSD-3-Clause)
+github.com/klauspost/compress@v1.20.5/LICENSE (Apache-2.0 AND MIT AND BSD-3-Clause)
 ================================================================================
 Copyright (c) 2012 The Go Authors. All rights reserved.
 Copyright (c) 2019 Klaus Post. All rights reserved.
@@ -1929,7 +1932,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/klauspost/compress@v1.20.4/internal/snapref/LICENSE (BSD-3-Clause)
+github.com/klauspost/compress@v1.20.5/internal/snapref/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.
 
@@ -2370,7 +2373,7 @@ This product includes software developed at
 SoundCloud Ltd. (http://soundcloud.com/).
 
 ================================================================================
-github.com/prometheus/common@v0.72.0/NOTICE (notice)
+github.com/prometheus/common@v0.72.1/NOTICE (notice)
 ================================================================================
 Common libraries shared by Prometheus Go components.
 Copyright 2015 The Prometheus Authors
@@ -2415,7 +2418,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/sigstore/protobuf-specs@v0.5.2/COPYRIGHT.txt (Apache-2.0)
+github.com/sigstore/protobuf-specs@v0.5.3-0.20261112181914-a84bc5ff572a/COPYRIGHT.txt (Apache-2.0)
 github.com/sigstore/timestamp-authority/v2@v2.2.0/COPYRIGHT.txt (Apache-2.0)
 ================================================================================
 Copyright 2022 The Sigstore Authors.
@@ -2433,7 +2436,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-github.com/sigstore/rekor-tiles/v2@v2.4.0/COPYRIGHT.txt (Apache-2.0)
+github.com/sigstore/rekor-tiles/v2@v2.4.2/COPYRIGHT.txt (Apache-2.0)
 ================================================================================
 Copyright 2025 The Sigstore Authors.
 
@@ -2450,8 +2453,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-github.com/sigstore/rekor@v1.5.5/COPYRIGHT.txt (Apache-2.0)
-github.com/sigstore/sigstore@v1.11.1/COPYRIGHT.txt (Apache-2.0)
+github.com/sigstore/rekor@v1.6.1/COPYRIGHT.txt (Apache-2.0)
+github.com/sigstore/sigstore@v1.11.4/COPYRIGHT.txt (Apache-2.0)
 ================================================================================
 Copyright 2021 The Sigstore Authors.
 
@@ -2468,7 +2471,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-github.com/sigstore/sigstore-go@v1.4.0/COPYRIGHT.txt (Apache-2.0)
+github.com/sigstore/sigstore-go@v1.4.1/COPYRIGHT.txt (Apache-2.0)
 ================================================================================
 Copyright 2023 The Sigstore Authors.
 
@@ -2688,7 +2691,7 @@ Apache License
       of your accepting any such warranty or additional liability.
 
 ================================================================================
-github.com/spf13/pflag@v1.0.10/LICENSE (BSD-3-Clause)
+github.com/spf13/pflag@v1.1.0/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2012 Alex Ogier. All rights reserved.
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -3307,15 +3310,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-golang.org/x/crypto@v0.58.0/LICENSE (BSD-3-Clause)
+golang.org/x/crypto@v0.59.0/LICENSE (BSD-3-Clause)
 golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e/LICENSE (BSD-3-Clause)
-golang.org/x/mod@v0.42.0/LICENSE (BSD-3-Clause)
-golang.org/x/net@v0.62.0/LICENSE (BSD-3-Clause)
+golang.org/x/mod@v0.43.0/LICENSE (BSD-3-Clause)
+golang.org/x/net@v0.63.0/LICENSE (BSD-3-Clause)
 golang.org/x/oauth2@v0.37.0/LICENSE (BSD-3-Clause)
 golang.org/x/sync@v0.25.0/LICENSE (BSD-3-Clause)
 golang.org/x/sys@v0.50.0/LICENSE (BSD-3-Clause)
-golang.org/x/term@v0.47.0/LICENSE (BSD-3-Clause)
-golang.org/x/text@v0.43.0/LICENSE (BSD-3-Clause)
+golang.org/x/term@v0.48.0/LICENSE (BSD-3-Clause)
+golang.org/x/text@v0.44.0/LICENSE (BSD-3-Clause)
 golang.org/x/time@v0.16.0/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright 2009 The Go Authors.
@@ -4277,7 +4280,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-modernc.org/sqlite@v1.62.0/LICENSE (BSD-3-Clause)
+modernc.org/sqlite@v1.63.0/LICENSE (BSD-3-Clause)
 ================================================================================
 Copyright (c) 2017 The Sqlite Authors. All rights reserved.
 
@@ -4307,7 +4310,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-modernc.org/sqlite@v1.62.0/LICENSE-3RD-PARTY.md (Apache-2.0 AND MIT AND BSD-3-Clause AND MPL-2.0 AND public-domain)
+modernc.org/sqlite@v1.63.0/LICENSE-3RD-PARTY.md (Apache-2.0 AND MIT AND BSD-3-Clause AND MPL-2.0 AND public-domain)
 ================================================================================
 # Third-Party Licenses
 
@@ -5925,7 +5928,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ---
 
 ================================================================================
-modernc.org/sqlite@v1.62.0/LICENSE-SQLITE (public-domain)
+modernc.org/sqlite@v1.63.0/LICENSE-SQLITE (public-domain)
 ================================================================================
 SQLite Is Public Domain
 
@@ -5954,7 +5957,7 @@ public domain dedications on file. So the SQLite code base is clean and is
 uncontaminated with licensed code from other projects.
 
 ================================================================================
-modernc.org/sqlite@v1.62.0/LICENSE-SQLITE_VEC (MIT)
+modernc.org/sqlite@v1.63.0/LICENSE-SQLITE_VEC (MIT)
 ================================================================================
 MIT License
 
