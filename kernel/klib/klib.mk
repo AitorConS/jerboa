@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 KLIB_DIR= $(ROOTDIR)/klib
 
 MBEDTLS_DIR=	$(VENDORDIR)/mbedtls

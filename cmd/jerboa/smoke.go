@@ -106,3 +106,21 @@ func indentLines(s string) string {
 	}
 	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
 }
+
+// removeWhenStopped removes a VM, retrying briefly while a graceful stop is still
+// completing. `client.Stop` can return while the VM is transitioning through
+// "stopping" (the monitor flips it to "stopped" once the process exits), so an
+// immediate Remove races with that and fails "must be stopped first".
+func removeWhenStopped(ctx context.Context, client *api.Client, id string) error {
+	var err error
+	for i := 0; i < 25; i++ {
+		if err = client.Remove(ctx, id); err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "must be stopped first") {
+			return fmt.Errorf("remove %s: %w", id, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("remove %s: %w", id, err)
+}

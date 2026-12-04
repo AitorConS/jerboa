@@ -29,6 +29,7 @@ PROGRAMS= \
 	nullpage \
 	paging \
 	pipe \
+	readonly \
 	readv \
 	sandbox \
 	sendfile \
@@ -176,6 +177,11 @@ SRCS-pipe= \
 
 LDFLAGS-pipe=		-static
 LIBS-pipe=		-lm -lpthread
+
+SRCS-readonly= \
+	$(CURDIR)/readonly.c \
+	$(SRCDIR)/unix_process/ssp.c
+LDFLAGS-readonly=	-static
 
 SRCS-sendfile=		$(CURDIR)/sendfile.c
 LDFLAGS-sendfile=	-static

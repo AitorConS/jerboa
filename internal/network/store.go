@@ -8,15 +8,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/durable"
+	"github.com/AitorConS/jerboa/internal/netconst"
 
 	"github.com/AitorConS/jerboa/internal/naming"
 )
@@ -99,14 +102,61 @@ func NewStore(dir string) (*Store, error) {
 }
 
 func (s *Store) Create(name, subnet, driver string) (*Network, error) {
-	if err := naming.ValidateResourceName("network", name); err != nil {
+	if err := validateNewNetworkName(name); err != nil {
 		return nil, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.gen.Add(1)
+	return s.createLocked(name, subnet, driver)
+}
 
+// Ensure returns the network called name, creating it with a subnet the
+// store chooses when it does not exist yet; created reports which. The check
+// and the creation are one step under the store's lock, so callers racing to
+// ensure the same network all get it and exactly one creates it. A network
+// whose metadata cannot be read is reported, not replaced: it may still have
+// VMs and leases, and only the operator can decide to remove it.
+func (s *Store) Ensure(name, driver string) (n *Network, created bool, err error) {
+	if err := validateNewNetworkName(name); err != nil {
+		return nil, false, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	n, err = s.readMeta(name)
+	if err == nil {
+		return n, false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, false, err
+	}
+	defer s.gen.Add(1)
+	n, err = s.createLocked(name, "", driver)
+	if err != nil {
+		return nil, false, err
+	}
+	return n, true, nil
+}
+
+// validateNewNetworkName checks the name of a network about to be created:
+// a valid resource name that is not "none", which a run takes to mean no
+// network at all (netconst.NoNetwork). A network with that name made by an
+// earlier version keeps working with every other command.
+func validateNewNetworkName(name string) error {
+	if err := naming.ValidateResourceName("network", name); err != nil {
+		return err
+	}
+	if strings.EqualFold(name, netconst.NoNetwork) {
+		return fmt.Errorf("network name %q is reserved: 'jerboa run --network %s' runs a VM without a network", name, netconst.NoNetwork)
+	}
+	return nil
+}
+
+// createLocked is Create with s.mu held.
+func (s *Store) createLocked(name, subnet, driver string) (*Network, error) {
 	dir, err := s.networkDir(name)
 	if err != nil {
 		return nil, err

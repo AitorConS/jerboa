@@ -541,6 +541,7 @@ func (m *QEMUManager) buildCmd(ctx context.Context, cfg Config, qmpAddr string) 
 	args = append(args, buildNetworkCfgArgs(cfg)...)
 	args = append(args, buildVolumeArgs(cfg)...)
 	args = append(args, buildMountArgs(cfg.Volumes)...)
+	args = append(args, qemuBalloonArgs(m.qemuBin)...)
 	if qmpAddr != "" {
 		// qmpAddr already carries its scheme ("unix:<path>" or "tcp:host:port").
 		args = append(args, "-qmp", qmpAddr+",server,nowait")

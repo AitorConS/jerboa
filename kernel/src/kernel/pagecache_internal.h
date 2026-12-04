@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef struct pagelist {
     struct list l;
     struct list eligible; /* same relative order as l, only pages with !evicted */

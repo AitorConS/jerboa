@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <lwip/init.h>
 #include <lwip/debug.h>
 #include <lwip/stats.h>

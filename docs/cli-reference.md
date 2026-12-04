@@ -61,7 +61,8 @@ origin. Manifests from it must still carry the release signature.
 
 ### `jerboa snapshot`
 
-Local macOS Spark snapshots on named networks:
+In-place snapshots of VMs on named networks, with Firecracker on Linux and
+Spark on macOS:
 
 ```sh
 jerboa snapshot create <vm> <name>
@@ -73,9 +74,10 @@ jerboa snapshot rm <name>
 
 Creation pauses and resumes a running VM. Restore requires the same VM to be
 stopped and resumes its captured memory and ephemeral root disk in place.
-VMs with volumes and the default slirp network are rejected. Existing TCP
-connections do not survive; snapshots are not portable backups. See
-[macOS snapshots]({% link macos-snapshots.md %}) for quotas, compatibility and recovery.
+VMs with volumes or without a named network are rejected. Existing TCP
+connections do not survive; snapshots are not portable backups and restore
+only on the host, VMM version and CPU they were taken on. See
+[VM snapshots]({% link snapshots.md %}) for quotas, compatibility and recovery.
 
 ### `jerboa run <image>`
 
@@ -107,7 +109,7 @@ Key flags:
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
 | `-d, --detach` | Detached mode, default `true` |
-| `--network` | Managed network name |
+| `--network` | Managed network name, or `none` for no network (Linux and Windows): image ports are then not published, with a notice. On Linux and Windows, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
 | `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
 | `--restart` | `never`, `on-failure`, `always[:max-retries]` |
@@ -129,12 +131,14 @@ Notes:
   through attach. On Spark, a nonzero guest exit is signaled through
   pvpanic and currently surfaces as a generic error (CLI status 1), not the
   guest's exact exit code.
-- Port publishing requires `--network` on Linux and Windows. On macOS, `-p` works without it.
+- On Linux and Windows, a published port reaches the VM through a managed
+  network: without `--network`, the VM joins the
+  [`default` network](#the-default-network). On macOS each VM has its own
+  userspace network, so `-p` needs no `--network` there.
 - Every VM on a managed network gets a guest IP: `--ip` pins it, otherwise the daemon's IPAM allocates the next free address from the network's subnet.
 - On Linux, how published ports reach the guest depends on `jerboad --port-publish`;
-  see [Published ports on Linux](#published-ports-on-linux). TCP always works;
-  UDP needs kernel NAT (the default where nftables is available). macOS forwards
-  both.
+  see [Published ports on Linux](#published-ports-on-linux). TCP and UDP work
+  in every mode. macOS forwards both.
 - On Windows the published port lives inside the `jerboa` WSL2 distro. With
   WSL2's default NAT networking it is reachable at the distro IP (the host from
   `jerboa daemon status`), not at `localhost` on the Windows host — set
@@ -172,7 +176,10 @@ Return full VM detail as JSON.
 
 ### `jerboa stats <id>`
 
-Show runtime stats.
+Show runtime stats. On Linux the memory figure is the resident memory of the
+VM's hypervisor process on the host. With memory reclaim (on by default, see
+`jerboad --memory-reclaim`) it goes down a few seconds after the program frees
+memory. Without it, it stays at the most the VM has used.
 
 Flags:
 
@@ -288,7 +295,7 @@ default):
 |---|---|
 | `memory` | Default VM memory (e.g. `512M`); applied unless `--memory` is given |
 | `cpus` | Default vCPU count; applied unless `--cpus` is given |
-| `ports` | `host:guest` publish maps; applied when the VM joins a network (`--network`) and no `-p` is given |
+| `ports` | `host:guest` publish maps; applied when no `-p` is given. On Linux and Windows a VM run without `--network` joins the [`default` network](#the-default-network) to publish them |
 
 `[[stages]]` defines multi-stage builds: each stage has its own `lang`,
 `entrypoint`, `args`, and `copy_from` (`stage`, `src`, `dst`) directives; the
@@ -582,9 +589,48 @@ Flags:
   10.100.0.0/16 is chosen.
 - `--driver` (currently `bridge`)
 
+The name `none` is reserved: `jerboa run --network none` means no network.
+
 ### `jerboa network ls`
 ### `jerboa network inspect <name>`
 ### `jerboa network rm <name>`
+
+### The default network
+
+On Linux and Windows (WSL2), a VM reaches its published ports through a
+managed network. `jerboa run -p 8080:80 app` without `--network`, and a run of
+an image with `[run] ports`, put the VM on a network called `default`, as
+Docker's default bridge does. The daemon creates it the first time a VM needs
+it, with a free /24 in 10.100.0.0/16 chosen like `network create` without
+`--subnet`, and reuses it afterwards. The daemon makes this choice, so it
+holds for every client of the daemon, not only the CLI.
+
+- It is an ordinary network: `network ls`, `inspect` and `rm` work on it, and
+  a removed one is created again by the next run that needs it. Create it
+  yourself first (`jerboa network create default --subnet ...`) to choose its
+  subnet.
+- VMs that publish no ports and name no network get no network at all, as
+  before: no outbound access and no neighbors.
+- The VMs on it can reach each other, as on any network. Give a VM its own
+  network (`--network`) to keep it apart from the others.
+- It is subject to the same guest isolation as every network: without
+  nftables, `jerboa run -p` fails with `guest network isolation is not
+  available` and says what to install.
+- A compose stack does not use it: the implicit `default` network of a
+  compose file is created per stack, under a name scoped to the stack.
+- On macOS every VM has its own userspace network, so the daemon creates no
+  `default` network there unless a run names it (`--network default`).
+- `--network default` joins it explicitly, and creates it when it does not
+  exist yet, with or without published ports.
+- A run that creates it and then fails (a taken VM name, a VM that does not
+  start) removes it again, unless a VM uses it.
+- `--network none` runs a VM with no network at all, even when its image has
+  `[run] ports`: those are not published, and `jerboa run` prints a notice
+  saying so. `-p` and `--ip` are refused with `--network none`. `none` cannot
+  be the name of a network (`network create none` is refused). macOS refuses
+  `--network none`, because every VM there has its own userspace network.
+- An entry of `[run] ports` that does not parse is skipped, and the daemon
+  logs a warning naming the image and the entry; the other entries publish.
 
 ### `jerboa dns resolve <name>`
 ### `jerboa dns resolve-all <name>`
@@ -600,10 +646,32 @@ and WSL2 can mirror it.
 
 | Mode | Clients on this host | Clients on other hosts | UDP |
 |---|---|---|---|
-| `auto` (default) | kernel NAT (nftables), or the userspace proxy without it | userspace proxy | with kernel NAT |
+| `auto` (default) | kernel NAT (nftables), or the userspace proxy without it | userspace proxy | yes |
 | `nat` | kernel NAT; the daemon fails to start without it | userspace proxy | yes |
 | `nat-lan` | kernel NAT | kernel NAT | yes |
-| `proxy` | userspace proxy | userspace proxy | no |
+| `proxy` | userspace proxy | userspace proxy | yes |
+
+The userspace proxy forwards UDP per client address: each client gets its own
+socket to the guest, so the guest's replies go back to that client. A flow ends
+after 90 seconds without a datagram in either direction, and a VM serves at
+most 1024 UDP clients at a time; datagrams from further clients are dropped
+until a flow ends, so a sender with many source addresses can lock other
+clients out of a port published on all interfaces. The guest sees the host as the source of proxied datagrams,
+as it does for proxied TCP connections.
+
+On Windows the daemon runs in WSL2, where kernel NAT is off and the proxy
+publishes every port:
+
+- From inside the `jerboa` distro, and at the distro IP from Windows (WSL2's
+  default NAT networking), a published port is an ordinary socket of the
+  distro, for UDP as for TCP. UDP from the Windows side has not been validated
+  on Windows yet.
+- WSL2's `localhost` forwarding in NAT networking does not reach published
+  ports (see above), for UDP either.
+- With `networkingMode=mirrored`, TCP ports are reachable at `localhost` on
+  Windows. UDP through mirrored networking has not been validated yet; other
+  machines on the LAN may also need a Hyper-V firewall rule
+  (`New-NetFirewallHyperVRule ... -Protocol UDP`).
 
 Kernel NAT removes a userspace hop on every message. With a Redis guest on an
 x86 host, kernel NAT served about 45 % more requests than the proxy.
@@ -705,8 +773,13 @@ including stopped VMs. Remove those VMs first.
 ### `jerboa compose down <file>`
 ### `jerboa compose ps <file>`
 ### `jerboa compose logs <file> <service>`
+### `jerboa compose ls`
 
 Current behavior to know:
+
+- the daemon runs the stack and keeps its state; the CLI sends it the compose
+  file and prints the steps it took. `compose ls` lists every stack the daemon
+  keeps (`--output json` for the full description)
 
 - top-level volumes are auto-created on `compose up`
 - declared networks are auto-created on `compose up`
@@ -715,23 +788,19 @@ Current behavior to know:
 - `compose down --volumes` additionally removes volumes created by that stack
 - `compose down --force` sends SIGKILL at once instead of stopping the
   services gracefully, as `jerboa stop --force` does
-- each compose file has its own state, identified by its canonical path and
-  kept under `~/.jerboa/compose`; a state file found next to the compose file is
-  used only if it passes the checks in [compose.md](compose.md)
-- partial deployments retain state for cleanup; repeated `compose down` is safe
+- each compose file is its own stack, identified by its canonical path; the
+  daemon keeps its state in `~/.jerboa/compose-projects` of the user running
+  `jerboad`. State an earlier CLI kept on the client is handed to the daemon by
+  the first compose command for that file if it passes the checks in
+  [compose.md](compose.md)
+- partial deployments retain state for cleanup; repeated `compose down` is
+  safe, and `down` of a stack that is not up does nothing
+- one `up` or `down` per stack runs at a time; another is refused as in progress
 - `compose logs` is snapshot-only; there is no follow mode today
 - `compose logs` removes terminal control sequences from guest output, as
   `jerboa logs` does; `--raw` prints it unfiltered
 - a service `health_check` uses the same grammar as `run --health-check`:
   `tcp:PORT` or `http:PORT:/path` (e.g. `"tcp:8080"`, `"http:8080:/healthz"`)
-
----
-
-## Cluster Commands
-
-### `jerboa node ls`
-
-Requires the daemon to run with `--cluster-addr`.
 
 ---
 
@@ -808,7 +877,9 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 ### `jerboa version`
 
-Read-only readout of the installed CLI and kernel versions alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+Read-only readout of the installed CLI, the running daemon and the kernel it boots, alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+
+The kernel line is the version the daemon reports, since its toolset is not always the client's: on Windows it lives inside the WSL2 distro, and Jerboa Desktop for macOS bundles its own. When no daemon answers (it is never started for this, and is given 2 seconds), or the daemon predates reporting it, the version marker of a local toolset is shown instead (`~/.jerboa/tools`, or on macOS the `tools` directory beside the `jerboa` executable); `(unknown)` means neither is known. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
 Add `--channel beta` to query the beta channel instead of stable.
 
@@ -818,11 +889,42 @@ Add `--channel beta` to query the beta channel instead of stable.
 
 ### `jerboa config get <key>`
 ### `jerboa config set <key> <value>`
+### `jerboa config unset <key>`
+### `jerboa config list`
 
-The command group currently exposes only one writable key:
+Read and change `~/.jerboa/config.toml`. `set` checks the value before it
+writes anything, `unset` removes a key so its default applies again, `get`
+prints one value (an empty line when it is not set) and `list` prints every
+key. Keys of the `[daemon]` table may be given without `daemon.`
+(`jerboa config set metrics_addr 127.0.0.1:9090`).
 
-- `hypervisor`: `auto`, `qemu`, or the microVM engine: `firecracker` on Linux
-  and Windows, `spark` on macOS
+| Key | Value |
+|---|---|
+| `hypervisor` | `auto` (the default), `qemu`, or the microVM engine: `firecracker` on Linux and Windows, `spark` on macOS |
+| `daemon.endpoint` | The daemon the CLI dials: `unix:///path/to.sock`, a bare socket path, or `tcp://host:port`. `JERBOA_HOST` and `--host` override it |
+| `daemon.token` | The token the CLI authenticates with, and gives a daemon it starts. `JERBOA_AUTH_TOKEN` overrides it. Secret |
+| `daemon.jerboad_path` | macOS: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
+| `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090`. An empty host (`:9090`) listens on every interface, where other hosts can try the token |
+| `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
+| `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
+| `daemon.log_format` | `text` or `json` |
+| `daemon.observability_token` | The token that scraping metrics and opening the dashboard require. Generated when `metrics_addr` or `ui_addr` is set, here or with `jerboa daemon start`, and cannot be unset while either is. Secret |
+
+The two tokens are read from the first line of standard input, never from the
+command line, where other users and the shell history would see them. They are
+shown masked (`********` and, for a long token, its last four characters), and
+the file is written owner-only (`0600`):
+
+```sh
+openssl rand -hex 32 | jerboa config set daemon.token -
+```
+
+The `[daemon]` settings other than `endpoint` reach a daemon that jerboa
+starts (macOS, and Windows inside the WSL2 distro) the next time it starts it:
+`jerboa daemon restart`. The `--metrics-addr`, `--ui-addr`, `--trace-addr` and
+`--log-format` flags of `jerboa daemon start` write the same keys. A Linux
+daemon run by systemd takes its own flags instead. `[daemon] distro` is not
+read by this version: the daemon always runs in the `jerboa` WSL2 distro.
 
 Without a choice (`auto`, the default) the daemon runs the microVM engine
 wherever the host can and QEMU otherwise, and logs which and why when it
@@ -837,20 +939,6 @@ Firecracker; macOS still accepts `firecracker`, the name earlier releases used.
 QEMU remains for hosts without KVM and for x86 emulation on Apple Silicon; set
 `hypervisor` to `qemu` for those. A config file that already names a
 hypervisor keeps it.
-
-The config file supports more fields than the CLI subcommand currently edits. The underlying schema in `~/.jerboa/config.toml` also includes:
-
-- `[daemon] endpoint`
-- `[daemon] distro`
-- `[daemon] jerboad_path`
-- `[daemon] token`
-- `[daemon] metrics_addr`, `ui_addr`, `trace_addr`, `log_format`: what
-  `jerboa daemon start` passes to the daemon it manages. The flags of the same
-  names write them
-- `[daemon] observability_token`: generated when metrics or the dashboard are
-  enabled that way
-
-Those are read by the codepath even though `jerboa config set` does not edit them yet.
 
 With `hypervisor = "qemu"`, the daemon automatically enables KVM when
 `/dev/kvm` is accessible by adding `-enable-kvm -cpu host`. If KVM is not
@@ -948,7 +1036,7 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--spark-bin` | macOS: Spark binary path (only with `--hypervisor=spark`) |
 | `--spark-kernel` | macOS: ARM64 ELF kernel path (default `tools/kernel.img`) |
 | `--spark-security` | macOS: a JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark) |
-| `--snapshot-dir` | macOS Spark: the private snapshot store |
+| `--snapshot-dir` | The private snapshot store (Firecracker on Linux, Spark on macOS) |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--port-publish` | Linux: how published ports reach guests: `auto` (default), `nat`, `nat-lan` or `proxy`. See [Published ports on Linux](#published-ports-on-linux) |
@@ -959,22 +1047,19 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
+| `--memory-reclaim` | Linux, Firecracker and QEMU: give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and the hypervisor releases their host memory. The balloon never takes memory a guest is using. QEMU needs version 5.1 or later; the daemon checks once and leaves the device out otherwise. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
 | `--log-format` | Log format: `text` (default) or `json` |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
 | `--observability-token-file` | File (mode `0600`) with the read-only token for metrics and the dashboard (env: `JERBOA_OBSERVABILITY_TOKEN`). When metrics or the dashboard listen off loopback it must be at least 32 characters (`openssl rand -hex 32`), unless `--insecure` is passed |
 | `--trace-addr` | OTLP gRPC address for trace export (e.g. `localhost:4317`); empty disables tracing |
-| `--cluster-addr` | HTTP address for the cluster gossip endpoint (e.g. `:7946`); empty disables cluster. Requires a cluster token |
-| `--cluster-token-file` | File (mode `0600`) with the token shared by all cluster nodes (env: `JERBOA_CLUSTER_TOKEN`). It must be at least 32 characters (`openssl rand -hex 32`) |
-| `--insecure-cluster` | Serve gossip without a cluster token (unsafe) |
-| `--join` | Comma-separated seed node addresses to join (e.g. `192.0.2.2:7946,192.0.2.3:7946`) |
 
 Environment the daemon reads:
 
 | Variable | Effect |
 |---|---|
 | `JERBOA_AUTH_TOKEN` | The client auth token, instead of `--auth-token-file` |
-| `JERBOA_OBSERVABILITY_TOKEN`, `JERBOA_CLUSTER_TOKEN` | The tokens of the flags of the same names |
+| `JERBOA_OBSERVABILITY_TOKEN` | The token of the flag of the same name |
 | `JERBOA_DNS_UPSTREAM` | Resolver that guest questions for names the daemon does not own are forwarded to (default `1.1.1.1:53`). Set it empty to forward nothing |
 | `JERBOA_QEMU_SANDBOX=off` | Linux: run QEMU without its seccomp sandbox. By default QEMU runs with `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` when the binary supports it |
 | `JERBOA_ALLOW_UNGUARDED_NETWORK=1` | Linux: let VMs on networks start while the guest network guard (nftables) is not loaded. Without it such VMs fail to start until `nft` works. Guests then run without isolation: see [Network isolation]({% link getting-started.md %}#network-isolation-linux) |
@@ -1027,7 +1112,6 @@ Root commands currently exposed by the built CLI:
 - `logout`
 - `logs`
 - `network`
-- `node`
 - `pkg`
 - `ps`
 - `pull`
@@ -1037,7 +1121,7 @@ Root commands currently exposed by the built CLI:
 - `rmi`
 - `run`
 - `sign`
-- `snapshot` (works on macOS with Spark)
+- `snapshot` (works with Firecracker on Linux and Spark on macOS)
 - `stats`
 - `status`
 - `stop`

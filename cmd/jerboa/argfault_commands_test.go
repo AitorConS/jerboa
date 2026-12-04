@@ -79,8 +79,10 @@ func TestEveryCommandChecksItsArgumentCount(t *testing.T) {
 		{[]string{"dns", "resolve"}, "accepts 1 arg(s), received 0"},
 		{[]string{"dns", "resolve-all"}, "accepts 1 arg(s), received 0"},
 
-		{[]string{"config", "set", "hypervisor"}, "accepts 2 arg(s), received 1"},
-		{[]string{"config", "set", "a", "b", "c"}, "accepts 2 arg(s), received 3"},
+		{[]string{"config", "set", "hypervisor"}, "config set hypervisor needs a value"},
+		{[]string{"config", "set", "a", "b", "c"}, "accepts between 1 and 2 arg(s), received 3"},
+		{[]string{"config", "unset"}, "accepts 1 arg(s), received 0"},
+		{[]string{"config", "list", "extra"}, `unknown command "extra" for "jerboa config list"`},
 		{[]string{"config", "get"}, "accepts 1 arg(s), received 0"},
 
 		{[]string{"system", "df", "extra"}, `unknown command "extra" for "jerboa system df"`},
@@ -184,7 +186,7 @@ func TestUnknownCommandsAndFlags(t *testing.T) {
 // subcommand believes it succeeded.
 func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel", "node"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel"} {
 		res := e.run(group, "no-such-subcommand", "x")
 		if res.err == nil {
 			t.Skipf("BUG: `jerboa %s no-such-subcommand` prints the group help and exits 0; command groups need an argument check (cobra.NoArgs) so a typo is an error", group)
@@ -196,7 +198,7 @@ func TestMistypedSubcommandOfAGroupFails(t *testing.T) {
 // A group named alone is a request for its help, never an action.
 func TestBareGroupsOnlyPrintHelp(t *testing.T) {
 	e := afIsolate(t)
-	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel", "node"} {
+	for _, group := range []string{"volume", "network", "compose", "snapshot", "config", "system", "pkg", "registry", "dns", "kernel"} {
 		res := e.run(group)
 		require.NoError(t, res.err, group)
 		require.Contains(t, res.stdout, "Usage:", group)

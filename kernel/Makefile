@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 include vars.mk
 
 SUBDIR=		$(PLATFORMDIR) test tools
@@ -127,6 +128,7 @@ RUNTIME_TESTS=	\
 	netlink \
 	netsock \
 	pipe \
+	readonly \
 	readv \
 	sandbox \
 	sendfile \

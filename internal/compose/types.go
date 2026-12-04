@@ -1,5 +1,7 @@
 package compose
 
+import "github.com/AitorConS/jerboa/internal/api"
+
 // File is a parsed jerboa compose file.
 type File struct {
 	ImplicitDefault bool `yaml:"-"`
@@ -64,12 +66,7 @@ func (vc VolumeConfig) DefaultSize() string {
 	return vc.Size
 }
 
-// State records running VM IDs and created volumes for a compose project.
-type State struct {
-	Project         string            `json:"project"`
-	Services        map[string]string `json:"services"`
-	ServiceNetworks map[string]string `json:"service_networks,omitempty"`
-	ServiceIPs      map[string]string `json:"service_ips,omitempty"`
-	CreatedVolumes  []string          `json:"created_volumes,omitempty"`
-	CreatedNetworks []string          `json:"created_networks,omitempty"`
-}
+// State records what compose up created for a project. It is the wire type,
+// so the daemon's store, the RPCs and the state files of earlier clients
+// share one format.
+type State = api.ComposeState

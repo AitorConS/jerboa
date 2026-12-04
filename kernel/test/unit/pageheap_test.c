@@ -249,6 +249,165 @@ static void ph_test_multipage(heap h, void *mem_base, u64 mem_size)
     }
 }
 
+closure_function(1, 0, void, ph_test_report_notify,
+                 int *, count)
+{
+    (*bound(count))++;
+}
+
+static boolean ph_test_contains(u64 *pages, u64 count, u64 p)
+{
+    for (u64 i = 0; i < count; i++)
+        if (pages[i] == p)
+            return true;
+    return false;
+}
+
+/* Test free page reporting. */
+static void ph_test_report(heap h, void *mem_base, u64 mem_size)
+{
+    const u64 page_size = PH_TEST_MAX_PAGESIZE;
+    u64 allocs[64], reported[64];
+    int notifications = 0;
+    heap ph;
+    u64 n, count, p;
+
+    /* Reporting needs maximum-order pages of at least 2 MB. */
+    ph = pageheap_init(h);
+    test_assert(pageheap_add_range(0, 8 * MB));
+    pageheap_init_done(mem_base, page_size / 2);
+    test_assert(!pageheap_report_init(closure(h, ph_test_report_notify, &notifications)));
+
+    ph = pageheap_init(h);
+    test_assert(pageheap_add_range(0, 32 * page_size));
+    pageheap_init_done(mem_base, page_size);
+    test_assert(pageheap_report_init(closure(h, ph_test_report_notify, &notifications)));
+    /* memory that was free before reporting was enabled is pending */
+    test_assert(pageheap_report_pending());
+    for (n = 0; n < _countof(allocs); n++) {
+        p = allocate_u64(ph, page_size);
+        if (p == INVALID_PHYSICAL)
+            break;
+        allocs[n] = p;
+    }
+    test_assert(n > 4);
+    count = pageheap_report_isolate(reported, _countof(reported), 0);
+    test_assert(count == 0);
+    test_assert(!pageheap_report_pending());
+
+    /* Freeing pages notifies once until the next isolation. */
+    for (u64 i = 0; i < n; i++)
+        deallocate_u64(ph, allocs[i], page_size);
+    test_assert(notifications == 1);
+    test_assert(pageheap_report_pending());
+
+    /* Isolation in batches: the report stays pending until all pages have been isolated. */
+    count = pageheap_report_isolate(reported, 2, 0);
+    test_assert(count == 2);
+    test_assert(pageheap_report_pending());
+    test_assert(heap_allocated(ph) == 2 * page_size);
+    count += pageheap_report_isolate(reported + 2, _countof(reported) - 2, 0);
+    test_assert(count == n);
+    test_assert(!pageheap_report_pending());
+    test_assert(heap_allocated(ph) == n * page_size);
+    for (u64 i = 0; i < n; i++) {
+        test_assert(!(reported[i] & (page_size - 1)));
+        test_assert(ph_test_contains(allocs, n, reported[i]));
+        for (u64 j = 0; j < i; j++)
+            test_assert(reported[i] != reported[j]);
+    }
+    /* isolated pages cannot be allocated */
+    test_assert(allocate_u64(ph, page_size) == INVALID_PHYSICAL);
+    pageheap_report_return(reported, count, true);
+    test_assert(heap_allocated(ph) == 0);
+    test_assert(notifications == 1);
+
+    /* Reported pages are not reported again. */
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 0);
+
+    /* Pages that could not be reported are reported again. */
+    p = allocate_u64(ph, page_size);
+    deallocate_u64(ph, p, page_size);
+    test_assert(notifications == 2);
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 1);
+    test_assert(!pageheap_report_pending());
+    pageheap_report_return(reported, 1, false);
+    test_assert(pageheap_report_pending());
+    test_assert(heap_allocated(ph) == 0);
+    test_assert(allocate_u64(ph, page_size) == p);  /* unreported pages come first */
+    deallocate_u64(ph, p, page_size);
+    test_assert(notifications == 2);
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 1);
+    test_assert(reported[0] == p);
+    pageheap_report_return(reported, 1, true);
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 0);
+
+    /* A reported page that is allocated and freed must be reported again. */
+    p = allocate_u64(ph, page_size);
+    test_assert(p != INVALID_PHYSICAL);
+    deallocate_u64(ph, p, page_size);
+    test_assert(notifications == 3);
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 1);
+    test_assert(reported[0] == p);
+    pageheap_report_return(reported, 1, true);
+
+    /* Same for a page that is split by a small allocation and coalesces again when freed. Small
+     * pages next to the area header are used first: allocate until a page of the maximum order is
+     * split. */
+    u64 small_base = INVALID_PHYSICAL, small_len = 0;
+    while (true) {
+        p = allocate_u64(ph, PAGESIZE);
+        test_assert(p != INVALID_PHYSICAL);
+        if (!(p & (page_size - 1)))
+            break;
+        if (small_base == INVALID_PHYSICAL)
+            small_base = p;
+        test_assert(p == small_base + small_len);
+        small_len += PAGESIZE;
+    }
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 0);
+    deallocate_u64(ph, p, PAGESIZE);
+    test_assert(notifications == 4);
+    test_assert(pageheap_report_isolate(reported, _countof(reported), 0) == 1);
+    test_assert(reported[0] == p);
+    pageheap_report_return(reported, 1, true);
+    if (small_len)
+        deallocate_u64(ph, small_base, small_len);
+
+    /* Allocations prefer pages that have not been reported. */
+    for (u64 i = 0; i < n; i++) {
+        allocs[i] = allocate_u64(ph, page_size);
+        test_assert(allocs[i] != INVALID_PHYSICAL);
+    }
+    test_assert(allocate_u64(ph, page_size) == INVALID_PHYSICAL);
+    for (u64 i = 0; i < n; i++)
+        deallocate_u64(ph, allocs[i], page_size);
+    count = pageheap_report_isolate(reported, n / 2, 0);
+    test_assert(count == n / 2);
+    pageheap_report_return(reported, count, true);
+    for (u64 i = 0; i < n - count; i++) {
+        p = allocate_u64(ph, page_size);
+        test_assert(p != INVALID_PHYSICAL);
+        test_assert(!ph_test_contains(reported, count, p));
+        allocs[i] = p;
+    }
+    p = allocate_u64(ph, page_size);
+    test_assert(ph_test_contains(reported, count, p));
+    deallocate_u64(ph, p, page_size);
+    for (u64 i = 0; i < n - count; i++)
+        deallocate_u64(ph, allocs[i], page_size);
+
+    /* Isolation keeps the requested amount of memory free. */
+    test_assert(heap_allocated(ph) == 0);
+    u64 free = heap_total(ph);
+    count = pageheap_report_isolate(reported, _countof(reported), free - 3 * page_size);
+    test_assert(count == 3);
+    test_assert(heap_total(ph) - heap_allocated(ph) == free - 3 * page_size);
+    test_assert(!pageheap_report_pending());
+    pageheap_report_return(reported, count, true);
+    test_assert(heap_allocated(ph) == 0);
+}
+
 /* The unreserved view must leave the reserved max-size pages free, and only them, to the heap
  * itself. */
 static void ph_test_reserve(heap h, void *mem_base, u64 mem_size)
@@ -329,6 +488,7 @@ int main(int argc, char **argv)
         ph_test_basic(h, mem_base, mem_size, max_page_size);
     ph_test_mru(h, mem_base, mem_size);
     ph_test_multipage(h, mem_base, mem_size);
+    ph_test_report(h, mem_base, mem_size);
     ph_test_reserve(h, mem_base, mem_size);
     munmap(mem_base, mem_size);
     return 0;

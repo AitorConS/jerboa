@@ -26,6 +26,12 @@ var kernelFileLocalNames = map[string]string{
 // optionalKernelFiles are absent from older releases and must not fail a fetch.
 var optionalKernelFiles = map[string]bool{"dump": true, "kernel-fc.img": true}
 
+// kernelLicensesName is the kernel's third-party license texts (lwIP, ACPICA,
+// Mbed TLS and the FreeBSD-derived code), kept next to the kernel files as in
+// the macOS distribution and the WSL root filesystem. The manifest cannot name
+// it, so it comes from the release's signed inventory.
+const kernelLicensesName = "THIRD_PARTY_LICENSES"
+
 // EnsureKernelTools makes sure the kernel toolset (mkfs, boot.img, kernel.img,
 // plus kernel-fc.img/dump when published) is present in toolsDir. When any of
 // the core artifacts is missing it downloads the full set named by the signed
@@ -83,6 +89,9 @@ func KernelComponentFromManifest(ctx context.Context, cl *release.Client, channe
 	if !ok {
 		return release.Component{}, fmt.Errorf("tools: manifest has no kernel component")
 	}
+	if cli, ok := m.Component(release.ComponentCLI); ok {
+		k.Release = cli.Version
+	}
 	return k, nil
 }
 
@@ -118,6 +127,13 @@ func installKernelFiles(ctx context.Context, cl *release.Client, toolsDir string
 		}
 		plan = append(plan, kernelFile{local: local, asset: a})
 	}
+	licenses, err := kernelLicenses(ctx, cl, k.Release)
+	if err != nil {
+		return err
+	}
+	if licenses != nil {
+		plan = append(plan, *licenses)
+	}
 
 	// Download into a staging dir on the same filesystem, then promote only once
 	// every artifact is verified, so a mid-download failure never leaves a
@@ -142,6 +158,28 @@ func installKernelFiles(ctx context.Context, cl *release.Client, toolsDir string
 		}
 	}
 	return SaveLocalVersion(toolsDir, k.Version)
+}
+
+// kernelLicenses resolves the kernel's license texts published with release,
+// or nil for a release that publishes none (they were added in 2026-12) or an
+// unknown release. A bad signature or an unreachable inventory is an error, as
+// an unreachable kernel.img is: the previous toolset stays and the next fetch
+// retries. With nil, a THIRD_PARTY_LICENSES already in the tools dir (from an
+// earlier download, the macOS distribution or the WSL root filesystem) is kept:
+// the kernel's vendored code changes rarely, and an older text is closer to
+// right than none.
+func kernelLicenses(ctx context.Context, cl *release.Client, rel string) (*kernelFile, error) {
+	if rel == "" {
+		return nil, nil
+	}
+	a, err := cl.InventoryAsset(ctx, rel, "releases/"+rel+"/kernel/"+kernelLicensesName)
+	if errors.Is(err, release.ErrNotInInventory) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("tools: kernel license texts: %w", err)
+	}
+	return &kernelFile{local: kernelLicensesName, asset: a}, nil
 }
 
 func executableTools(dir string) error {

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 //#define ENABLE_MSG_DEBUG
 #include <runtime.h>
 #include <stdio.h>

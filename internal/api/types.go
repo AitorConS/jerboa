@@ -155,6 +155,9 @@ type VMInfo struct {
 	Image  string `json:"image"`
 	Name   string `json:"name,omitempty"`
 	Health string `json:"health,omitempty"`
+	// Notices are one-line messages for the user about how the request was
+	// carried out (VM.Run), such as image ports left unpublished.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // AttachParams requests terminal status after the console stream. Framed is
@@ -227,6 +230,9 @@ type DaemonHypervisor struct {
 type DaemonInfo struct {
 	Version    string
 	Hypervisor DaemonHypervisor
+	// Kernel is the version of the kernel the daemon boots VMs with; empty
+	// when it is unknown or the daemon predates reporting it.
+	Kernel string
 }
 
 // ProtoVersion is the wire protocol version this build speaks. Client and daemon
@@ -320,22 +326,6 @@ type VMStatsResponse struct {
 	NetTxBytes int64   `json:"net_tx_bytes"`
 	Timestamp  string  `json:"timestamp"`
 	Source     string  `json:"source"`
-}
-
-// NodeListResponse carries cluster member information.
-type NodeListResponse struct {
-	Nodes []NodeRow `json:"nodes"`
-}
-
-// NodeRow is the wire representation of a cluster member.
-type NodeRow struct {
-	ID       string `json:"id"`
-	Addr     string `json:"addr"`
-	Status   string `json:"status"`
-	VMCount  int    `json:"vm_count"`
-	CPUCap   int    `json:"cpu_capacity"`
-	MemCap   int64  `json:"mem_capacity_bytes"`
-	LastSeen string `json:"last_seen"`
 }
 
 // BuildParams are the parameters for Image.Build. Immediately after sending

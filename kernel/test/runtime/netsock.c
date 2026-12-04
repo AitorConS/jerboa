@@ -20,6 +20,10 @@
 #define NETSOCK_TEST_BASIC_PORT 1233
 #define NETSOCK_TEST_FAULT_PORT 1237
 #define NETSOCK_TEST_TIMEO_PORT 1238
+#define NETSOCK_TEST_UDPCLOSE_PORT  1239
+
+#define NETSOCK_TEST_UDPCLOSE_SENDERS   2
+#define NETSOCK_TEST_UDPCLOSE_SECS      5
 
 #define NETSOCK_TEST_FIO_COUNT  8
 
@@ -1059,6 +1063,61 @@ static void netsock_test_addr_any(int sock_type, boolean ipv6)
     close(fd);
 }
 
+static boolean netsock_test_udpclose_done;
+
+static void *netsock_test_udpclose_sender(void *arg)
+{
+    struct sockaddr_in *addr = arg;
+    uint8_t buf[64];
+    int fd;
+
+    memset(buf, 0, sizeof(buf));
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    test_assert(fd > 0);
+    /* Send errors are expected (e.g. a full loopback queue): all that matters is that datagrams
+     * keep arriving at the port while the main thread opens and closes sockets bound to it. */
+    while (!__atomic_load_n(&netsock_test_udpclose_done, __ATOMIC_RELAXED))
+        sendto(fd, buf, sizeof(buf), 0, (struct sockaddr *)addr, sizeof(*addr));
+    test_assert(close(fd) == 0);
+    return NULL;
+}
+
+/* Closes UDP sockets while datagrams addressed to them are being received on other vCPUs: the
+ * receive path must never touch a socket that close() has freed. A DNS client that closes its
+ * socket after each query does this. The race needs more than one vCPU to show. */
+static void netsock_test_udpclose(void)
+{
+    struct sockaddr_in addr;
+    pthread_t senders[NETSOCK_TEST_UDPCLOSE_SENDERS];
+    struct timespec start, now, elapsed;
+    unsigned long cycles = 0;
+    int fd;
+
+    if (sysconf(_SC_NPROCESSORS_ONLN) < 2)
+        printf("netsock_test_udpclose: single vCPU, the close race cannot occur\n");
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(NETSOCK_TEST_UDPCLOSE_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    __atomic_store_n(&netsock_test_udpclose_done, false, __ATOMIC_RELAXED);
+    for (int i = 0; i < NETSOCK_TEST_UDPCLOSE_SENDERS; i++)
+        test_assert(pthread_create(&senders[i], NULL, netsock_test_udpclose_sender, &addr) == 0);
+    test_assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
+    do {
+        fd = socket(AF_INET, SOCK_DGRAM, 0);
+        test_assert(fd > 0);
+        test_assert(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+        test_assert(close(fd) == 0);
+        cycles++;
+        test_assert(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+        timespec_sub(&now, &start, &elapsed);
+    } while (elapsed.tv_sec < NETSOCK_TEST_UDPCLOSE_SECS);
+    __atomic_store_n(&netsock_test_udpclose_done, true, __ATOMIC_RELAXED);
+    for (int i = 0; i < NETSOCK_TEST_UDPCLOSE_SENDERS; i++)
+        test_assert(pthread_join(senders[i], NULL) == 0);
+    printf("netsock_test_udpclose: %lu open/bind/close cycles\n", cycles);
+}
+
 int main(int argc, char **argv)
 {
     netsock_test_basic(SOCK_STREAM);
@@ -1078,6 +1137,7 @@ int main(int argc, char **argv)
     netsock_test_addr_any(SOCK_STREAM, true);
     netsock_test_addr_any(SOCK_DGRAM, false);
     netsock_test_addr_any(SOCK_DGRAM, true);
+    netsock_test_udpclose();
     printf("Network socket tests OK\n");
     return EXIT_SUCCESS;
 }

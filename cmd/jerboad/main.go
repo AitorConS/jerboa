@@ -5,10 +5,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,7 +21,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/childproc"
-	"github.com/AitorConS/jerboa/internal/cluster"
+	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/dnsserver"
 	"github.com/AitorConS/jerboa/internal/httpauth"
@@ -31,13 +31,13 @@ import (
 	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/slogformat"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/tracing"
 	"github.com/AitorConS/jerboa/internal/ui"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
 	"github.com/spf13/cobra"
 )
@@ -65,10 +65,7 @@ func newRootCmd() *cobra.Command {
 		uiAddr         string
 		logFormat      string
 		traceAddr      string
-		clusterAddr    string
-		clusterToken   string
 		obsToken       string
-		joinAddrs      string
 		hypervisor     string
 		fcBin          string
 		fcKernelPath   string
@@ -79,10 +76,9 @@ func newRootCmd() *cobra.Command {
 		portPublish    string
 		nativePeering  string
 		vmLogMaxBytes  int64
+		memoryReclaim  bool
 		allowInsecure  bool
-		insecureClust  bool
 		authTokenFile  string
-		clusterTokFile string
 		obsTokenFile   string
 		snapshotDir    string
 		snapshotCount  int
@@ -115,22 +111,17 @@ func newRootCmd() *cobra.Command {
 			if err := checkTokenStrength(endpoint, authToken, allowInsecure); err != nil {
 				return err
 			}
-			if clusterToken, err = resolveSecret(clusterToken, clusterTokFile, "JERBOA_CLUSTER_TOKEN"); err != nil {
-				return err
-			}
 			if obsToken, err = resolveSecret(obsToken, obsTokenFile, "JERBOA_OBSERVABILITY_TOKEN"); err != nil {
 				return err
 			}
-			if err := checkExposure(metricsAddr, uiAddr, obsToken, clusterAddr, clusterToken, allowInsecure, insecureClust); err != nil {
-				return err
-			}
-			if err := checkClusterTokenStrength(clusterToken); err != nil {
+			if err := checkExposure(metricsAddr, uiAddr, obsToken, allowInsecure); err != nil {
 				return err
 			}
 			if err := checkObservabilityTokenStrength(metricsAddr, uiAddr, obsToken, allowInsecure); err != nil {
 				return err
 			}
 			vm.SetVMLogMaxBytes(vmLogMaxBytes)
+			vm.SetMemoryReclaim(memoryReclaim)
 			var fcOpts []vm.FCOption
 			if fcSecurityPath != "" {
 				if runtime.GOOS != "darwin" {
@@ -160,7 +151,7 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
-			if runtime.GOOS == "darwin" {
+			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 				fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			}
 			switch nativePeering {
@@ -178,7 +169,7 @@ func newRootCmd() *cobra.Command {
 				slog.Info("jerboad: published ports", "mode", mode)
 				defer network.ShutdownPortPublishing()
 			}
-			return serve(cmd.Context(), endpoint, authToken, clusterToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, clusterAddr, joinAddrs, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir, fcOpts...)
+			return serve(cmd.Context(), endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir, fcOpts...)
 		},
 	}
 	root.Flags().StringVarP(&hostFlag, "host", "H", "",
@@ -195,8 +186,6 @@ func newRootCmd() *cobra.Command {
 		"file holding the client auth token (mode 0600); alternative to JERBOA_AUTH_TOKEN")
 	root.Flags().BoolVar(&allowInsecure, "insecure", false,
 		"allow serving a TCP endpoint, or metrics and the dashboard off loopback, without a token (unsafe; a Unix socket needs no token)")
-	root.Flags().BoolVar(&insecureClust, "insecure-cluster", false,
-		"allow cluster gossip without --cluster-token-file/JERBOA_CLUSTER_TOKEN (unsafe: any host that reaches --cluster-addr can join)")
 	root.Flags().StringVar(&qemuBin, "qemu", vm.DefaultQEMUBinary(),
 		"QEMU binary to use")
 	root.Flags().StringVar(&hypervisor, "hypervisor", "",
@@ -205,7 +194,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
 		"directory holding the kernel build toolchain (mkfs, boot.img, kernel.img); empty downloads/caches under ~/.jerboa/tools")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
-		"private snapshot store (macOS with Spark only)")
+		"private snapshot store (Firecracker on Linux, Spark on macOS)")
 	root.Flags().IntVar(&snapshotCount, "snapshot-max-count", 16,
 		"maximum number of stored snapshots (0 disables the limit)")
 	root.Flags().Int64Var(&snapshotBytes, "snapshot-max-bytes", 32<<30,
@@ -218,6 +207,8 @@ func newRootCmd() *cobra.Command {
 		"VM state store backend: file (default) or sqlite")
 	root.Flags().Int64Var(&vmLogMaxBytes, "vm-log-max-bytes", 0,
 		"max in-memory serial log bytes retained per VM (0 uses the 4 MiB default)")
+	root.Flags().BoolVar(&memoryReclaim, "memory-reclaim", true,
+		"return the memory guests free to the host (virtio-balloon free page reporting; Firecracker and QEMU on Linux)")
 	root.Flags().StringVar(&metricsAddr, "metrics-addr", "",
 		"HTTP address for Prometheus metrics (e.g. :9090); empty disables metrics")
 	root.Flags().StringVar(&uiAddr, "ui-addr", "",
@@ -226,13 +217,6 @@ func newRootCmd() *cobra.Command {
 		"log format: text (default) or json")
 	root.Flags().StringVar(&traceAddr, "trace-addr", "",
 		"OTLP gRPC address for trace export (e.g. localhost:4317); empty disables tracing")
-	root.Flags().StringVar(&clusterAddr, "cluster-addr", "",
-		"HTTP address for cluster gossip endpoint (e.g. :7946); empty disables cluster")
-	root.Flags().StringVar(&clusterToken, "cluster-token", "",
-		"shared secret authenticating cluster gossip between nodes (env: JERBOA_CLUSTER_TOKEN); must match on all nodes")
-	_ = root.Flags().MarkDeprecated("cluster-token", "it exposes the token to other local users; use --cluster-token-file or JERBOA_CLUSTER_TOKEN")
-	root.Flags().StringVar(&clusterTokFile, "cluster-token-file", "",
-		"file holding the cluster gossip token (mode 0600); alternative to JERBOA_CLUSTER_TOKEN")
 	root.Flags().StringVar(&obsToken, "observability-token", "",
 		"read-only bearer token required to scrape --metrics-addr and the --ui-addr dashboard (env: JERBOA_OBSERVABILITY_TOKEN); "+
 			"kept separate from --auth-token so scraping never grants daemon access")
@@ -244,12 +228,28 @@ func newRootCmd() *cobra.Command {
 			"nat, nat-lan (kernel NAT for clients on other hosts too, as Docker does; those connections skip the host's INPUT firewall rules) or proxy")
 	root.Flags().StringVar(&nativePeering, "native-peering", "auto",
 		"direct VM-to-VM links on macOS networks: auto (when the VMM supports them) or off (every frame crosses the switch)")
-	root.Flags().StringVar(&joinAddrs, "join", "",
-		"Comma-separated list of seed node addresses to join (e.g. 10.0.0.2:7946,10.0.0.3:7946)")
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return removedFlagError(err) })
 	return root
 }
 
-func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, clusterAddr, joinAddrs, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
+// removedClusterFlags are the flags of the cluster membership support that
+// was removed. A daemon started with one of them is told why it fails rather
+// than only that the flag is unknown.
+var removedClusterFlags = []string{"cluster-addr", "cluster-token", "cluster-token-file", "insecure-cluster", "join"}
+
+// removedFlagError explains an unknown-flag error for a removed cluster flag
+// and returns every other error unchanged.
+func removedFlagError(err error) error {
+	for _, name := range removedClusterFlags {
+		if err.Error() == "unknown flag: --"+name {
+			return fmt.Errorf("jerboad: unknown flag --%s: cluster support was removed from Jerboa; "+
+				"remove --%s (and any other cluster flag or JERBOA_CLUSTER_TOKEN) from the daemon's command line", name, name)
+		}
+	}
+	return err
+}
+
+func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
 	setupLogger(logFormat)
 
 	// Where the kernel build toolchain (mkfs, boot.img, kernel.img) lives. An
@@ -330,6 +330,12 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 	var mgr interface {
 		vm.Manager
 		Store() vm.Store
+	}
+	// The kernel VMs boot comes from toolsDir, whose version marker
+	// Daemon.Version reports, unless it was named by path.
+	kernelDir := toolsDir
+	if hypervisor == hypervisorpkg.Firecracker && fcKernelPath != "" {
+		kernelDir = ""
 	}
 	if hypervisor == hypervisorpkg.Firecracker {
 		var kerr error
@@ -418,14 +424,14 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 		if upstream, exists := os.LookupEnv("JERBOA_DNS_UPSTREAM"); exists {
 			dnsUpstream = upstream
 		}
-		vm.WithGuestDNS(dnsserver.New(scheduler.NewResolver(mgr), dnsUpstream).Answer)(qm)
+		vm.WithGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), dnsUpstream).Answer)(qm)
 	}
 	if fm, ok := mgr.(*vm.FirecrackerManager); ok && runtime.GOOS == "darwin" {
 		upstream, err := fm.GuestDNSUpstream()
 		if err != nil {
 			return fmt.Errorf("spark DNS policy: %w", err)
 		}
-		vm.WithFCGuestDNS(dnsserver.New(scheduler.NewResolver(mgr), upstream).Answer)(fm)
+		vm.WithFCGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), upstream).Answer)(fm)
 	}
 	store := mgr.Store()
 	if err := store.Restore(); err != nil {
@@ -480,46 +486,13 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 			slog.Info("image store: removed unreferenced images", "count", len(removed))
 		}
 	}
-	var clusterLister apiserver.ClusterMemberLister
-	var swimCluster *cluster.SwimCluster
-	if clusterAddr != "" {
-		warnIfExposed("cluster gossip", clusterAddr, clusterToken != "")
-		swimCluster = cluster.NewSwimCluster(cluster.ParseAddr(clusterAddr), 0, 0, 0, cluster.WithToken(clusterToken))
-		mux := http.NewServeMux()
-		cluster.RegisterGossipHandler(mux, swimCluster)
-		clusterSrv := &http.Server{Addr: clusterAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-		go func() {
-			slog.Info("cluster gossip listening", "addr", clusterAddr)
-			if err := clusterSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				slog.Error("cluster server", "err", err)
-			}
-		}()
-		go func() {
-			<-ctx.Done()
-			swimCluster.Leave()
-			if err := clusterSrv.Shutdown(context.Background()); err != nil {
-				slog.Warn("cluster shutdown", "err", err)
-			}
-		}()
-
-		if joinAddrs != "" {
-			seeds := splitCommaList(joinAddrs)
-			if err := swimCluster.Join(ctx, seeds...); err != nil {
-				slog.Warn("jerboad: cluster join errors", "err", err)
-			}
-		}
-		swimCluster.Start(ctx)
-		slog.Info("cluster started", "node_id", swimCluster.LocalID(), "addr", clusterAddr)
-		clusterLister = &clusterMemberAdapter{cluster: swimCluster}
-	}
-
-	vmSrv, err := apiserver.NewServer(mgr, netStore, endpoint, stop, version, clusterLister)
+	vmSrv, err := apiserver.NewServer(mgr, netStore, endpoint, stop, version)
 	if err != nil {
 		return fmt.Errorf("jerboad: vm server: %w", err)
 	}
 	vmSrv.SetCollectors(collectors)
 	vmSrv.SetHypervisor(api.DaemonHypervisor{Name: hypervisorpkg.Public(hypervisor), Reason: hypervisorReason, FirecrackerAvailable: firecrackerAvailable})
+	vmSrv.SetKernelDir(kernelDir)
 
 	// Require a token on every connection when one is configured. A TCP
 	// endpoint without a token is reachable by any local process, so warn.
@@ -567,6 +540,13 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 	} else {
 		vmSrv.SetVolumeStore(volStore)
 	}
+	// Compose projects are kept by the daemon, so every client (the CLI on
+	// either side of WSL, Jerboa Desktop) sees and takes down the same stacks.
+	if composeStore, err := compose.OpenStore(composeStorePath(storePath)); err != nil {
+		slog.Warn("jerboad: compose store unavailable; compose commands are disabled", "err", err)
+	} else {
+		vmSrv.SetComposeStore(composeStore)
+	}
 	// What `jerboa system df`, `system prune` and `doctor` measure, clean and
 	// check. VM records are directories only with the file store.
 	sysPaths := apiserver.SystemPaths{DataDir: filepath.Dir(storePath), VMDisks: vmDiskDir, Tools: toolsDir}
@@ -611,9 +591,8 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 		if v, set := os.LookupEnv("JERBOA_DNS_UPSTREAM"); set {
 			dnsUpstream = v
 		}
-		dnsSrv := dnsserver.New(scheduler.NewResolver(mgr), dnsUpstream)
-		// Close the listener on shutdown so ListenAndServe returns cleanly, matching
-		// the cluster server teardown above.
+		dnsSrv := dnsserver.New(vmdns.NewResolver(mgr), dnsUpstream)
+		// Close the listener on shutdown so ListenAndServe returns cleanly.
 		go func() {
 			<-ctx.Done()
 			_ = dnsSrv.Close()
@@ -622,8 +601,9 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 			addr := net.JoinHostPort(netconst.DNSAnycastIP, strconv.Itoa(netconst.DNSPort))
 			// A freshly restarted daemon can briefly race the previous process's
 			// UDP socket; retry the bind a few times before giving up.
+			var err error
 			for attempt := 0; attempt < 10; attempt++ {
-				err := dnsSrv.ListenAndServe(addr)
+				err = dnsSrv.ListenAndServe(addr)
 				if err == nil {
 					return // clean shutdown (listener closed)
 				}
@@ -634,7 +614,25 @@ func serve(ctx context.Context, endpoint, authToken, clusterToken, obsToken, qem
 				slog.Warn("jerboad: guest dns server bind failed; retrying", "attempt", attempt+1, "err", err)
 				time.Sleep(time.Second)
 			}
-			slog.Error("jerboad: guest dns server gave up starting")
+			// Another process has the address: name it, since the daemon
+			// goes on without guest DNS and guests then fail to resolve
+			// names, far from this line.
+			heldBy := "not found"
+			if errors.Is(err, syscall.EADDRINUSE) {
+				if hs, herr := dnsserver.Holders(addr); herr != nil {
+					heldBy = herr.Error()
+				} else if len(hs) > 0 {
+					names := make([]string, len(hs))
+					for i, h := range hs {
+						names[i] = h.String()
+					}
+					heldBy = strings.Join(names, ", ")
+				}
+				slog.Error("jerboad: guest dns server not started: another process holds its address; guests on networks cannot resolve names until it is stopped and jerboad restarted",
+					"addr", addr, "held_by", heldBy, "err", err)
+				return
+			}
+			slog.Error("jerboad: guest dns server not started; guests on networks cannot resolve names", "addr", addr, "err", err)
 		}()
 
 	}
@@ -739,19 +737,14 @@ func setupLogger(format string) {
 	}
 }
 
-func splitCommaList(s string) []string {
-	var out []string
-	for _, part := range strings.Split(s, ",") {
-		p := strings.TrimSpace(part)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func volumeStorePath(storePath string) string {
 	return filepath.Join(filepath.Dir(storePath), "volumes")
+}
+
+// composeStorePath is where the daemon keeps compose projects. It is not the
+// CLI's own compose directory, which earlier clients used for their state.
+func composeStorePath(storePath string) string {
+	return filepath.Join(filepath.Dir(storePath), "compose-projects")
 }
 
 // minTCPTokenLength is the shortest token accepted on a TCP endpoint, which
@@ -767,18 +760,6 @@ func checkTokenStrength(endpoint, token string, allowInsecure bool) error {
 	}
 	return fmt.Errorf("jerboad: the auth token for TCP endpoint %q is too short (%d characters, want at least %d); "+
 		"generate one with: openssl rand -hex 32", endpoint, len(token), minTCPTokenLength)
-}
-
-// checkClusterTokenStrength refuses a guessable cluster token. Gossip is
-// served on a network port by design, so every host that reaches it can try
-// tokens; there is no loopback-only case to exempt.
-func checkClusterTokenStrength(token string) error {
-	if token == "" || len(token) >= minTCPTokenLength {
-		return nil
-	}
-	return fmt.Errorf("jerboad: the cluster token is too short (%d characters, want at least %d); "+
-		"generate one with: openssl rand -hex 32, put it in the --cluster-token-file (or JERBOA_CLUSTER_TOKEN) of every node, "+
-		"and restart them", len(token), minTCPTokenLength)
 }
 
 // checkObservabilityTokenStrength refuses a guessable observability token
@@ -829,12 +810,11 @@ func resolveSecret(flagValue, file, envVar string) (string, error) {
 	return os.Getenv(envVar), nil
 }
 
-// checkExposure refuses to serve metrics off loopback without a token, the
-// dashboard without a token at all, and cluster gossip without a token at all,
-// unless the operator opts out explicitly. The dashboard shows VM names,
-// addresses and serial logs, and every local user can reach loopback; gossip
-// accepts membership from whoever can reach it.
-func checkExposure(metricsAddr, uiAddr, obsToken, clusterAddr, clusterToken string, allowInsecure, insecureCluster bool) error {
+// checkExposure refuses to serve metrics off loopback without a token, and the
+// dashboard without a token at all, unless the operator opts out explicitly.
+// The dashboard shows VM names, addresses and serial logs, and every local
+// user can reach loopback.
+func checkExposure(metricsAddr, uiAddr, obsToken string, allowInsecure bool) error {
 	if metricsAddr != "" && obsToken == "" && !allowInsecure && !httpauth.IsLoopbackAddr(metricsAddr) {
 		return fmt.Errorf("jerboad: refusing to serve --metrics-addr %q off loopback without a token; "+
 			"bind it to 127.0.0.1, set --observability-token-file or JERBOA_OBSERVABILITY_TOKEN, or pass --insecure", metricsAddr)
@@ -843,43 +823,18 @@ func checkExposure(metricsAddr, uiAddr, obsToken, clusterAddr, clusterToken stri
 		return fmt.Errorf("jerboad: refusing to serve the --ui-addr %q dashboard without a token, since other local users can reach it; "+
 			"set --observability-token-file or JERBOA_OBSERVABILITY_TOKEN, or pass --insecure", uiAddr)
 	}
-	if clusterAddr != "" && clusterToken == "" && !insecureCluster {
-		return fmt.Errorf("jerboad: refusing to serve cluster gossip on %q without a token; "+
-			"set --cluster-token-file or JERBOA_CLUSTER_TOKEN on every node, or pass --insecure-cluster", clusterAddr)
-	}
 	return nil
 }
 
 // warnIfExposed logs a warning when an auxiliary HTTP endpoint is bound to a
 // non-loopback address without a token, since that hands its data (VM names,
-// IPs, logs, or cluster membership) to anyone who can reach the port.
+// IPs or logs) to anyone who can reach the port.
 func warnIfExposed(kind, addr string, hasToken bool) {
 	if hasToken || httpauth.IsLoopbackAddr(addr) {
 		return
 	}
 	slog.Warn("endpoint is exposed without authentication; bind to 127.0.0.1 or set a token",
 		"endpoint", kind, "addr", addr)
-}
-
-type clusterMemberAdapter struct {
-	cluster *cluster.SwimCluster
-}
-
-func (a *clusterMemberAdapter) Members() []apiserver.ClusterMember {
-	members := a.cluster.Members()
-	out := make([]apiserver.ClusterMember, len(members))
-	for i, m := range members {
-		out[i] = apiserver.ClusterMember{
-			ID:       m.ID,
-			Addr:     m.Addr,
-			Status:   string(m.Status),
-			VMCount:  m.VMCount,
-			CPUCap:   m.CPUCap,
-			MemCap:   m.MemCap,
-			LastSeen: m.LastSeen,
-		}
-	}
-	return out
 }
 
 // guestSource reports whether ip is an address a guest on one of the jerboa

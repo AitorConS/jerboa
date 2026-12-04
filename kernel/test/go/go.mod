@@ -1,3 +1,4 @@
+// Modified by the Jerboa contributors; see NOTICE.
 module github.com/nanovms/nanos/test/go
 
 go 1.26.0

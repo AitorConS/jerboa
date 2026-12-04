@@ -278,6 +278,54 @@ index dff8498..2fc1886 100644
    if (p == NULL) {
      LWIP_DEBUGF(TCP_DEBUG, ("tcp_synack: could not allocate memory for pbuf\n"));
      return;
+diff --git a/src/core/udp.c b/src/core/udp.c
+index 4568768..343c918 100644
+--- a/src/core/udp.c
++++ b/src/core/udp.c
+@@ -408,7 +408,11 @@ udp_input(struct pbuf *p, struct ip_globals *ip_data)
+         }
+       }
+ #endif /* SO_REUSE && SO_REUSE_RXTOALL */
+-      /* callback */
++      /* callback: the PCB reference keeps pcb alive, but not the callback
++       * argument, which its owner may free as soon as it has cleared the
++       * callback with udp_recv() on another CPU; the lock makes that call wait
++       * for this one */
++      udp_recv_lock(pcb);
+       if (pcb->recv != NULL) {
+         /* now the recv function is responsible for freeing p */
+         pcb->recv(pcb->recv_arg, pcb, p, ip_data, src);
+@@ -416,6 +420,7 @@ udp_input(struct pbuf *p, struct ip_globals *ip_data)
+         /* no recv function registered? then we have to free the pbuf! */
+         pbuf_free(p);
+       }
++      udp_recv_unlock(pcb);
+       udp_unref(pcb);
+     } else {
+       LWIP_DEBUGF(UDP_DEBUG | LWIP_DBG_TRACE, ("udp_input: not for us.\n"));
+@@ -1205,9 +1210,13 @@ udp_recv(struct udp_pcb *pcb, udp_recv_fn recv, void *recv_arg)
+ 
+   LWIP_ERROR("udp_recv: invalid pcb", pcb != NULL, return);
+ 
+-  /* remember recv() callback and user data */
++  /* remember recv() callback and user data; the lock waits for a callback
++   * running on another CPU to return, so that the caller may free the old
++   * recv_arg when this function returns */
++  udp_recv_lock(pcb);
+   pcb->recv = recv;
+   pcb->recv_arg = recv_arg;
++  udp_recv_unlock(pcb);
+ }
+ 
+ /**
+@@ -1277,6 +1286,7 @@ udp_new(void)
+     /* initialize PCB to all zeroes */
+     memset(pcb, 0, sizeof(struct udp_pcb));
+     pcb->refcount = 1;
++    SYS_ARCH_LOCK_INIT(&pcb->recv_lock);
+     pcb->ttl = UDP_TTL;
+ #if LWIP_MULTICAST_TX_OPTIONS
+     udp_set_multicast_ttl(pcb, UDP_TTL);
 diff --git a/src/include/lwip/netif.h b/src/include/lwip/netif.h
 index 2bd122c..55d850e 100644
 --- a/src/include/lwip/netif.h
@@ -343,3 +391,28 @@ index 76bc846..58f2a4b 100644
  err_t            tcp_bind    (struct tcp_pcb *pcb, const ip_addr_t *ipaddr,
                                u16_t port);
  void             tcp_bind_netif(struct tcp_pcb *pcb, const struct netif *netif);
+diff --git a/src/include/lwip/udp.h b/src/include/lwip/udp.h
+index 65eab17..b16ef13 100644
+--- a/src/include/lwip/udp.h
++++ b/src/include/lwip/udp.h
+@@ -110,6 +110,10 @@ struct udp_pcb {
+   udp_recv_fn recv;
+   /** user-supplied argument for the recv callback */
+   void *recv_arg;
++  /** held while recv is called and while recv and recv_arg are changed, so
++   * that once udp_recv() returns no callback with the old argument is running
++   * on another CPU */
++  sys_lock_t recv_lock;
+ };
+ /* udp_pcbs export for external reference (e.g. SNMP agent) */
+ extern struct udp_pcb *udp_pcbs;
+@@ -155,6 +159,9 @@ err_t            udp_sendto_if_src_chksum(struct udp_pcb *pcb, struct pbuf *p,
+ void             udp_ref     (struct udp_pcb *pcb);
+ void             udp_unref   (struct udp_pcb *pcb);
+ 
++#define          udp_recv_lock(pcb)     SYS_ARCH_LOCK(&(pcb)->recv_lock)
++#define          udp_recv_unlock(pcb)   SYS_ARCH_UNLOCK(&(pcb)->recv_lock)
++
+ #define          udp_flags(pcb) ((pcb)->flags)
+ #define          udp_setflags(pcb, f)  ((pcb)->flags = (f))
+ 

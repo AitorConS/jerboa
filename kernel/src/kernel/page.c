@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* TODO: implement drain */
 
 #include <kernel.h>

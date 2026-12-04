@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* VDSO syscall implementations
  *
  * Unless there's a BUG somewhere, or Linux implements some new syscalls here,

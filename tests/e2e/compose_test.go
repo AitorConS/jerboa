@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -74,11 +75,25 @@ volumes:
 	return s
 }
 
-// stateFiles returns the compose state files in the user's ~/.jerboa/compose.
+// stateFiles returns the projects the daemon keeps, and fails the test if
+// the client keeps anything but a marked copy of each, the one the previous
+// release reads after a downgrade.
 func (s *stack) stateFiles() []string {
 	s.e.t.Helper()
-	files, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose", "*.json"))
+	files, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose-projects", "*.json"))
 	require.NoError(s.e.t, err)
+	copies, err := filepath.Glob(filepath.Join(s.e.home, ".jerboa", "compose", "*.json"))
+	require.NoError(s.e.t, err)
+	require.Len(s.e.t, copies, len(files), "the client keeps one copy of each project the daemon keeps")
+	for _, path := range copies {
+		data, err := os.ReadFile(path)
+		require.NoError(s.e.t, err)
+		var mark struct {
+			KeptByDaemon bool `json:"kept_by_daemon"`
+		}
+		require.NoError(s.e.t, json.Unmarshal(data, &mark))
+		require.True(s.e.t, mark.KeptByDaemon, "%s is not a copy of the daemon's project", path)
+	}
 	return files
 }
 
@@ -135,8 +150,8 @@ func (e *env) networks() []string {
 
 // TestComposeLifecycle brings a two-service stack up and down the way a user
 // does and checks each thing compose promises: services start in dependency
-// order and find each other by name, the state lives in ~/.jerboa/compose
-// and not in the project, a second up is refused, down removes the VMs and
+// order and find each other by name, the daemon keeps the project (not the
+// client, and nothing in the project directory), a second up is refused, down removes the VMs and
 // the network but keeps the volume and its data, and down --volumes removes
 // the volume too.
 func TestComposeLifecycle(t *testing.T) {
@@ -145,7 +160,7 @@ func TestComposeLifecycle(t *testing.T) {
 	s := newStack(e, "probe")
 
 	s.up()
-	require.Len(t, s.stateFiles(), 1, "compose up must record the stack in ~/.jerboa/compose")
+	require.Len(t, s.stateFiles(), 1, "the daemon must record the stack")
 	entries, err := os.ReadDir(filepath.Dir(s.file))
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "compose up must not write into the project directory")
@@ -205,8 +220,8 @@ func TestComposeLifecycle(t *testing.T) {
 }
 
 // TestComposeSurvivesDaemonCrash kills the daemon under a running stack.
-// The state file is the client's, so with a new daemon `compose ps` must
-// still describe the stack and `compose down` must take all of it down.
+// The daemon wrote the project durably, so with a new daemon `compose ps`
+// must still describe the stack and `compose down` must take all of it down.
 func TestComposeSurvivesDaemonCrash(t *testing.T) {
 	e := newEnv(t)
 	e.buildProbe()
@@ -267,8 +282,10 @@ func TestComposeUpFailureCanBeCleaned(t *testing.T) {
 }
 
 // TestComposeRejectsForeignState plants what a hostile project would: a
-// state file in ~/.jerboa/compose form that names a VM compose never
-// started. compose down must refuse to stop it.
+// state file of the previous version's form, for a project that was never
+// brought up, naming a VM compose never started and one of another stack.
+// compose down must hand it to the daemon, which refuses it, and stop
+// nothing.
 func TestComposeRejectsForeignState(t *testing.T) {
 	e := newEnv(t)
 	e.buildProbe()
@@ -277,22 +294,28 @@ func TestComposeRejectsForeignState(t *testing.T) {
 	s := newStack(e, "probe")
 	s.up()
 
-	files := s.stateFiles()
-	require.Len(t, files, 1)
-	data, err := os.ReadFile(files[0])
+	data, err := os.ReadFile(s.file)
 	require.NoError(t, err)
-	var state map[string]any
-	require.NoError(t, json.Unmarshal(data, &state))
-	services, ok := state["services"].(map[string]any)
-	require.True(t, ok, "state file has no services: %s", data)
-	services["db"] = victim.id
-	data, err = json.Marshal(state)
+	other := filepath.Join(t.TempDir(), "compose.yaml")
+	require.NoError(t, os.WriteFile(other, data, 0o600))
+	canonical, err := filepath.EvalSymlinks(other)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(files[0], data, 0o600))
+	sum := sha256.Sum256([]byte(canonical))
+	project := filepath.Join(filepath.Dir(canonical), fmt.Sprintf(".jerboa-compose-%x.json", sum[:16]))
+	planted, err := json.Marshal(map[string]any{
+		"project":  project,
+		"services": map[string]string{"db": victim.id, "web": s.web.id},
+	})
+	require.NoError(t, err)
+	dir := filepath.Join(e.home, ".jerboa", "compose")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, fmt.Sprintf("%x.json", sum[:16]))
+	require.NoError(t, os.WriteFile(path, planted, 0o600))
 
-	res := e.run("compose", "down", s.file)
+	res := e.run("compose", "down", other)
 	require.Equalf(t, 1, res.code, "compose down on a state file that names another VM:\n%s", res.all())
 	require.Equal(t, "running", e.vmState(victim.id), "compose down stopped a VM that is not the stack's")
 	require.Equal(t, "running", e.vmState(s.web.id), "compose down must check every VM before it stops any")
 	require.True(t, strings.Contains(res.all(), "victim") || strings.Contains(res.all(), victim.id), "the error must name the VM:\n%s", res.all())
+	require.FileExists(t, path, "a refused state stays for the user to inspect")
 }

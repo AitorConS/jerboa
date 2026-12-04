@@ -89,7 +89,7 @@ func startStubServer(t *testing.T) string {
 					case req.Method == "Auth.Hello":
 						resp.Result = helloOK("secret-token", req.Params, api.ProtoVersion)
 					case req.Method == "Daemon.Version":
-						resp.Result = json.RawMessage(`{"version":"v1.2.3"}`)
+						resp.Result = json.RawMessage(`{"version":"v1.2.3","kernel":"v0.2.5"}`)
 					case strings.Contains(string(req.Params), "FORCE_ERROR"):
 						resp.Error = &api.RPCError{Code: -32000, Message: "boom"}
 					}
@@ -112,6 +112,9 @@ func TestClient_AllMethods(t *testing.T) {
 	ver, err := c.DaemonVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "v1.2.3", ver)
+	info, err := c.DaemonInfo(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "v0.2.5", info.Kernel)
 
 	_, err = c.Run(ctx, api.RunParams{Image: "hello:latest"})
 	require.NoError(t, err)
@@ -130,8 +133,6 @@ func TestClient_AllMethods(t *testing.T) {
 	_, err = c.Inspect(ctx, "id")
 	require.NoError(t, err)
 	_, err = c.Stats(ctx, "id")
-	require.NoError(t, err)
-	_, err = c.NodeList(ctx)
 	require.NoError(t, err)
 
 	_, err = c.NetworkCreate(ctx, "net", "10.0.0.0/24", "bridge")

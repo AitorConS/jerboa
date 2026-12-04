@@ -23,6 +23,8 @@ INVENTORY_FIELDS = {2: {
 
 
 class KernelCandidateTests(unittest.TestCase):
+    rootfs_missing = None
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -39,6 +41,8 @@ class KernelCandidateTests(unittest.TestCase):
         Path('scripts').mkdir()
         Path('scripts/install.sh').write_text('#!/bin/sh\n# tested bootstrap\nMIN_GENERATED=""\n')
         Path('kernel').mkdir()
+        for name in c.RELEASE_LICENSES:
+            Path(name).write_text(name + ' text\n')
         Path('kernel/VERSION').write_text('0.2.1\n')
         for name in ['tools/bin/mkfs', 'tools/bin/dump', 'platform/pc/boot/boot.img',
                      'platform/pc/bin/kernel.img', 'platform/pc/bin/kernel.elf']:
@@ -187,6 +191,10 @@ class KernelCandidateTests(unittest.TestCase):
                 archive.add(Path('kernel-candidate') / filename, arcname='root/.jerboa/tools/' + name)
             data = b'daemon'; info = tarfile.TarInfo('usr/local/bin/jerboad'); info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
+            for path in c.ROOTFS_LICENSES:
+                if path != self.rootfs_missing:
+                    data = b'license'; info = tarfile.TarInfo(path); info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
         with patch.object(c, 'sign'), patch.object(c, 'run', return_value='jerboa v1.0.0\n'), patch.object(c, 'download') as download, \
                 patch.object(c, 'release_notes', return_value='### Fixed\n\n- A thing.\n') as notes:
             c.assemble()
@@ -286,6 +294,10 @@ class KernelCandidateTests(unittest.TestCase):
         # The changelog entry travels in the signed inventory as the release notes.
         self.assertEqual(Path('candidate/payload/releases/v1.0.0/notes.md').read_text(), '### Fixed\n\n- A thing.\n')
         self.assertEqual(inv['assets']['releases/v1.0.0/notes.md'], c.digest('candidate/payload/releases/v1.0.0/notes.md'))
+        # The license texts of the Linux downloads travel the same way.
+        for name in c.RELEASE_LICENSES:
+            self.assertEqual(Path(f'candidate/payload/releases/v1.0.0/{name}').read_text(), name + ' text\n')
+            self.assertEqual(inv['assets'][f'releases/v1.0.0/{name}'], c.digest(name))
         for name, filename in c.KERNEL_FILES.items():
             self.assertEqual(manifest['components']['kernel']['files'][name]['sha256'], self.record['files'][filename]['sha256'])
         # CLI and daemon binaries ship a zstd variant beside them, covered by
@@ -313,9 +325,9 @@ class KernelCandidateTests(unittest.TestCase):
         c.write_json('authorized-run.json', {'run_id': inv['run_id'], 'engine_sha': inv['engine_sha']})
         for name in ['manifest.json', 'inventory.json']:
             Path('candidate/' + name + '.minisig').write_bytes(b'signature')
-        store = {}; events = []
-        def put(path, key, *args, **kwargs):
-            store[key] = Path(path).read_bytes(); events.append(('put', key))
+        store = {}; events = []; types = {}
+        def put(path, key, immutable=True, content_type='application/octet-stream'):
+            store[key] = Path(path).read_bytes(); events.append(('put', key)); types[key] = content_type
         def download(url, target):
             key = url[len(c.BASE) + 1:]
             Path(target).write_bytes(store[key]); events.append(('get', key))
@@ -335,6 +347,12 @@ class KernelCandidateTests(unittest.TestCase):
             key = 'kernel/v0.2.1/' + filename
             self.assertEqual(store[key], Path('kernel-candidate', filename).read_bytes())
             self.assertLess(events.index(('get', key)), switch)
+        for name in c.RELEASE_LICENSES:
+            key = 'releases/v1.0.0/' + name
+            self.assertEqual(store[key], Path(name).read_bytes())
+            self.assertEqual(types[key], 'text/plain')
+            self.assertLess(events.index(('get', key)), switch)
+        self.assertEqual(types['cli/v1.0.0/jerboa-linux-amd64'], 'application/octet-stream')
 
     def test_mac_x86_guest_files_are_the_selected_toolset(self):
         from types import SimpleNamespace
@@ -373,6 +391,22 @@ class KernelCandidateTests(unittest.TestCase):
         c.write_json('candidate/inventory.json', inv)
         with patch.object(c, 'verify_signature'), self.assertRaisesRegex(ValueError, 'candidate channel'):
             c.verify_candidate('candidate')
+
+    def test_release_must_publish_license_texts(self):
+        for name in c.RELEASE_LICENSES:
+            with self.subTest(name=name):
+                self.doCleanups(); self.setUp()
+                Path(name).unlink()
+                with self.assertRaises(FileNotFoundError):
+                    self.assemble()
+
+    def test_rootfs_must_ship_license_texts(self):
+        for path in c.ROOTFS_LICENSES:
+            with self.subTest(path=path):
+                self.doCleanups(); self.setUp()
+                self.rootfs_missing = path
+                with self.assertRaisesRegex(ValueError, 'Distro license texts missing: ' + path):
+                    self.assemble()
 
     def test_rootfs_cannot_ship_another_kernel(self):
         _, manifest = self.assemble()

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <runtime.h>
 #include <stdlib.h>
 #include <http.h>

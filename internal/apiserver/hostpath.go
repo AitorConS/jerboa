@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -59,4 +60,24 @@ func checkHostImagePath(ctx context.Context, p string) (string, error) {
 		return "", fmt.Errorf("image path %q is not owned by the calling user", p)
 	}
 	return real, nil
+}
+
+// rejectELFImage refuses a client-supplied image path that is an ELF binary
+// rather than a disk image, for every client (jerboa run, compose, Desktop):
+// booting one fails late and obscurely. A file that cannot be read is left
+// for the hypervisor to report.
+func rejectELFImage(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(f, magic); err != nil {
+		return nil
+	}
+	if string(magic) == "\x7fELF" {
+		return fmt.Errorf("%s is an ELF binary, not a bootable disk image; build it first with 'jerboa build --name <name> %s' and run <name>:latest", p, p)
+	}
+	return nil
 }

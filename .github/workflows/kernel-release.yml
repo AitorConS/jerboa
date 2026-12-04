@@ -59,6 +59,7 @@ jobs:
           cp kernel/output/tools/bin/dump             dist/dump-linux-amd64
           cp kernel/output/platform/pc/bin/kernel.img dist/kernel.img
           cp kernel/output/platform/pc/boot/boot.img  dist/boot.img
+          cp kernel/THIRD_PARTY_LICENSES              dist/THIRD_PARTY_LICENSES
           # Firecracker boots a PVH ELF kernel (no BIOS boot sector), unlike the
           # QEMU kernel.img. The Nanos pc kernel.elf already carries the PVH note
           # (Xen ELFNOTE type 18); strip debug info (keeping symbols, same recipe

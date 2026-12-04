@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* Various now() callbacks that can be accessed from both the kernel and from
  * the userspace vdso
  *

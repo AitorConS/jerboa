@@ -22,8 +22,8 @@ import (
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +77,7 @@ func newFaultEnv(t *testing.T) *faultEnv {
 	require.NoError(t, err)
 	_, err = e.nets.Create(faultNet, faultSubnet, "bridge")
 	require.NoError(t, err)
-	e.s = &Server{mgr: e.mgr, netStore: e.nets, volStore: e.vols, imgStore: e.imgs, resolver: scheduler.NewResolver(e.mgr)}
+	e.s = &Server{mgr: e.mgr, netStore: e.nets, volStore: e.vols, imgStore: e.imgs, resolver: vmdns.NewResolver(e.mgr)}
 	return e
 }
 
@@ -210,7 +210,7 @@ func isStateFile(path string) bool { return filepath.Base(path) == "state.json" 
 // returns its address. configure runs before Serve.
 func (e *faultEnv) served(configure func(*Server)) string {
 	e.t.Helper()
-	srv, err := NewServer(e.mgr, e.nets, "tcp://127.0.0.1:0", nil, "test", nil)
+	srv, err := NewServer(e.mgr, e.nets, "tcp://127.0.0.1:0", nil, "test")
 	require.NoError(e.t, err)
 	srv.SetImageStore(e.imgs)
 	srv.SetVolumeStore(e.vols)

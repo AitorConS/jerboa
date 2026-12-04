@@ -440,6 +440,20 @@ Promotion never substitutes the installer from its own checkout. Retrying a
 legacy candidate without a tracked installer leaves the bootstrap alias alone;
 publish a new candidate to update it.
 
+### License texts
+
+Candidate assembly also publishes, from its checkout, `LICENSE`, `NOTICE`,
+`THIRD_PARTY_LICENSES-go.txt` and `kernel/THIRD_PARTY_LICENSES` at
+`releases/<version>/<same path>` in the signed inventory
+(`candidate.RELEASE_LICENSES`); promotion serves them as `text/plain`. The
+manifest cannot name them, because released clients reject unknown manifest
+fields, so clients check them against the inventory instead: its signature, a
+trusted comment `candidate:<run> version:<version>` naming the release, and the
+SHA-256 it records. `install.sh` installs the first three in
+`/usr/local/share/doc/jerboa`, and the CLI downloads the kernel's into the tools
+directory with the kernel files (`internal/tools`). A release published before
+these files existed has none in its inventory, and both go on without them.
+
 ## Image registry operations
 
 The image registry (`registry.jerboa.dev`, [user guide]({% link registry.md %}),

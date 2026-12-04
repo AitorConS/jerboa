@@ -1,6 +1,9 @@
 //go:build linux || (darwin && arm64)
 
-package scheduler
+// Package vmdns resolves the names of this daemon's VMs (ID, name, aliases)
+// to their addresses on jerboa networks, from the VM manager's in-memory
+// state. The daemon's guest DNS server and its DNS.* RPCs answer from it.
+package vmdns
 
 import (
 	"fmt"

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <kernel.h>
 #include <lwip.h>
 #include <lwip/priv/tcp_priv.h>

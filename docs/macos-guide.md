@@ -355,7 +355,7 @@ Requirements and limits:
   including environment variables and secrets. Treat them as sensitive.
 - Snapshots are for local development, not backups.
 
-More detail: [Spark snapshots on macOS]({% link macos-snapshots.md %}).
+More detail: [VM snapshots]({% link snapshots.md %}).
 
 ## Stats
 

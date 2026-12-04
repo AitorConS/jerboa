@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <kernel.h>
 #include <kvm_platform.h>
 #include <region.h>

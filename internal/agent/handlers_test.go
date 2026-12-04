@@ -108,7 +108,6 @@ func TestHandlers_SuccessAgainstStubDaemon(t *testing.T) {
 		{http.MethodGet, "/v1/dns", ""},
 		{http.MethodGet, "/v1/dns/resolve?name=web&network=app", ""},
 		{http.MethodGet, "/v1/dns/resolve?name=web&all=true", ""},
-		{http.MethodGet, "/v1/nodes", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

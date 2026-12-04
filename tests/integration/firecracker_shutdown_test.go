@@ -98,7 +98,7 @@ func TestFirecrackerStopSyncsVolume(t *testing.T) {
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	socket := filepath.Join(os.TempDir(), fmt.Sprintf("jerboad-fc-shutdown-%d.sock", os.Getpid()))
-	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "", nil)
+	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "")
 	require.NoError(t, err)
 	srv.SetVolumeStore(volStore)
 	srv.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) { return volFmt, nil })

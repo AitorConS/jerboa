@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 struct partition_entry {
     u8 active;
     u8 chs_start[3];

@@ -41,12 +41,14 @@ func (k *minisignKey) public() string {
 	return base64.StdEncoding.EncodeToString(append(append([]byte("Ed"), k.id[:]...), k.pub...))
 }
 
-func (k *minisignKey) sign(msg []byte) []byte {
+func (k *minisignKey) sign(msg []byte) []byte { return k.signComment(msg, "t") }
+
+func (k *minisignKey) signComment(msg []byte, comment string) []byte {
 	sig := ed25519.Sign(k.priv, msg)
 	blob := append(append([]byte("Ed"), k.id[:]...), sig...)
-	global := ed25519.Sign(k.priv, append(append([]byte{}, sig...), []byte("t")...))
-	return []byte(fmt.Sprintf("untrusted comment: t\n%s\ntrusted comment: t\n%s\n",
-		base64.StdEncoding.EncodeToString(blob), base64.StdEncoding.EncodeToString(global)))
+	global := ed25519.Sign(k.priv, append(append([]byte{}, sig...), []byte(comment)...))
+	return []byte(fmt.Sprintf("untrusted comment: t\n%s\ntrusted comment: %s\n%s\n",
+		base64.StdEncoding.EncodeToString(blob), comment, base64.StdEncoding.EncodeToString(global)))
 }
 
 // toolsetOrigin serves a signed toolset for v0.2.3 with an mkfs for this host

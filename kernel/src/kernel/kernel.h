@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* main header for kernel objects */
 #include <runtime.h>
 #include <kernel_heaps.h>

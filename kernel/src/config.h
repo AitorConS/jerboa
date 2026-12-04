@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* identity-mapped space for initial page tables */
 #define INITIAL_PAGES_SIZE (1 * MB)
 

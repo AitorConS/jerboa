@@ -65,7 +65,6 @@ func fdCommands() []fdCommand {
 		{"dns resolve", []string{"dns", "resolve", "web"}},
 		{"dns list", []string{"dns", "list"}},
 		{"dns resolve-all", []string{"dns", "resolve-all", "web"}},
-		{"node ls", []string{"node", "ls"}},
 		{"system df", []string{"system", "df"}},
 		{"system prune", []string{"system", "prune", "--yes"}},
 		{"system prune dry-run", []string{"system", "prune", "--dry-run"}},

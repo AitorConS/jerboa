@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /**
  * Basic unit testing for random implementation, using Fourmilab's ent.
  *

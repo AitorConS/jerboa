@@ -104,6 +104,11 @@ What it sets up:
 - `jerboa` and `jerboad`, checked against the release's signed manifest (which
   must be signed for the stable channel, also with `--version X.Y.Z`), plus
   QEMU and Firecracker
+- jerboa's `LICENSE` and `NOTICE` and the license texts of the Go modules in
+  `jerboa` and `jerboad` (`THIRD_PARTY_LICENSES-go.txt`), in
+  `/usr/local/share/doc/jerboa`, checked against the release's signed
+  inventory. The kernel's third-party license texts land as
+  `THIRD_PARTY_LICENSES` next to the kernel files when Jerboa downloads them
 - a system user `jerboa` (home `/var/lib/jerboa`, in the `kvm` group when the
   host has `/dev/kvm`) that the daemon runs as: it is not root, and it holds
   only the network capabilities it needs (`CAP_NET_ADMIN`, `CAP_NET_RAW`,
@@ -311,7 +316,17 @@ jerboa logs <vm-id> -f
 
 ## Networking And Ports
 
-Port publishing is tied to managed networking. There is no SLIRP fallback.
+Publishing a port is one flag, as with `docker run`:
+
+```bash
+jerboa run myapp:latest -p 8080:80 --name web
+```
+
+On Linux and Windows the published port reaches the VM through a managed
+network. Without `--network`, the VM joins the `default` network, which the
+daemon creates the first time it is needed (see
+[The default network]({% link cli-reference.md %}#the-default-network)). Create
+a network of your own to keep a group of VMs together and apart from the rest:
 
 ```bash
 jerboa network create app
@@ -335,11 +350,14 @@ the host already has. If your LAN uses `192.168.77.0/24`, pick another private
 
 Important (Linux and Windows):
 
-- `-p/--port` requires `--network`
+- `-p/--port` without `--network` uses the `default` network; there is no
+  SLIRP fallback
+- `--network none` runs a VM without any network, even when its image has
+  `[run] ports` (they are then not published)
 - TCP and UDP ports are published through kernel NAT (nftables), the default
   on Linux where it is available
 - On WSL2, with `jerboad --port-publish proxy`, or where kernel NAT is missing,
-  the userspace proxy forwards TCP only and skips UDP mappings with a warning
+  a userspace proxy forwards TCP and UDP
   (see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux))
 
 **macOS:** `-p` works without `--network`, and both TCP and UDP ports are
@@ -367,7 +385,8 @@ Guests on Linux are IPv4 only: a network's bridge has IPv6 and router
 advertisements turned off, and frames that are neither IPv4 nor ARP are
 dropped.
 
-VMs join only networks created with `jerboa network create`. On Linux the
+VMs join only networks created with `jerboa network create`, or the
+`default` network the daemon creates. On Linux the
 daemon installs nftables rules (tables `inet jerboa_guard` and
 `bridge jerboa_guard`) that keep guests away from the host's `127.0.0.1`, stop
 traffic routed between two Jerboa networks, let hosts outside reach guests only
