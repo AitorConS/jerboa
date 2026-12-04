@@ -24,6 +24,10 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-04
+
+Kernel toolset 0.2.6.
+
 ### Added
 
 - **The kernel's third-party license texts ship with it.** The macOS
@@ -1626,6 +1630,7 @@ release.
 - Windows support through WSL2, and `uni upgrade`.
 
 [Unreleased]: https://github.com/AitorConS/jerboa/commits/main
+[0.64.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.64.0
 [0.63.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.63.0
 [0.62.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.62.0
 [0.61.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.61.0
