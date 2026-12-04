@@ -221,13 +221,21 @@ def stable_floor(manifest):
     return floor
 
 
+def dependabot_update(run):
+    """Dependabot's version-update jobs report on whatever commit main points at
+    when they run. They check dependency manifests for updates, not the
+    commit, so their result says nothing about whether it passed."""
+    return run.get('name') == 'Dependabot' and (run.get('app') or {}).get('slug') == 'github-actions'
+
+
 def check_runtime(revision):
     """The hypervisor commit must be on its repository's main with green checks."""
     compare = api(f'repos/{RUNTIME_REPOSITORY}/compare/{revision}...main')
     if compare.get('status') not in ('identical', 'ahead'):
         raise ValueError(f'runtime_sha {revision} is not on the main branch of {RUNTIME_REPOSITORY}; '
                          'use a commit of main (gh api repos/' + RUNTIME_REPOSITORY + '/commits/main --jq .sha)')
-    runs = api(f'repos/{RUNTIME_REPOSITORY}/commits/{revision}/check-runs?per_page=100').get('check_runs', [])
+    runs = [r for r in api(f'repos/{RUNTIME_REPOSITORY}/commits/{revision}/check-runs?per_page=100').get('check_runs', [])
+            if not dependabot_update(r)]
     bad = sorted({f'{r.get("name")}: {r.get("conclusion") or r.get("status")}' for r in runs
                   if r.get('status') != 'completed' or r.get('conclusion') not in ('success', 'skipped', 'neutral')})
     if bad or not any(r.get('conclusion') == 'success' for r in runs):
