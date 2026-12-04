@@ -491,6 +491,21 @@ func (m *FirecrackerManager) Remove(_ context.Context, id string) error {
 		return fmt.Errorf(vmmName+" remove %s: %w", id, err)
 	}
 	defer release()
+	return m.removeClaimed(id, v)
+}
+
+// RemoveVM deletes v only while it is still the registration under v.ID.
+func (m *FirecrackerManager) RemoveVM(_ context.Context, v *VM) error {
+	release, err := m.claimExact(v, "remove")
+	if err != nil {
+		return fmt.Errorf(vmmName+" remove %s: %w", v.ID, err)
+	}
+	defer release()
+	return m.removeClaimed(v.ID, v)
+}
+
+// removeClaimed removes v, on which the caller holds the remove claim.
+func (m *FirecrackerManager) removeClaimed(id string, v *VM) error {
 	if st := v.GetState(); st != StateStopped && st != StateCreated {
 		return fmt.Errorf(vmmName+" remove %s: vm is %s, must be stopped first", id, st)
 	}
