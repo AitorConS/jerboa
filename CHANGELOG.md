@@ -197,6 +197,12 @@ Which versions exist, and where:
   the VM up again by ID and could land on the replacement and delete it once
   stopped. Removal now acts only on the VM it checked.
 
+- **A guest no longer halts with `assertion remain-- > 0 failed` when the
+  host is busy.** A CPU waiting to resume a kernel context gave up after a
+  fixed number of spins, under a second, while the vCPU holding it could be
+  descheduled by the host for longer. It now waits up to 30 seconds, then
+  halts naming the context and the CPU that still holds it.
+
 - **A malformed entry in an image's `[run] ports` is reported**: the daemon
   logs a warning naming the image and the entry, and publishes the other
   entries, instead of silently publishing none of them. (#351)

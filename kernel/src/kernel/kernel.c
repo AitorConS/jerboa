@@ -109,6 +109,29 @@ define_closure_function(2, 0, void, free_kernel_context,
     }
 }
 
+/* The slow path of context_acquire(), once the spin limit has passed. The
+   CPU that owns ctx can be a vCPU the host has descheduled, which on a
+   loaded host lasts longer than any fixed number of pauses, so wait by time.
+   Without a clock yet, give up after one more spin limit. */
+void context_acquire_wait(context ctx)
+{
+    volatile u32 *ac = &ctx->active_cpu;
+    timestamp start = kern_now(CLOCK_ID_MONOTONIC_RAW);
+    u64 rounds = 0;
+    while (*ac != -1u) {
+        for (int i = 0; i < 1024 && *ac != -1u; i++)
+            kern_pause();
+        if (*ac == -1u)
+            break;
+        boolean expired = start == -1ull ?
+            ++rounds > (CONTEXT_RESUME_SPIN_LIMIT >> 10) :
+            kern_now(CLOCK_ID_MONOTONIC_RAW) - start > seconds(CONTEXT_ACQUIRE_TIMEOUT_SECONDS);
+        if (expired)
+            halt("%s: ctx %p, type %d, still held by cpu %d after %d seconds\n", func_ss,
+                 ctx, ctx->type, *ac, CONTEXT_ACQUIRE_TIMEOUT_SECONDS);
+    }
+}
+
 static void kernel_context_pause(context c)
 {
     context_release_refcount(c);
