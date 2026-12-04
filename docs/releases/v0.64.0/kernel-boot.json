@@ -1,0 +1,48 @@
+{
+  "checks": {
+    "firecracker": "pass",
+    "qemu": "pass"
+  },
+  "hypervisors": {
+    "firecracker": "Firecracker v1.17.0\n\n2026-12-04T14:21:33.815488161 [anonymous-instance:main] Firecracker exiting successfully. exit_code=0",
+    "qemu": "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.3)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers"
+  },
+  "logs": {
+    "firecracker": {
+      "sha256": "b702e983ed33ab7c8cb05d7b36e23344c2352c6d5e5951f160a580f9f070f79c",
+      "size": 3557
+    },
+    "qemu": {
+      "sha256": "deeb6cf99496d8787d5d5ccf326d83c428e9cc6725739177d9c2ac4b27d478d2",
+      "size": 276
+    }
+  },
+  "toolset": {
+    "engine_sha": "3a0d1180021b6610e396f1a8c788755d6184196f",
+    "files": {
+      "boot.img": {
+        "sha256": "2f17e303ed16e4c8deef49061e6684ad70be56c1c3bc6dce71b47103ee0c19cc",
+        "size": 51200
+      },
+      "dump-linux-amd64": {
+        "sha256": "26119c2b501300443cc9d6baf201691957fb8c2a542e0562719fea156058b921",
+        "size": 1888976
+      },
+      "kernel-fc.img": {
+        "sha256": "dd97e6b7a00f4818f5b24dd1e35babd45dd9480e40343a16678d1a2cf66b9511",
+        "size": 1624040
+      },
+      "kernel.img": {
+        "sha256": "dd97e6b7a00f4818f5b24dd1e35babd45dd9480e40343a16678d1a2cf66b9511",
+        "size": 1624040
+      },
+      "mkfs-linux-amd64": {
+        "sha256": "8f6cd4eea1495ae2e97dc60786c8034ad29a29f0350fba7ef86ca99a7ed64c34",
+        "size": 2789464
+      }
+    },
+    "kernel_source": "build",
+    "kernel_version": "v0.2.6",
+    "run_id": "47348239554"
+  }
+}
