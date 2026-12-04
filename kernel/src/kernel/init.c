@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <kernel.h>
 #include <pci.h>
 #include <pagecache.h>
@@ -37,6 +38,11 @@ BSS_RO_AFTER_INIT u64 kernel_phys_offset;   /* offset between kernel location an
 BSS_RO_AFTER_INIT u64 kas_kern_offset;
 BSS_RO_AFTER_INIT heap kas_heap;
 BSS_RO_AFTER_INIT static kernel_heaps init_heaps;
+
+/* Interned at boot: vm_exit() may follow a failure that holds the symbol lock. */
+BSS_RO_AFTER_INIT static struct {
+    symbol expected_exit_code, reboot_on_exit, idle_on_exit, debug_exit;
+} exit_syms;
 
 #define SHUTDOWN_COMPLETIONS_SIZE 8
 
@@ -170,11 +176,13 @@ void init_kernel_heaps(void)
     heaps.virtual_page = create_id_heap_backed(&bootstrap, &bootstrap,
                                                (heap)heaps.virtual_huge, PAGESIZE, true);
     u64 virt_base;
+    range pages_virt;
     boolean kernmem_equals_dmamem = (pageflags_kernel_data().w == pageflags_dma().w);
     if (kernmem_equals_dmamem) {
         heaps.page_backed = heaps.linear_backed;
         init_page_tables((heap)heaps.physical, kvmem.linear);
         virt_base = kvmem.linear.start;
+        pages_virt = kvmem.linear;
     } else {
         /* The linear_backed heap cannot be used for non-DMA kernel data, thus we need another
          * linear mapping for the page tables: do this mapping, then use it to create the
@@ -186,13 +194,20 @@ void init_kernel_heaps(void)
         heaps.page_backed = mem_debug_backed(&bootstrap, heaps.page_backed, PAGESIZE_2M, true);
 #endif
         virt_base = mapped_virt.start;
+        pages_virt = mapped_virt;
     }
 
     boolean is_lowmem = is_low_memory_machine();
     pageheap_init_done(pointer_from_u64(virt_base),
                        is_lowmem ? PAGEHEAP_LOWMEM_PAGESIZE : PAGESIZE_2M);
     u64 memory_reserve = is_lowmem ? PAGEHEAP_LOWMEM_MEMORY_RESERVE : PAGEHEAP_MEMORY_RESERVE;
-    heaps.pages = reserve_heap_wrapper(&bootstrap, (heap)heaps.page_backed, memory_reserve);
+    /* The page cache and programs take their pages wherever they are free:
+     * keep the reserve in whole blocks, which kernel heaps can grow by. */
+    pageheap_set_reserve(memory_reserve);
+    backed_heap pages_backed = allocate_linear_backed_heap(&bootstrap, pageheap_unreserved(),
+                                                           pages_virt, true);
+    assert(pages_backed != INVALID_ADDRESS);
+    heaps.pages = reserve_heap_wrapper(&bootstrap, (heap)pages_backed, memory_reserve);
     int max_mcache_order = is_lowmem ? MAX_LOWMEM_MCACHE_ORDER : MAX_MCACHE_ORDER;
     bytes pagesize = is_lowmem ? U64_FROM_BIT(max_mcache_order + 1) : PAGESIZE_2M;
     heaps.general = allocate_mcache(&bootstrap, (heap)heaps.page_backed, 5, max_mcache_order,
@@ -512,6 +527,11 @@ static u64 mm_clean_and_wait(u64 clean_bytes, u32 flags)
             mm_debug("%s: storage sync failed: %v\n", func_ss, s);
             timm_dealloc(s);
         }
+        /* The sync wrote dirty pages back, which the cleaners above could not
+         * free: free them now, or the caller sees no progress and fails its
+         * allocation although memory can be had. Without waiting: the
+         * cleaners run with the list locked. */
+        remain -= mm_clean(remain, true, flags & ~MEMCLEAN_CANWAIT);
     }
   done:
     cleaned = clean_bytes - remain;
@@ -750,6 +770,10 @@ void kernel_runtime_init(kernel_heaps kh)
     init_vectors(allocate_tagged_region(kh, tag_vector, pagesize, true), locked);
     init_strings(allocate_tagged_region(kh, tag_string, pagesize, true), locked);
     init_management(allocate_tagged_region(kh, tag_function_tuple, pagesize, true), locked);
+    exit_syms.expected_exit_code = sym(expected_exit_code);
+    exit_syms.reboot_on_exit = sym(reboot_on_exit);
+    exit_syms.idle_on_exit = sym(idle_on_exit);
+    exit_syms.debug_exit = sym(debug_exit);
 
     /* runtime and console init */
 #ifdef INIT_DEBUG
@@ -854,12 +878,16 @@ closure_function(3, 1, void, storage_shutdown,
     }
 }
 
-void __attribute__((noreturn)) kernel_shutdown(int status)
+static void __attribute__((noreturn)) shutdown(int status, boolean sync)
 {
-    boolean do_sync = !!root_fs;
+    boolean do_sync = sync && root_fs;
     heap locked = heap_locked(init_heaps);
-    status_handler completion = closure(locked, storage_shutdown, status, do_sync, do_sync);
+    status_handler completion = closure(locked, storage_shutdown, status, !!root_fs, do_sync);
+    if (completion == INVALID_ADDRESS)
+        vm_exit(status);
     merge m = allocate_merge(locked, completion);
+    if (m == INVALID_ADDRESS)
+        vm_exit(status);
     status_handler sh = apply_merge(m);
     shutdown_handler h;
 
@@ -869,8 +897,13 @@ void __attribute__((noreturn)) kernel_shutdown(int status)
     shutting_down |= SHUTDOWN_ONGOING;
     wakeup_or_interrupt_cpu_all();
 
-    vector_foreach(shutdown_completions, h)
-        apply(h, status, m);
+    /* The handlers flush the syslog file, write core dumps and print
+     * statistics, through the filesystem and the locks of the code that may
+     * just have failed: kernel_halt() skips them (see there). */
+    if (sync) {
+        vector_foreach(shutdown_completions, h)
+            apply(h, status, m);
+    }
     apply(sh, STATUS_OK);
     cpuinfo ci = current_cpu();
     if (ci->state == cpu_interrupt) {
@@ -879,6 +912,57 @@ void __attribute__((noreturn)) kernel_shutdown(int status)
         c->frame[FRAME_FULL] = false;
     }
     runloop();
+}
+
+void __attribute__((noreturn)) kernel_shutdown(int status)
+{
+    shutdown(status, true);
+}
+
+static struct {
+    struct timer t;
+    closure_struct(timer_handler, expired);
+    int status;
+} halt_timer;
+
+closure_func_basic(timer_handler, void, halt_timer_expired,
+                   u64 expiry, u64 overruns)
+{
+    if (overruns != timer_disabled)
+        vm_exit(halt_timer.status);
+}
+
+/* After a fatal error the kernel's state is not trusted: the failing code may
+ * hold a filesystem lock, or memory may have run out, and a sync could then
+ * block forever or fail again. Only the kernel log is saved; the volumes are
+ * left as a power loss would leave them, which their logs recover from.
+ *
+ * The shutdown handlers are skipped: none is needed to exit, and each can
+ * block on the failing code (the syslog, trace log and core dump handlers
+ * write files, strace prints its table, the missing-files list walks a table).
+ * The kernel log save goes through the storage driver, which the
+ * failing code may also hold: a timer bounds it, and the exit follows without
+ * it once KERNEL_HALT_TIMEOUT has passed. */
+void __attribute__((noreturn)) kernel_halt(int status)
+{
+    /* A second halt (a failed assertion or allocation in the halt itself), or
+     * one during a shutdown, comes from the shutdown: running it again would
+     * only fail again. Exit at once, without even the exit options of
+     * vm_exit(), whose lookups may need a lock the first failure holds. */
+    static u32 halting;
+    if (!compare_and_swap_32(&halting, 0, 1) || (shutting_down & SHUTDOWN_ONGOING)) {
+        if (vm_halt) {
+            apply(vm_halt, status);
+            machine_halt();
+        }
+        vm_shutdown(status);
+    }
+    halt_timer.status = status;
+    init_timer(&halt_timer.t);
+    register_timer(kernel_timers, &halt_timer.t, CLOCK_ID_MONOTONIC,
+                   KERNEL_HALT_TIMEOUT, false, 0,
+                   init_closure_func(&halt_timer.expired, timer_handler, halt_timer_expired));
+    shutdown(status, false);
 }
 
 static boolean vm_exit_match(u8 exit_code, tuple config, symbol option, boolean match_on_t)
@@ -935,17 +1019,17 @@ void vm_exit(u8 code)
 #endif
 
     tuple root = get_root_tuple();
-    if (vm_exit_match(code, root, sym(expected_exit_code), false))
+    if (vm_exit_match(code, root, exit_syms.expected_exit_code, false))
         code = 0;
     if (!(shutting_down & SHUTDOWN_POWER)) {
-        if (vm_exit_match(code, root, sym(reboot_on_exit), code != 0)) {
+        if (vm_exit_match(code, root, exit_syms.reboot_on_exit, code != 0)) {
             vm_reset();
-        } else if (vm_exit_match(code, root, sym(idle_on_exit), code == 0)) {
+        } else if (vm_exit_match(code, root, exit_syms.idle_on_exit, code == 0)) {
             send_ipi(TARGET_EXCLUSIVE_BROADCAST, shutdown_vector);
             machine_halt();
         }
     }
-    if (vm_halt && (!root || !get(root, sym(debug_exit)))) {
+    if (vm_halt && (!root || !get(root, exit_syms.debug_exit))) {
         apply(vm_halt, code);
         machine_halt();
     }

@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/AitorConS/jerboa/internal/scheduler"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 )
 
 // upstreamTimeout bounds a single forwarded query to an external resolver.
@@ -56,7 +56,7 @@ const maxUpstreamResponse = 65535
 
 // Server answers guest DNS queries from the daemon's in-memory VM state.
 type Server struct {
-	resolver *scheduler.Resolver
+	resolver *vmdns.Resolver
 	// upstream is the "host:port" of a fallback resolver for names the daemon
 	// does not own. Empty disables forwarding (unknown names return NXDOMAIN).
 	upstream string
@@ -77,7 +77,7 @@ type Server struct {
 
 // New creates a Server backed by resolver, forwarding unknown names to upstream
 // (e.g. "1.1.1.1:53"). Pass an empty upstream to disable forwarding.
-func New(resolver *scheduler.Resolver, upstream string) *Server {
+func New(resolver *vmdns.Resolver, upstream string) *Server {
 	return &Server{
 		resolver: resolver,
 		upstream: upstream,
@@ -240,7 +240,7 @@ const maxAnswers = 16
 
 // ipv4s returns the IPv4 addresses of recs, leaving out records that hold
 // none.
-func ipv4s(recs []scheduler.Record) [][4]byte {
+func ipv4s(recs []vmdns.Record) [][4]byte {
 	ips := make([][4]byte, 0, len(recs))
 	for _, rec := range recs {
 		if ip := net.ParseIP(rec.IP).To4(); ip != nil {

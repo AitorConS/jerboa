@@ -16,7 +16,7 @@ nav_order: 5
 
 ---
 
-Jerboa compose is a small, project-local stack format implemented in `internal/compose/`.
+Jerboa compose is a small, project-local stack format implemented in `internal/compose/`. The daemon runs the stacks and keeps their state; the CLI sends it the compose file.
 
 ## File Format
 
@@ -110,31 +110,55 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
   created or removed by compose (an external volume takes no `size`, an external
   network no `subnet`)
 - `compose down --volumes` removes only volumes created by that stack
-- stacks are tracked by separate state files in `~/.jerboa/compose/<hash>.json`
-  (private to the user); the hash identifies the full canonical compose path.
-  Project content cannot provide the state that tells `compose down` what to
-  stop and remove
-- a state file left next to the compose file by an earlier version
-  (`.jerboa-compose-<hash>.json`) is taken over and moved to `~/.jerboa/compose`
+- the daemon keeps every stack (`compose up` sends it the compose file; the
+  daemon creates the volumes and networks, runs the services and records each
+  step in `~/.jerboa/compose-projects/` of the user running `jerboad`). The CLI
+  keeps only a copy for the previous version (see
+  [Upgrading Existing Stacks](#upgrading-existing-stacks)), so any client (another shell, Jerboa Desktop, the CLI on the
+  Windows side of a WSL daemon) sees and takes down the same stacks. A stack is
+  identified by the canonical path of its compose file; `jerboa compose ls`
+  lists them
+- a state file an earlier version kept on the client (`~/.jerboa/compose/<hash>.json`,
+  or `.jerboa-compose-<hash>.json` next to the compose file) is handed to the
+  daemon by the first compose command run for that file (see
+  [Upgrading Existing Stacks](#upgrading-existing-stacks)). It is handed over
   only if it is this project's: owned by you and writable by nobody else,
   recording this compose file, naming only networks and volumes with this
-  project's `compose-<hash>-` prefix, and naming VMs by their full ID whose VM
-  name is a service of the compose file. Any other such file is reported as not
-  written by `compose up` for the project; `up`, `down`, `ps` and `logs` refuse
-  to act on it until you remove it
+  project's `compose-<hash>-` prefix and only services of the compose file, and
+  (checked by the daemon) naming each VM by its full ID with the service's name.
+  Any other such file is reported as not written by `compose up` for the
+  project; `up`, `down`, `ps` and `logs` refuse to act on it until you remove it
 - service names follow the same rules as network and volume names (letters,
   digits and `_.-`, starting with a letter or digit), since they become VM names
-- state is written atomically as resources are created, so a failed `up` can be cleaned with `down`
-- repeated `down` is safe; failed cleanup retains the remaining resources in state
+- the daemon writes the stack's state atomically as resources are created, so a
+  failed `up`, or one interrupted by a killed client or daemon, can be cleaned
+  with `down`; `up` shows the steps it took before failing
+- repeated `down` is safe; failed cleanup retains the remaining resources in
+  state, and `down` says so
+- one `up`, `down` or state hand-over runs per stack at a time; a second one is
+  refused as in progress instead of waiting
+- a service's VM stays the stack's when you stop it and `jerboa start` it again,
+  although `start` boots it as a new VM with a new ID: the daemon records the
+  new ID before booting it, and keeps the stack and service with every VM it
+  starts for one, so `ps` shows it and `down` takes it away even if the daemon
+  died in between. `jerboa start` of a service's VM is refused while an `up`,
+  `down` or hand-over of its stack runs
+- an image given as a file must be a disk image: the daemon refuses an ELF
+  binary (build it with `jerboa build` first), for `compose up` as for
+  `jerboa run`
 
 ## Commands
 
 ```bash
 jerboa compose up stack.yaml
 jerboa compose ps stack.yaml
+jerboa compose ls
 jerboa compose logs stack.yaml api
 jerboa compose down stack.yaml --volumes
 ```
+
+`compose ls` lists every stack the daemon keeps, by compose file path, with
+its number of services and how many are running.
 
 `compose down` flags: `--volumes` also removes the volumes the stack created,
 and `--force` sends SIGKILL at once instead of stopping the services
@@ -154,6 +178,39 @@ Services are removed in alphabetical order. Startup dependencies do not currentl
 determine shutdown ordering.
 
 ## Upgrading Existing Stacks
+
+### Stacks whose state the CLI kept
+
+Before compose moved into the daemon, the CLI kept each stack's state on the
+machine it ran on. After upgrading both the CLI and `jerboad`, the first
+compose command for a compose file (`ps`, `up`, `down` or `logs`) hands that
+state to the daemon; nothing else changes and the stack's VMs keep running. A
+state file next to the compose file is then removed. The file in
+`~/.jerboa/compose` stays, marked as a copy of the daemon's project, and every
+compose command brings it up to date (and removes it once the stack is down).
+The daemon's state is the one that counts: a marked copy is never handed over
+again. The file is marked only once the daemon holds the state, so an
+interrupted hand-over is simply done again. A daemon
+older than the CLI cannot take it: the command says to restart the daemon, and
+the state stays on the client. A stack whose compose file was deleted or no
+longer parses is handed over too, so `jerboa compose down <path>` with the
+file's old path still takes it down. If an earlier version left two different
+states for one stack (one in `~/.jerboa/compose`, one next to the compose
+file), nothing is handed over: the command names both files, and you remove
+the one that is not current.
+
+Downgrading after the hand-over: the previous version reads the copy in
+`~/.jerboa/compose` and still manages the stack (`ps`, `logs`, `down`, and `up`
+once it is down). When it writes the file it drops the mark, so after the next
+upgrade the first compose command hands that state to the daemon in place of
+the one the daemon kept from before. A stack the previous version took down
+leaves no file, so the daemon still remembers it after the upgrade: `compose
+ps` shows its services as `unknown` and `compose up` asks for a `compose down`
+first, which clears it. Versions before 0.60.0, which look for the
+state next to the compose file, no longer find it: take stacks down with
+`compose down` before downgrading that far.
+
+### Stacks from before scoped names
 
 Stacks created before volumes and networks were scoped to their compose file
 used the plain names from the file. After upgrading, `compose up` creates new,

@@ -152,7 +152,8 @@ class WorkflowBindsArtifacts(unittest.TestCase):
                 self.assertRegex(j[name],r'\n    outputs:\n(      .*\n)*      \w+: \$\{\{ steps\.digest\.outputs\.')
         validate=(ROOT/'.github/workflows/validate.yml').read_text()
         self.assertIn('kernel_linux_sha256:\n        value: ${{ jobs.kernel-build.outputs.kernel_linux_sha256 }}',validate)
-        self.assertEqual(validate.count('artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"'),2)
+        # integration-tests, guest-tests and e2e-tests boot the kernel they download.
+        self.assertEqual(validate.count('artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"'),3)
 
     def test_mac_x86_guest_kernel_comes_from_the_candidate(self):
         job=jobs((ROOT/'.github/workflows/release.yml').read_text())['build-macos']

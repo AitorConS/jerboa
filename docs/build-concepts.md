@@ -387,7 +387,8 @@ KEY = "value"
 [run]                    # defaults inherited by `jerboa run` (flag > [run] > built-in)
 memory = "512M"
 cpus = 1
-ports = ["5432:5432"]    # applied when the VM joins a --network and no -p is given;
+ports = ["5432:5432"]    # applied when no -p is given (on Linux, without --network
+                         # the VM joins the `default` network to publish them);
                          # always published on 127.0.0.1 (a bind address here is
                          # ignored); `-p` overrides them
 

@@ -4,6 +4,19 @@ These tests boot the locally built kernel in an isolated VM. They do not use the
 installed daemon or modify existing images and volumes. Keep each work directory
 to inspect its `console.log` and disk; never reuse another workload's directory.
 
+`suite.py` builds and runs the storage tests, each followed by its reboot
+check on the same disk; CI runs it on the KVM runner with the kernel of the
+change (`validate.yml`, job `guest-tests`). To run it locally:
+
+```sh
+python3 tests/guest/suite.py build --out /tmp/guest-bin
+python3 tests/guest/suite.py run --bin /tmp/guest-bin --kernel "$KERNEL" \
+  --mkfs "$MKFS" --firecracker "$FIRECRACKER" --work /tmp/guest-suite
+```
+
+On macOS pass a Linux cross compiler with `--cc`. Add a test to its `CASES`
+when it needs nothing but a disk. The sections below describe each test.
+
 Compile the C files as static Linux executables for the guest architecture:
 
 ```sh
@@ -12,6 +25,7 @@ cc -O2 -Wall -Wextra -static -pthread clock.c -o clock
 cc -O2 -Wall -Wextra -static -pthread concurrent_append.c -o concurrent-append
 cc -O2 -Wall -Wextra -static -pthread disk_pressure.c -o disk-pressure
 cc -O2 -Wall -Wextra -static -pthread random_write.c -o random-write
+cc -O2 -Wall -Wextra -static -pthread sparse_random_write.c -o sparse-random-write
 cc -O2 -Wall -Wextra -static -pthread tcp_stream.c -o tcp-stream
 cc -O2 -Wall -Wextra -static -pthread tcp_receive_small.c -o tcp-receive-small
 ```
@@ -150,11 +164,102 @@ then boot the same disk with `--reuse-disk` and expect
 `CONCURRENT APPEND RESTART PASS`. A kernel that gives each of these writes an
 extent of its own halts on a failed allocation before the files are written.
 
+`pub_enomem.c` checks a write whose filesystem bookkeeping cannot be
+allocated. Run it with `--disk-size 256M --option tfs_fail_pub_entries:1`:
+the option, read from the root tuple, makes the kernel fail the next
+publication entry it creates as if memory had run out. The first write into a
+preallocated file fails, its data stays dirty, and the program expects
+`fsync()` to succeed, since a sync that runs out of memory reclaims some and
+retries (`PUB ENOMEM PASS`); boot again with `--reuse-disk` for
+`PUB ENOMEM RESTART PASS`, which checks the data. A kernel that loses the
+failed write's completion hangs in `fsync()`; one whose sync does not retry
+returns `EIO`. With `--option tfs_fail_pub_entries:1000000` and argument
+`exhaust`, every retry fails too: the program expects `fsync()` to give up
+with `EIO` instead of retrying forever (`PUB ENOMEM EXHAUST PASS`).
+
+`commit_chunks.c` checks the writeback of a file with more dirty ranges than
+one commit operation takes. Run it with `--disk-size 256M --option
+pagecache_fail_commit_ops:2`: the option makes the kernel fail the next two
+allocations of a second or later commit operation of a file as if memory had
+run out. The program writes every other page of an 8 MiB preallocated file,
+1024 separate dirty ranges, and expects `fsync()` to succeed
+(`COMMIT CHUNKS PASS`): the ranges left dirty are written by the retries.
+Boot again with `--reuse-disk` for `COMMIT CHUNKS RESTART PASS`, which checks
+every page. A kernel whose sync does not retry returns `EIO`.
+
+`pub_halt.c` checks a fatal kernel error with the filesystem lock held. Run
+it with `--disk-size 256M --option tfs_halt_on_pub_entry:64 --any-exit
+--expect 'tfs: test halt with the filesystem lock held'`: the kernel halts
+when it creates its 64th publication entry, inside a write. The VMM must
+exit; a kernel that syncs its volumes on the way out waits for the lock
+forever. Boot again with `--reuse-disk` for `PUB HALT RESTART PASS`: the file
+synced before the halt is intact. `--any-exit` accepts the failed exit when
+the marker is present.
+
+`signal_exit.c` checks that a program killed by a signal still gets the normal
+shutdown, unlike a kernel failure. With argument `abort` it writes `/note`
+without fsync and calls `abort()` while eight threads read a file larger than
+the page cache. Run it with `--cpus 1 --memory 128 --disk-size 1G --option
+expected_exit_code:6 --expect 'RAISING SIGNAL 6'`: on macOS only exit code 6
+counts as a clean exit (Firecracker on Linux exits 0 whatever the guest's
+code). Boot again with `--reuse-disk` for `SIGNAL RESTART PASS`: the
+shutdown synced `/note`. A kernel that skips the shutdown handlers and the
+sync fails both boots.
+
+`sparse_random_write.c` has four threads write 4 KiB blocks at scattered
+offsets of their own 1 GiB file, extended with ftruncate and never
+preallocated, then exit without syncing. Run it with `--cpus 4 --memory 2048
+--disk-size 6G` and expect `SPARSE RANDOM WRITE PASS`, then boot the same disk
+with `--reuse-disk` and expect `SPARSE RANDOM WRITE RESTART PASS`: every
+written block holds its data and every other block reads as zeros. A kernel
+whose shutdown sync returns while writeback of the many small dirty ranges is
+still in progress loses the blocks at the higher offsets. Pass `100000` as
+the program argument (writes per thread) for the many-extent case, with
+`--timeout 300` as in the CI suite. The program does not count extents. A
+kernel that gives each of these 400 000 writes an extent of its own runs out
+of memory for their bookkeeping: the writes fail at the exit sync, and the
+reboot check finds the blocks missing (a kernel that also loses the failed
+writes' completions hangs in that sync instead). With the 1 MiB windows of
+`tfs_sparse_window()` the run takes seconds.
+
+`sparse_window.c` covers the edge cases of the 1 MiB windows: writes that
+span a window boundary, that sit right before or after an existing extent,
+that reach the partial last block, and a truncate into the middle of a window
+followed by an extension. Every byte is compared with a model of the file,
+and the file must take more than 16 MiB of storage, which only the windows
+allocate: a kernel that maps these writes exactly fails.
+Run it with `--memory 512 --disk-size 1G` and expect `SPARSE WINDOW PASS`,
+then `SPARSE WINDOW RESTART PASS` with `--reuse-disk`.
+
 `large_write.c` writes and verifies 128 MiB in 16 MiB application writes. Run it
 with `--memory 2048` and expect `LARGE WRITE PASS`, then boot the same disk with
 `--reuse-disk --memory 2048` and expect `LARGE WRITE RESTART PASS`. This exercises
 large contiguous writeback waves, which must be split into virtio requests no
 larger than the native VMM's 4 MiB request limit.
+
+## Signal exits
+
+`signal_exit.c` raises a signal whose default action ends the program, while
+eight threads keep reading a 192 MiB file that does not fit in the page cache:
+argument `abort` calls `abort()` (core dump action, exit code 6) and `term`
+raises `SIGUSR1` (terminate action, exit code 10). It also writes `/note`
+without fsync, which the shutdown sync must save. Run each mode in a fresh work
+directory with `--cpus 1 --memory 128` and the expected exit code as a root
+option, then boot the same disk again:
+
+```sh
+python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIRECRACKER" --program ./signal-exit --work /tmp/signal-abort --cpus 1 --memory 128 --option expected_exit_code:6 --expect 'RAISING SIGNAL 6' abort
+python3 tests/guest/run.py --kernel "$KERNEL" --mkfs "$MKFS" --firecracker "$FIRECRACKER" --program ./signal-exit --work /tmp/signal-abort --cpus 1 --memory 128 --reuse-disk --expect 'SIGNAL RESTART PASS'
+```
+
+`expected_exit_code` turns only that exit code into a clean VM exit, so on
+macOS any other code fails the first boot. Firecracker on Linux exits 0
+whatever the guest's code; there the assertion check and the reboot check
+catch a failure. `run.py` fails any run whose console shows a kernel
+assertion. With a single CPU, every read completion during shutdown runs
+on the CPU that handled the signal: a kernel that leaves the thread's fault
+handler installed there fails `term` with `assertion !ctx->fault_handler
+failed` on every run.
 
 ## Secondary volume startup
 
@@ -180,7 +285,10 @@ with `--timeout`), then reboot the same disk for `EXTEND GAP CRASH PASS`.
 
 `uninit_integrity.c` fills freed blocks with a stale pattern, then checks a
 fallocated file through partial, overlapping and concurrent writes, truncate
-and regrow, byte for byte. Use a 512 MiB disk and 256 MiB RAM. Modes `full`
+and regrow, byte for byte. Use a 512 MiB disk and 256 MiB RAM: the program
+holds two 64 MiB images, so its fsyncs run short of memory, and a kernel whose
+sync fails instead of reclaiming memory fails them with ENOMEM. An arm64 guest
+has more memory left over: `full` reaches the same pressure with 160 MiB. Modes `full`
 (`UNINIT INTEGRITY PASS`, then `UNINIT INTEGRITY RESTART PASS`), `post`
 (synced writes into the regrown range: `UNINIT POST PASS`, then
 `UNINIT POST RESTART PASS`) and `crash` (kill the VMM after
@@ -213,3 +321,15 @@ makes the writer throttle sync during the workload.
 then deletes or truncates the filler and immediately writes the same amount
 again, eight times, without syncing: allocation must wait for released storage
 rather than fail (`REUSE ENOSPC PASS`).
+
+## Filesystem limits
+
+`fs_limits.c` takes a mode. `links` checks that symbolic links are followed at
+most 40 times while one path is resolved, nested links and the final link
+included, as on Linux: a deep chain of links used as intermediate components
+fails with `ELOOP` instead of overflowing the kernel stack (`FS LINKS PASS`).
+`readonly` needs a read-only root (`readonly_rootfs:t` in the manifest, for
+example `mkfs -t '(readonly_rootfs:t)'`) and checks that `utime*()` and
+`setxattr()` fail with `EROFS` and leave the file unchanged
+(`FS READONLY PASS`). `TestKernelFilesystemLimits` in `tests/e2e` compiles it
+and boots both modes under QEMU in CI.

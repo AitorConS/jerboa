@@ -393,6 +393,7 @@ def build_kernel(root: pathlib.Path, env: dict, log: Log, snapshot_head: str, di
     shutil.copyfile(boot, tools / "boot.img")
     (tools / "platform.txt").write_text("darwin-arm64\n")
     shutil.copyfile(jerboa / "kernel/VERSION", tools / "kernel-version.txt")
+    shutil.copyfile(jerboa / "kernel/THIRD_PARTY_LICENSES", tools / "THIRD_PARTY_LICENSES")
     return {"tools_dir": tools}
 
 

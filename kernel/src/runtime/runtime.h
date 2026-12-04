@@ -308,6 +308,15 @@ typedef struct merge *merge;
 merge allocate_merge(heap h, status_handler completion);
 status_handler apply_merge(merge m);
 
+/* Adds a part to m and completes it with s at once. apply(apply_merge(m), s)
+ * does not do that: apply() evaluates its closure argument twice, so it adds
+ * two parts and completes one, and m never completes. */
+static inline void merge_apply_status(merge m, status s)
+{
+    status_handler sh = apply_merge(m);
+    apply(sh, s);
+}
+
 void __stack_chk_guard_init();
 
 #define _countof(a) (sizeof(a) / sizeof(*(a)))

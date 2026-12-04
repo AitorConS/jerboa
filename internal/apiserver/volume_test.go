@@ -18,7 +18,7 @@ import (
 func TestVolumeAPIWithSeparateClientStorage(t *testing.T) {
 	store, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
-	s, err := NewServer(vm.NewMockManager(), nil, "tcp://127.0.0.1:0", nil, "test", nil)
+	s, err := NewServer(vm.NewMockManager(), nil, "tcp://127.0.0.1:0", nil, "test")
 	require.NoError(t, err)
 	s.SetVolumeStore(store)
 	ctx, cancel := context.WithCancel(context.Background())

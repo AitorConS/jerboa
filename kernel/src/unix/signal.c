@@ -1022,8 +1022,15 @@ closure_function(2, 2, void, coredump_shutdown_handler,
 {
     thread t = bound(t);
     struct siginfo *si = bound(si);
+    /* The dump reads user memory: catch faults on its pages, unless this
+     * context already does (a syscall context has its thread's handler). */
+    context ctx = get_current_context(current_cpu());
+    boolean borrow = !ctx->fault_handler;
+    if (borrow)
+        use_fault_handler(t->context.fault_handler);
     coredump(t, si, apply_merge(m));
-    clear_fault_handler();
+    if (borrow)
+        clear_fault_handler();
 }
 
 static void default_signal_action(thread t, queued_signal qs)
@@ -1087,7 +1094,16 @@ static void default_signal_action(thread t, queued_signal qs)
             dump_context(&t->syscall->uc.kc.context);
         }
     }
-    halt_with_code(VM_EXIT_SIGNAL(signum), ss("%s\n"), fate);
+    rprintf("%s\n", fate);
+    /* thread_return() installed the thread's fault handler on this CPU's kernel
+     * context and never gets to clear it: the shutdown below does not return.
+     * Left in place, it would trip the next use_fault_handler() on this CPU,
+     * such as a read completing while storage syncs. */
+    clear_fault_handler();
+    /* A program's death is a normal shutdown: run the shutdown handlers
+     * (core dump) and sync storage. halt_with_code() is for kernel failures
+     * and skips both. */
+    kernel_shutdown(VM_EXIT_SIGNAL(signum));
 }
 
 boolean dispatch_signals(thread t)

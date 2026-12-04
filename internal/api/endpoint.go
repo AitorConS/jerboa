@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,6 +40,25 @@ func parseEndpoint(endpoint string) (network, address string, err error) {
 	default:
 		return "", "", fmt.Errorf("api: unsupported endpoint scheme %q (use unix:// or tcp://)", scheme)
 	}
+}
+
+// ValidateEndpoint reports whether endpoint is one the client can dial: a
+// unix:// socket path, a bare socket path, or a tcp:// host:port.
+func ValidateEndpoint(endpoint string) error {
+	network, address, err := parseEndpoint(endpoint)
+	if err != nil {
+		return err
+	}
+	if network == "tcp" {
+		_, port, err := net.SplitHostPort(address)
+		if err != nil || port == "" {
+			return fmt.Errorf("api: tcp endpoint %q needs a host:port address", endpoint)
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("api: tcp endpoint %q: port must be 1-65535", endpoint)
+		}
+	}
+	return nil
 }
 
 // Listen binds a net.Listener for the given endpoint, clearing a stale Unix

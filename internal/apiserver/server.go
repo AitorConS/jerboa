@@ -22,30 +22,18 @@ import (
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
+	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
 )
-
-type ClusterMemberLister interface {
-	Members() []ClusterMember
-}
-
-type ClusterMember struct {
-	ID       string
-	Addr     string
-	Status   string
-	VMCount  int
-	CPUCap   int
-	MemCap   int64
-	LastSeen time.Time
-}
 
 // Server listens on a Unix socket and dispatches JSON-RPC requests to a
 // vm.Manager.
@@ -59,11 +47,12 @@ type Server struct {
 	hypervisor api.DaemonHypervisor
 	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
 	// empty when that kernel did not come from a toolset with a marker.
-	kernelDir    string
-	resolver     *scheduler.Resolver
-	cluster      ClusterMemberLister
-	imgStore     *image.Store
-	volStore     *volume.Store
+	kernelDir string
+	resolver  *vmdns.Resolver
+	imgStore  *image.Store
+	volStore  *volume.Store
+	// compose runs the Compose.* methods; nil disables them.
+	compose      *compose.Orchestrator
 	mkfsMu       sync.Mutex
 	mkfsResolver func(context.Context) (image.MkfsFunc, error)
 	mkfsCached   image.MkfsFunc
@@ -162,12 +151,12 @@ func (s *Server) SetVolumeStore(store *volume.Store) {
 // shutdownFn is called (in a goroutine) when a Daemon.Shutdown RPC is received;
 // pass nil to disable remote shutdown.
 // version is returned by Daemon.Version RPC; pass "" if unknown.
-func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdownFn func(), version string, clusterLister ClusterMemberLister) (*Server, error) {
+func NewServer(mgr vm.Manager, netStore *network.Store, endpoint string, shutdownFn func(), version string) (*Server, error) {
 	l, err := api.Listen(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	return &Server{mgr: mgr, netStore: netStore, listener: l, shutdownFn: shutdownFn, version: version, resolver: scheduler.NewResolver(mgr), cluster: clusterLister, handshakes: make(chan struct{}, maxPendingHandshake),
+	return &Server{mgr: mgr, netStore: netStore, listener: l, shutdownFn: shutdownFn, version: version, resolver: vmdns.NewResolver(mgr), handshakes: make(chan struct{}, maxPendingHandshake),
 		handshakeTimeout: handshakeTimeout, authFailureDelay: authFailureDelay}, nil
 }
 
@@ -566,14 +555,16 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleVolumeRemove(req.Params)
 	case "Volume.Create", "Volume.Get", "Volume.List":
 		return s.handleVolume(req.Method, req.Params)
+	case "Compose.Up", "Compose.Down", "Compose.Get", "Compose.List", "Compose.Import":
+		// The caller travels with the request: a service image given as a
+		// path is accepted only from a local client that owns the file.
+		return s.handleCompose(withPeer(ctx, conn), req.Method, req.Params)
 	case "VM.Stats":
 		return s.handleStats(req.Params)
 	case "DNS.Resolve":
 		return s.handleDNSResolve(req.Params)
 	case "DNS.List":
 		return s.handleDNSList(req.Params)
-	case "Node.List":
-		return s.handleNodeList()
 	case "DNS.ResolveAll":
 		return s.handleDNSResolveAll(req.Params)
 	case "VM.SnapshotCreate":
@@ -653,7 +644,7 @@ func maskFromCIDR(subnet string) string {
 	return ""
 }
 
-func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
+func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result any, runErr *api.RPCError) {
 	var p api.RunParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
@@ -695,6 +686,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
 		}
 		imagePath = checked
+		if err := rejectELFImage(imagePath); err != nil {
+			return nil, &api.RPCError{Code: -32602, Message: err.Error()}
+		}
 	}
 
 	architecture := ""
@@ -740,6 +734,64 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, rerr
 	}
 
+	// --network none: no network at all, even for an image with baked
+	// ports. It is what a run without --network already is where VMs have
+	// no network of their own; macOS gives every VM a userspace network and
+	// cannot leave it out yet.
+	var notices []string
+	noNetwork := p.NetworkName == netconst.NoNetwork
+	if noNetwork {
+		if !portsJoinDefaultNetwork {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none is not supported on macOS: every VM there has its own userspace network"}
+		}
+		if len(p.PortMaps) > 0 {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none publishes no ports: drop -p, or name a network"}
+		}
+		if p.IPAddress != "" {
+			return nil, &api.RPCError{Code: -32602, Message: "--network none gives the VM no address: drop --ip, or name a network"}
+		}
+		p.NetworkName = ""
+	}
+
+	// Ports baked into the image ([run] in unikernel.toml) publish when the
+	// client asked for none. An image cannot choose their bind address.
+	var bakedPorts []vm.PortMap
+	if m := resolvedManifest; m != nil && len(p.PortMaps) == 0 && len(m.Config.Ports) > 0 {
+		bakedPorts = s.imagePorts(m)
+		if noNetwork && len(bakedPorts) > 0 {
+			notices = append(notices, fmt.Sprintf("the image's ports (%s) are not published: the VM runs with --network none", strings.Join(m.Config.Ports, ", ")))
+			bakedPorts = nil
+		}
+	}
+	// A published port is forwarded to the guest's address on a network.
+	// Where a VM has no network of its own (Linux and WSL; on macOS every VM
+	// gets its own userspace network), one that publishes ports without
+	// naming a network joins the default network, created on first use.
+	// VMs that publish nothing stay without a network, as they always have:
+	// giving each of them outbound access and a neighbor on a shared bridge
+	// is not something a run without --network should do silently.
+	joinedDefault := false
+	if p.NetworkName == "" && !noNetwork && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
+		p.NetworkName = netconst.DefaultNetwork
+		joinedDefault = true
+	}
+	// The default network, named or implied, is created on first use. One
+	// this run created goes again if the run fails and no VM uses it, so a
+	// refused run leaves nothing behind.
+	if p.NetworkName == netconst.DefaultNetwork {
+		created, rerr := s.ensureDefaultNetwork()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if created {
+			defer func() {
+				if runErr != nil {
+					s.dropUnusedDefaultNetwork()
+				}
+			}()
+		}
+	}
+
 	// The daemon owns each reservation until creation succeeds, rolling it back on failure.
 	assignedIP := ""
 	if p.NetworkName != "" {
@@ -782,13 +834,11 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		if cpus == 0 {
 			cpus = m.Config.CPUs
 		}
-		// Baked ports only publish when the VM joins a network; without one
-		// there is nothing to forward through, so leave them inert.
-		if len(portMaps) == 0 && (p.NetworkName != "" || runtime.GOOS == "darwin") && len(m.Config.Ports) > 0 {
-			if specs, perr := bakedPortMaps(m.Config.Ports); perr == nil {
-				portMaps = portMapsFromSpec(specs)
-			}
-		}
+	}
+	// Baked ports publish through the network the VM joined above (on macOS,
+	// through its own).
+	if len(portMaps) == 0 {
+		portMaps = bakedPorts
 	}
 	// Final fallback when neither a flag nor a manifest default supplied a value
 	// (e.g. file-path runs, which have no manifest). The VM manager requires a
@@ -827,6 +877,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		DiskBPS:        p.DiskBPS,
 		DiskIOEngine:   p.DiskIOEngine,
 		VolumeCache:    p.VolumeCache,
+		Compose:        composeOwnerOf(ctx),
 	}
 	if p.HealthCheck != nil {
 		cfg.HealthCheck = &vm.HealthCheckConfig{
@@ -866,7 +917,12 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 			}
 		}
 		s.recordVMError()
-		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
+		msg := err.Error()
+		if joinedDefault {
+			// The user named no network: say where the one that failed came from.
+			msg += fmt.Sprintf(" (the VM publishes ports, so it joined the %q network)", netconst.DefaultNetwork)
+		}
+		return nil, &api.RPCError{Code: -32000, Message: msg}
 	}
 	if s.collectors != nil {
 		s.collectors.VMStartsTotal.Inc()
@@ -878,7 +934,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (any, *a
 		}
 		go s.autoRemoveSession(ctx, v, session)
 	}
-	return toInfo(v), nil
+	info := toInfo(v)
+	info.Notices = notices
+	return info, nil
 }
 
 func (s *Server) autoRemove(ctx context.Context, v *vm.VM) {
@@ -902,10 +960,59 @@ func (s *Server) autoRemoveSession(ctx context.Context, v *vm.VM, session *vm.At
 		case <-time.After(30 * time.Second):
 		}
 	}
-	if err := s.removeVM(ctx, v.ID); err != nil {
-		slog.Debug("auto-remove vm", "vm_id", v.ID, "err", err)
+	// The VM's done channel closes while the operation that stopped it may
+	// still own the VM: a Firecracker Stop holds its lifecycle claim until
+	// it has seen the VMM exit, through the same channel. A removal that
+	// finds the VM busy is tried again once that operation lets go, instead
+	// of leaving a --rm VM registered for good.
+	backoff := autoRemoveRetryMin
+	deadline := time.Now().Add(autoRemoveRetryFor)
+	for {
+		err := s.removeAutoRemoved(ctx, v, deadline)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, vm.ErrVMBusy) || time.Now().Add(backoff).After(deadline) {
+			slog.Warn("auto-remove vm", "vm_id", v.ID, "err", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			slog.Warn("auto-remove vm: daemon stopping", "vm_id", v.ID, "err", err)
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, autoRemoveRetryMax)
 	}
 }
+
+// removeAutoRemoved removes v, the registration that asked for automatic
+// removal, and nothing else: once it is gone or replaced, its ID may
+// resolve to another VM (by name or prefix), which is left alone. It gives
+// up without removing when ctx ended, or the retries' deadline passed,
+// while it waited for resourceMu.
+func (s *Server) removeAutoRemoved(ctx context.Context, v *vm.VM, deadline time.Time) error {
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("auto-remove %s: %w", v.ID, err)
+	}
+	if time.Now().After(deadline) {
+		return fmt.Errorf("auto-remove %s: gave up after %s", v.ID, autoRemoveRetryFor)
+	}
+	if cur, err := s.mgr.Get(v.ID); err != nil || cur != v {
+		return fmt.Errorf("auto-remove %s: the VM was removed or replaced", v.ID)
+	}
+	return s.removeVMLocked(ctx, v.ID)
+}
+
+// Bounds of the retries of an automatic removal that finds the VM busy with
+// another lifecycle operation. Variables so tests can shorten them.
+var (
+	autoRemoveRetryMin = 50 * time.Millisecond
+	autoRemoveRetryMax = time.Second
+	autoRemoveRetryFor = time.Minute
+)
 
 // removeVM serializes deletion with run/start so a released address cannot be
 // reused while its old VM is still registered. Restart replacements retain the
@@ -1034,8 +1141,28 @@ func (s *Server) handleStart(ctx context.Context, params json.RawMessage) (any, 
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
+	// A compose project that records the stopped VM records its replacement
+	// before it boots, so the project never loses track of a running VM.
+	// The replacement keeps the VM's compose owner too, so down finds it
+	// even if the daemon dies before the project records it.
+	if s.compose != nil {
+		if err := s.compose.Replaced(old.ID, v.ID); err != nil {
+			if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
+				slog.Warn("vm start: failed to remove unrecorded replacement", "vm_id", v.ID, "err", rerr)
+			}
+			if errors.Is(err, compose.ErrBusy) {
+				return nil, &api.RPCError{Code: api.CodeComposeBusy, Message: fmt.Sprintf("vm %s: its compose project is busy: %v", old.ID, err)}
+			}
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("vm %s: %v", old.ID, err)}
+		}
+	}
 	if err := s.mgr.Start(ctx, v.ID); err != nil {
 		s.recordVMError()
+		if s.compose != nil {
+			if rerr := s.compose.Replaced(v.ID, old.ID); rerr != nil {
+				slog.Warn("vm start: failed to give the compose project back its stopped VM", "vm_id", old.ID, "err", rerr)
+			}
+		}
 		if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
 			slog.Warn("vm start: failed to remove unstartable replacement", "vm_id", v.ID, "err", rerr)
 		}
@@ -1483,6 +1610,61 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 	}
 }
 
+// portsJoinDefaultNetwork is whether a VM that publishes ports without naming
+// a network joins netconst.DefaultNetwork. macOS needs no network to publish
+// ports. A variable so tests on macOS can exercise the Linux behavior.
+var portsJoinDefaultNetwork = runtime.GOOS != "darwin"
+
+// ensureDefaultNetwork creates the default network when it does not exist,
+// and reports whether it did. It is created like any other network (jerboa
+// network create default), so it is listed, inspected and removed like one,
+// and a removed one is created again by the next run that needs it.
+func (s *Server) ensureDefaultNetwork() (bool, *api.RPCError) {
+	if s.netStore == nil {
+		return false, &api.RPCError{Code: -32000, Message: "publishing ports needs a network, and this daemon has no network store"}
+	}
+	n, created, err := s.netStore.Ensure(netconst.DefaultNetwork, "bridge")
+	if err != nil {
+		return false, &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+			"publishing ports without --network uses the %q network, which cannot be used: %v. Pass --network <name>, or, if the network is damaged, remove it with 'jerboa network rm %s' and the next run creates it again",
+			netconst.DefaultNetwork, err, netconst.DefaultNetwork)}
+	}
+	if created {
+		slog.Info("created the default network for VMs that publish ports without one", "network", n.Name, "subnet", n.Subnet, "bridge", n.Bridge)
+	}
+	return created, nil
+}
+
+// dropUnusedDefaultNetwork removes the default network when no VM refers to
+// it, after a run that created it failed. Runs are serialized by
+// resourceMu, so no other run can be joining it meanwhile.
+func (s *Server) dropUnusedDefaultNetwork() {
+	for _, v := range s.mgr.List() {
+		if v.Cfg.NetworkName == netconst.DefaultNetwork {
+			return
+		}
+	}
+	if err := s.netStore.Remove(netconst.DefaultNetwork); err != nil {
+		slog.Warn("run failed: could not remove the default network it created", "network", netconst.DefaultNetwork, "err", err)
+	}
+}
+
+// imagePorts returns the ports baked into an image's manifest. An entry that
+// does not parse is left out with a warning naming it, so one bad entry
+// neither publishes nor hides the others.
+func (s *Server) imagePorts(m *image.Manifest) []vm.PortMap {
+	var out []vm.PortMap
+	for _, entry := range m.Config.Ports {
+		specs, err := bakedPortMaps([]string{entry})
+		if err != nil {
+			slog.Warn("image port ignored: it does not parse", "image", m.Name+":"+m.Tag, "entry", entry, "err", err)
+			continue
+		}
+		out = append(out, portMapsFromSpec(specs)...)
+	}
+	return out
+}
+
 func (s *Server) handleNetworkCreate(params json.RawMessage) (any, *api.RPCError) {
 	var p api.NetworkCreateParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -1589,29 +1771,6 @@ func (s *Server) handleDNSList(params json.RawMessage) (any, *api.RPCError) {
 		out[i] = api.DNSRecord{Name: rec.Name, Network: rec.Network, IP: rec.IP, VMID: rec.VMID}
 	}
 	return out, nil
-}
-
-func (s *Server) handleNodeList() (any, *api.RPCError) {
-	if s.cluster == nil {
-		// Cluster mode is an application-level feature toggle, not a protocol
-		// mismatch, so return an app-range code (no "(rpc -32601)" suffix) with
-		// actionable guidance instead of a raw method-not-found (E2E follow-up).
-		return nil, &api.RPCError{Code: -32000, Message: "Node.List unavailable: cluster is disabled; start the daemon with --cluster-addr to enable it"}
-	}
-	members := s.cluster.Members()
-	rows := make([]api.NodeRow, len(members))
-	for i, m := range members {
-		rows[i] = api.NodeRow{
-			ID:       m.ID,
-			Addr:     m.Addr,
-			Status:   m.Status,
-			VMCount:  m.VMCount,
-			CPUCap:   m.CPUCap,
-			MemCap:   m.MemCap,
-			LastSeen: m.LastSeen.Format(time.RFC3339),
-		}
-	}
-	return api.NodeListResponse{Nodes: rows}, nil
 }
 
 func (s *Server) handleDNSResolveAll(params json.RawMessage) (any, *api.RPCError) {

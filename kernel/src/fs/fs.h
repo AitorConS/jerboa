@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef struct filesystem *filesystem;
 
 typedef u64 inode;
@@ -31,8 +32,8 @@ void filesystem_release(filesystem fs);
 
 timestamp filesystem_get_atime(filesystem fs, tuple t);
 timestamp filesystem_get_mtime(filesystem fs, tuple t);
-void filesystem_set_atime(filesystem fs, tuple t, timestamp tim);
-void filesystem_set_mtime(filesystem fs, tuple t, timestamp tim);
+int filesystem_set_atime(filesystem fs, tuple t, timestamp tim);
+int filesystem_set_mtime(filesystem fs, tuple t, timestamp tim);
 
 #define filesystem_update_atime(fs, t) \
     filesystem_set_atime(fs, t, now(CLOCK_ID_REALTIME))
@@ -277,7 +278,7 @@ int filesystem_resolve_sstring(filesystem *fs, tuple cwd, sstring f, tuple *entr
 int filesystem_resolve_sstring_follow(filesystem *fs, tuple cwd, sstring f, tuple *entry,
         tuple *parent);
 
-int filesystem_follow_links(filesystem *fs, tuple link, tuple parent,
+int filesystem_follow_links(filesystem *fs, tuple link, tuple parent, int *hops,
                             tuple *target);
 
 int file_get_path(filesystem fs, inode ino, char *buf, u64 len);

@@ -24,14 +24,176 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **The kernel's third-party license texts ship with it.** The macOS
+  distribution (`tools/THIRD_PARTY_LICENSES`, also inside Jerboa Desktop) and
+  the Windows (WSL) root filesystem (`/root/.jerboa/tools/THIRD_PARTY_LICENSES`)
+  now carry the licenses of lwIP, ACPICA, Mbed TLS and the FreeBSD-derived code
+  in the kernel, and `NOTICE` describes the kernel as a modified fork of Nanos.
+  (#362)
+
+- **The Windows (WSL) root filesystem carries the licenses of what it ships.**
+  Each Ubuntu package's `/usr/share/doc/<package>/copyright` (QEMU, iptables,
+  nftables and the rest) is no longer deleted, and Firecracker's and Jerboa's
+  license and notice files are in `/usr/local/share/doc/firecracker/` and
+  `/usr/local/share/doc/jerboa/`. (#364)
+
+- **The license texts of the Go modules in `jerboa` and `jerboad` ship with
+  them.** `THIRD_PARTY_LICENSES-go.txt` (gRPC, OpenTelemetry, sigstore, gVisor
+  and the rest, plus the Go runtime) is in the macOS distribution, in
+  `/usr/local/share/doc/jerboa/` of the Windows (WSL) root filesystem, next to
+  `jerboa.exe` in Jerboa Desktop, and is published with `LICENSE` and `NOTICE`
+  at `https://releases.jerboa.dev/releases/<version>/` for the Linux and
+  Windows downloads. (#367)
+
+- **Linux installs carry the license texts too.** `install.sh` installs
+  `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES-go.txt` in
+  `/usr/local/share/doc/jerboa`, each checked against the release's signed
+  inventory, and when Jerboa downloads the kernel files it puts the kernel's
+  third-party license texts next to them as `THIRD_PARTY_LICENSES`. An installed
+  toolset gets them at its next `jerboa kernel update`. (#370)
+
+- **`jerboa compose ls`** lists every stack the daemon keeps, by compose file,
+  with how many of its services are running. (#360)
+
+- **`jerboa config` manages every setting of `~/.jerboa/config.toml`**, not
+  only `hypervisor`: `daemon.endpoint`, `daemon.token`,
+  `daemon.jerboad_path`, `daemon.metrics_addr`, `daemon.ui_addr`,
+  `daemon.trace_addr`, `daemon.log_format` and
+  `daemon.observability_token`, each checked before it is written. New
+  `jerboa config unset <key>` and `jerboa config list`. The tokens are read
+  from standard input (`jerboa config set daemon.token -`) and shown masked.
+  `jerboa config get daemon.token` now prints the masked token instead of
+  failing with an unknown key. (#354)
+
+- **`jerboa snapshot` works on Linux with Firecracker**, with the same
+  commands, store, quotas and crash recovery as on macOS: `jerboa snapshot
+  create web warm` pauses a VM on a named network, captures its memory,
+  device state and root disk, and resumes it; `jerboa snapshot restore web
+  warm` resumes the stopped VM in place, with its IP, name and published
+  ports. A snapshot restores only on the Firecracker version, CPU and host
+  kernel series it was taken on, and the error says which differs. VMs with
+  volumes or with huge-page memory are refused. Snapshots are stored in
+  `~/.jerboa/snapshots` of the user `jerboad` runs as. (#357)
+
+- **The guest kernel reports the memory it frees to the hypervisor** through
+  virtio-balloon free page reporting. Whenever a balloon device offers the
+  feature, the kernel negotiates it and, a few seconds after memory is freed,
+  hands free 2 MiB pages to the device, which can release them on the host.
+  Low-memory guests, whose largest kernel page is 1 MiB, do not negotiate it.
+  This is the kernel side of returning freed memory to the host: VMs that
+  `jerboad` runs only get such a device with #359. For kernel development,
+  `make run ENABLE_BALLOON=1` now starts QEMU's balloon with
+  `free-page-reporting=on,vectors=5`; without `vectors=5` the device never
+  attached, because QEMU gives it fewer interrupt vectors than the kernel
+  needs. (#358)
+
+- **Memory a guest frees goes back to the host** on Linux, with Firecracker
+  and QEMU. A VM used to keep the host memory of its peak use for its whole
+  life. Now the guest kernel reports free 2 MiB pages through a virtio-balloon
+  device and the hypervisor releases them, so `jerboa stats` shows the memory
+  going down a few seconds after the program frees it. It is on by default.
+  `jerboad --memory-reclaim=false` turns it off. The guest kernel has to
+  support it. Firecracker boots the daemon's kernel, so its VMs get it with
+  this release's kernel toolset. An image that carries its own kernel
+  (standard layout, run by QEMU) gets it when rebuilt with that toolset. An
+  older kernel leaves the device unused, and its VM keeps its peak memory as
+  before. A QEMU whose balloon device lacks free page reporting or the
+  `vectors` property gets no balloon device: the daemon logs a warning and
+  its VMs keep their peak memory. (#359)
+
 ### Changed
+
+- **The daemon now runs compose stacks and keeps their state**, instead of
+  the CLI. `compose up` sends the compose file to `jerboad`, which creates the
+  volumes and networks, starts the services and records each step under its
+  own `~/.jerboa/compose-projects`; `down`, `ps` and `logs` ask it. Any client
+  now sees the same stacks, including the CLI on the Windows side of a WSL
+  daemon. A stack the previous version brought up is handed to the daemon by
+  the first compose command for its file; nothing has to be restarted. The
+  CLI then keeps the file in `~/.jerboa/compose` as a copy of the daemon's
+  project, brought up to date by every compose command, so that after a
+  downgrade the previous version still manages the stack, and what it does to
+  the stack is handed back to the daemon after the next upgrade. Upgrade the
+  CLI and the daemon together: a daemon older than the CLI is reported, and
+  the state is kept. `compose down` of a stack that is not up still does
+  nothing, but now needs the daemon to say so. (#360)
+
+- **`jerboad` refuses an ELF binary given as an image file**, from any
+  client: Jerboa Desktop and other API clients now get the error `jerboa run`
+  already gave, which says to build the binary with `jerboa build` first.
+  (#353)
+
+- **UDP ports published on all interfaces are reachable from other hosts with
+  `jerboad --port-publish auto` or `nat`**, as TCP ports already were: the
+  userspace proxy now serves the clients kernel NAT does not translate. To
+  keep a UDP port local, publish it on a loopback address
+  (`-p 127.0.0.1:5353:53/udp`). (#349)
+
+- **`jerboa run --network none`** runs a VM with no network, as in Docker,
+  even when its image has `[run] ports`: they are not published, and the run
+  prints a notice saying so. Linux and Windows only. `none` is now reserved:
+  `jerboa network create none` is refused; a network called `none` made by
+  an earlier version can no longer be joined by name, so remove it and
+  create it under another name. (#351)
+
+- **`jerboa run -p 8080:80 app` works on Linux and Windows without
+  `--network`**, as `docker run -p` does. A VM that publishes ports, with
+  `-p` or with ports baked into its image, and names no network joins the
+  `default` network, which the daemon creates the first time it is needed
+  with a free subnet. Images with `[run] ports` used to run without a
+  network and leave their ports unpublished; they now publish them, so on a
+  host without nftables such a run fails with the `guest network isolation
+  is not available` error until nftables is installed. VMs that publish no
+  ports still get no network. `jerboa network rm default` removes the
+  network like any other, `--network default` creates it when it does not
+  exist yet, and a run that creates it and then fails removes it again.
+  (#351)
 
 - **On Linux, `jerboad` names the process holding the guest DNS address**
   when it cannot bind `10.53.0.53:53` (`held_by` in its error line, for
   example a second `jerboad`). It then runs without guest DNS, as before:
   stop that process and restart the daemon. (#373)
 
+- **Random writes into large sparse files allocate storage in 1 MiB
+  windows.** Once a file has 1024 extents, a write into one of its holes
+  allocates the aligned 1 MiB around it (within the hole and the file
+  length); the rest of the window reads as zeros and later writes there reuse
+  it. Such a file can take up to 1 MiB of the volume, and report that much
+  in `st_blocks`, for each MiB it was written in, even where only one block
+  was. Files with fewer extents, appends and preallocated files are mapped
+  as before.
+
+### Removed
+
+- **Cluster membership is removed.** `jerboa node ls`, the `jerboad` flags
+  `--cluster-addr`, `--cluster-token-file`, `--cluster-token`,
+  `--insecure-cluster` and `--join`, the `JERBOA_CLUSTER_TOKEN` variable, the
+  `Node.List` RPC and the agent's `GET /v1/nodes` are gone. It only gossiped
+  membership between daemons; nothing scheduled VMs across them. A daemon
+  started with one of those flags now refuses to start and says cluster
+  support was removed: drop the flags from its command line or service unit.
+  Single-node daemons are unaffected. (#368)
+
 ### Fixed
+
+- **UDP port mappings work on Windows (WSL2), with `jerboad --port-publish
+  proxy`, and wherever kernel NAT is unavailable.** The userspace proxy used
+  to skip them with the warning `UDP needs kernel NAT`, so `-p 53:53/udp`
+  published nothing. It now forwards datagrams per client address, ending a
+  flow after 90 seconds without traffic and serving at most 1024 clients per
+  VM at a time. (#349)
+
+- **A Firecracker VM run with `--attach --rm` is removed when it is
+  stopped** after its attached `jerboa run` was killed. The removal could
+  find the VM still owned by the stop and give up, leaving it listed as
+  `stopped` until removed by hand. It is now tried again once the stop
+  has finished. (#377)
+
+- **A malformed entry in an image's `[run] ports` is reported**: the daemon
+  logs a warning naming the image and the entry, and publishes the other
+  entries, instead of silently publishing none of them. (#351)
 
 - **`jerboa version` shows the kernel the daemon boots** instead of
   `kernel: (unknown)` on Windows, where the toolset lives inside the WSL2
@@ -42,10 +204,102 @@ Which versions exist, and where:
   marker; an older daemon or distro still shows the local toolset's version,
   or `(unknown)`. (#352)
 
+- **A compose service's VM is no longer lost after `jerboa stop` and
+  `jerboa start`.** `start` boots a stopped VM as a new one with a new ID,
+  and the stack kept the old ID: `compose ps` showed the service as unknown
+  and `compose down` left the VM running. The daemon now records the new VM,
+  and `compose down` also takes away any VM it started for the stack but had
+  not recorded. A VM left behind this way by an earlier version is not
+  found; stop and remove it with `jerboa stop` and `jerboa rm`. (#353)
+
+- **`fsync()` and `sync()` no longer fail with an I/O error when the guest is
+  short of memory.** Writing back a file with many small dirty ranges needed
+  one large allocation, which fails once memory is short or fragmented, and
+  a sync that ran out of memory failed (`EIO`) instead of freeing some; data
+  publication that ran out of memory even made every later sync of the
+  volume fail. Writeback now takes the ranges a page at a time, a sync that
+  runs out of memory reclaims some (writing back dirty data if needed) and
+  tries again, reclaiming twice as much each time so that memory fragmented
+  by the page cache yields whole blocks, and publication retries in the next
+  cycle. Memory freed by that writeback is now also returned to the
+  allocation that waited for it, and a retried `fsync()` also writes the
+  file metadata the failed attempt skipped. (#374)
+
+- **Concurrent appends no longer crash the guest once the page cache fills
+  memory.** The log kept the lengths of its staged records in one buffer
+  that needed megabytes of contiguous memory while a flush or compaction was
+  in flight; it now lives in virtual memory like the records. That memory
+  is also given back when its buffers are freed, which it never was. (#374)
+
+- **A guest whose memory the page cache has filled no longer halts when the
+  kernel needs more memory.** The memory kept back for the kernel's own
+  allocations counted free bytes, which the page cache and programs leave
+  scattered in 4 KiB pages, while the kernel grows by 2 MiB blocks: with
+  megabytes free a table could not grow and the guest stopped with
+  `resize_table: allocate fail`. The reserve is now kept in whole blocks,
+  and a table that cannot grow keeps working with the buckets it has. (#374)
+
+- **Random 4 KiB writes into sparse files no longer crash the guest.** fio
+  `--rw=randwrite --fallocate=none` over 4 GiB of files gave every write an
+  extent of its own; a few hundred thousand of them exhausted the kernel's
+  memory and the guest failed. The windows above bound the extents to about
+  one per MiB written.
+
+- **Data written just before a guest exits, or before `sync()`, is on disk
+  when it returns.** The shutdown sync and `sync()` waited only for the
+  writes already in flight, while a file with many small dirty ranges (random
+  writes) is written back in several rounds: the guest could power off before
+  the later rounds, and the blocks at the end of such files read back as zeros
+  after the next boot. They now wait for all of it.
+
+- **A guest whose kernel fails now stops instead of hanging.** After a fatal
+  kernel error (an assertion, or memory running out) the kernel no longer
+  tries to sync its volumes, which could wait forever on a lock the failing
+  code held or fail again in a loop; it saves its log and exits with a
+  failure, and the volumes recover on the next boot as after a power loss.
+  Data the application had not synced is lost, as it already was when the
+  guest hung. Running out of room to track written blocks now fails the write
+  instead of the kernel. The shutdown handlers (syslog and trace log flush,
+  core dumps, statistics) are skipped after such an error, and the log save
+  is given 10 seconds before the guest exits without it.
+
+- **`fsync()` no longer waits forever after a write fails inside the
+  filesystem.** When the filesystem could not prepare a write (no memory for
+  its bookkeeping, or damaged extent metadata), the write's completion was
+  never delivered: the page cache kept waiting and `fsync()`, `sync()` and the
+  guest's exit hung. The failure now reaches `fsync()` as `EIO`, and a later
+  write of the same data succeeds.
+
 - **`install.sh --uninstall` on Linux removes the `jerboa_guard` nftables
   tables** (`inet` and `bridge`). They used to stay loaded until the next
   firewall reload or reboot. They are left in place, with a note, while a
   `jerboad` is still running. (#343)
+
+- **A program killed by a signal no longer crashes the kernel while the VM
+  shuts down.** When a signal's default action ended a program (for example
+  `SIGTERM`, `SIGUSR1` or `SIGPIPE` without a handler), a disk read finishing
+  during shutdown could stop the VM with `assertion !ctx->fault_handler
+  failed` instead of the signal's exit code, possibly before data was synced.
+  (#372)
+
+### Security
+
+- **Closing a UDP socket while datagrams for it arrive no longer crashes a
+  guest with more than one vCPU.** The kernel could use the socket after
+  freeing it; any program that closes UDP sockets that receive traffic,
+  such as a DNS client closing its socket after each query, could hit it,
+  and a remote sender could make it likelier. Images pick this up with the
+  next kernel toolset. (#365)
+
+- **The kernel takes nine fixes from upstream Nanos.** A guest program could
+  crash the kernel with a deep chain of symbolic links: a path now follows at
+  most 40 links in total, nested ones included, as on Linux (it was 9 in a
+  row, with no bound on nesting), and more fail with `ELOOP`. A file deleted
+  while its pages were being unmapped could be freed too early. `PROT_NONE`
+  memory is now really inaccessible, `utime*()` and `setxattr()` fail with
+  `EROFS` on a read-only root, lwIP no longer zeroes a failed allocation, and
+  on x86 the relocated `.got` is read-only after boot. Images pick these up
+  with the next kernel toolset. (#363)
 
 ## [0.63.0] - 2026-11-22
 

@@ -1,3 +1,4 @@
+# Modified by the Jerboa contributors; see NOTICE.
 include ../../vars.mk
 
 override ARCH=$(HOST_ARCH)

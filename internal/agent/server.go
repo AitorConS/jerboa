@@ -160,7 +160,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /v1/networks/{name}", s.handleNetworkRemove)
 	s.mux.HandleFunc("GET /v1/dns", s.handleDNSList)
 	s.mux.HandleFunc("GET /v1/dns/resolve", s.handleDNSResolve)
-	s.mux.HandleFunc("GET /v1/nodes", s.handleNodes)
 	s.mux.HandleFunc("GET /v1/events", s.handleEvents)
 }
 
@@ -483,10 +482,6 @@ func (s *Server) handleDNSResolve(w http.ResponseWriter, r *http.Request) {
 		}
 		return c.DNSResolve(ctx, name, network)
 	})
-}
-
-func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
-	s.withClient(w, r, func(ctx context.Context, c *api.Client) (any, error) { return c.NodeList(ctx) })
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

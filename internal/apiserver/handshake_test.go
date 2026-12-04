@@ -37,7 +37,7 @@ func newHandshakeServer(t *testing.T, token string, timeout ...time.Duration) (*
 // before it starts serving.
 func newHandshakeServerWith(t *testing.T, token string, setup func(*Server)) (*Server, string) {
 	t.Helper()
-	srv, err := NewServer(vm.NewMockManager(), nil, "tcp://127.0.0.1:0", nil, "test", nil)
+	srv, err := NewServer(vm.NewMockManager(), nil, "tcp://127.0.0.1:0", nil, "test")
 	require.NoError(t, err)
 	srv.authFailureDelay = 0
 	setup(srv)

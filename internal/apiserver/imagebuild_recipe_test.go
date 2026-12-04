@@ -29,7 +29,7 @@ func startRecipeServer(t *testing.T, store *image.Store, blobs *cas.Store) *api.
 	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "", nil)
+	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
 	srv.EnableImageBuild(fakeMkfs(t))

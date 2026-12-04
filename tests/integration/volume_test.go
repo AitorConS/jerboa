@@ -74,7 +74,7 @@ func TestVolumePersistence(t *testing.T) {
 	mgr := vm.NewQEMUManager(defaultQEMU)
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	srv, err := apiserver.NewServer(mgr, netStore, defaultSocket, nil, "", nil)
+	srv, err := apiserver.NewServer(mgr, netStore, defaultSocket, nil, "")
 	require.NoError(t, err)
 	srv.SetVolumeStore(volStore)
 	srv.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {

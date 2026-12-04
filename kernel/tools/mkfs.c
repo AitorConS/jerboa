@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <runtime.h>
 #define _GNU_SOURCE
 #include <stdlib.h>

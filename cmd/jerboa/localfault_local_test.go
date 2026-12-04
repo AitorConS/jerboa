@@ -52,7 +52,8 @@ func TestLocalFault_ConfigSetKeepsOtherSettings(t *testing.T) {
 		{"config", "set", "nosuchkey", "1"},
 		{"config", "set", "", ""},
 		{"config", "get", "nosuchkey"},
-		{"config", "get", "daemon.token"},
+		{"config", "set", "daemon.token", "on-the-command-line"},
+		{"config", "set", "daemon.endpoint", "ftp://host"},
 	} {
 		res := fdExec(t, "", args...)
 		fdRequireCleanFailure(t, res)
@@ -62,7 +63,12 @@ func TestLocalFault_ConfigSetKeepsOtherSettings(t *testing.T) {
 		assert.Equal(t, original, string(data), "%v changed the config file", args)
 	}
 
-	res := fdExec(t, "", "config", "set", "Hypervisor", "QEMU")
+	// A stored token is shown masked, never in full.
+	res := fdExec(t, "", "config", "get", "daemon.token")
+	require.NoError(t, res.err)
+	assert.Equal(t, "********\n", res.stdout)
+
+	res = fdExec(t, "", "config", "set", "Hypervisor", "QEMU")
 	require.NoError(t, res.err)
 	cfg, err := config.Load(path)
 	require.NoError(t, err)

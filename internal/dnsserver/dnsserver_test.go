@@ -5,8 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/scheduler"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -73,7 +73,7 @@ func TestNamesOfTheNetworkNeverReachTheUpstreamResolver(t *testing.T) {
 		{ID: "client", State: vm.StateRunning, Cfg: vm.Config{Name: "client", NetworkName: "app", IPAddress: "172.25.0.9"}},
 		{ID: "pg", State: vm.StateRunning, Cfg: vm.Config{Name: "postgres", NetworkName: "app", IPAddress: "172.25.0.2", NetworkAliases: []string{"db.internal"}}},
 	}
-	s := New(scheduler.NewResolver(guests), addr)
+	s := New(vmdns.NewResolver(guests), addr)
 
 	// DNS names have no letter case: a guest resolver may ask in any (0x20
 	// randomization), and the variant is the same name of the network.
@@ -131,7 +131,7 @@ func TestMixedCaseNamesStayOnTheHost(t *testing.T) {
 		{ID: "c2", State: vm.StateRunning, Cfg: vm.Config{Name: "cache-2", NetworkName: "app", IPAddress: "172.25.0.4", NetworkAliases: []string{"api.dev"}}},
 		{ID: "o1", State: vm.StateRunning, Cfg: vm.Config{Name: "secret", NetworkName: "App", IPAddress: "172.26.0.2"}},
 	}
-	s := New(scheduler.NewResolver(guests), addr)
+	s := New(vmdns.NewResolver(guests), addr)
 	for name, want := range map[string]int{"cache": 1, "CACHE": 1, "cache.app": 1, "api.dev": 2, "API.DEV": 2, "Api.Dev": 2} {
 		resp, err := s.Answer(question(t, name, dnsmessage.TypeA), "172.25.0.9")
 		require.NoError(t, err)
@@ -149,8 +149,8 @@ func TestMixedCaseNamesStayOnTheHost(t *testing.T) {
 	require.Zero(t, asked.Load(), "a case variant of a name of the network left the host")
 
 	// "App" is another network than "app": its VM is not this network's.
-	_, err := scheduler.NewResolver(guests).ResolveAll("secret", "app")
+	_, err := vmdns.NewResolver(guests).ResolveAll("secret", "app")
 	require.Error(t, err)
-	_, err = scheduler.NewResolver(guests).ResolveAll("SECRET.App", "app")
+	_, err = vmdns.NewResolver(guests).ResolveAll("SECRET.App", "app")
 	require.Error(t, err)
 }

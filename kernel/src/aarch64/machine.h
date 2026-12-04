@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef unsigned char u8;
 typedef signed char s8;
 typedef unsigned short u16;

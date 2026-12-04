@@ -192,7 +192,12 @@ step "4b. the compose project is still managed"
 [ "$(jq -r '.[] | select(.service == "api") | .id' "${work}/compose-ps.json")" = "${api_id}" ] || fail "compose ps lost the api service"
 [ "$(jq -r '.[] | select(.service == "api") | .state' "${work}/compose-ps.json")" = stopped ] || fail "compose ps does not see api stopped"
 if ls /srv/app/.jerboa-compose-*.json >/dev/null 2>&1; then fail "the compose state is still next to the compose file"; fi
-ls /root/.jerboa/compose/*.json >/dev/null || fail "the compose state was not moved to ~/.jerboa/compose"
+# The client keeps a copy of the daemon's project where ${old_version} reads it,
+# so that a downgrade still manages the stack.
+jq -e --arg id "${api_id}" '.services.api == $id and .kept_by_daemon == true' /root/.jerboa/compose/*.json >/dev/null \
+	|| fail "the client keeps no copy of the compose project for ${old_version}"
+# The installed daemon runs with HOME=/var/lib/jerboa.
+ls /var/lib/jerboa/.jerboa/compose-projects/*.json >/dev/null || fail "the daemon does not keep the compose project"
 (cd /srv/app && jerboa compose down compose.yaml)
 if jerboa inspect api >/dev/null 2>&1; then fail "compose down left the api VM"; fi
 # The volume outlives a down without --volumes, and the next up reuses it.
@@ -200,6 +205,8 @@ if jerboa inspect api >/dev/null 2>&1; then fail "compose down left the api VM";
 wait_http http://127.0.0.1:18081/
 expect_contains http://127.0.0.1:18081/ api-before-upgrade
 write_marker http://127.0.0.1:18081 api-after-upgrade
+jq -e --arg id "$(jerboa inspect api | jq -r .id)" '.services.api == $id' /root/.jerboa/compose/*.json >/dev/null \
+	|| fail "the client's copy of the compose project does not follow the new api VM"
 
 step "4c. new work is possible on the old state"
 jerboa build "${work}/voltest" --name voltest --tag rebuilt ${layout[@]+"${layout[@]}"}
@@ -232,10 +239,12 @@ if [ "${old_compose_beside}" = yes ]; then
 	snapshot "${work}/downgraded-after"
 	same_state "${work}/upgraded" "${work}/downgraded-after" "by a refused compose down"
 else
-	# The old CLI keeps the compose state where the new one does: it still
-	# manages the project.
-	(cd /srv/app && jerboa compose ps compose.yaml --output json) | jq -e '.[] | select(.service == "api")' >/dev/null \
+	# The new CLI keeps a copy of the project where the old one reads its
+	# state: the old CLI still manages the project, with its current VMs.
+	(cd /srv/app && jerboa compose ps compose.yaml --output json) > "${work}/old-compose-ps.json" \
 		|| fail "${old_version} no longer manages the compose project after the downgrade"
+	[ "$(jq -r '.[] | select(.service == "api") | .id' "${work}/old-compose-ps.json")" = "$(jerboa inspect api | jq -r .id)" ] \
+		|| fail "${old_version} does not see the api VM the upgraded version started"
 fi
 
 step "5a. forward again: nothing was lost on the way"

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 #include <kernel.h>
 #include <drivers/acpi.h>
 #include <gic.h>

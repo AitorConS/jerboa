@@ -31,6 +31,9 @@ cleanup() { rm -rf "${ctx}"; [ -n "${cid:-}" ] && docker rm -f "${cid}" >/dev/nu
 trap cleanup EXIT
 
 cp "${here}/Dockerfile" "${here}/wsl.conf" "${here}/load-kvm.sh" "${ctx}/"
+# jerboa's license and notice, and the license texts of the Go modules
+# linked into jerboad (THIRD_PARTY_LICENSES-go.txt).
+cp "${root}/LICENSE" "${root}/NOTICE" "${root}/THIRD_PARTY_LICENSES-go.txt" "${ctx}/"
 
 echo "==> building linux jerboad (${version})"
 # -trimpath/-s -w match the Makefile: symbols and DWARF are dead weight in the
@@ -67,6 +70,9 @@ else
     cp "${root}/kernel/output/platform/pc/bin/kernel.img" "${ctx}/tools/kernel.img"
     kernel_version="v$(tr -d '[:space:]' < "${root}/kernel/VERSION")"
 fi
+# The kernel and mkfs contain lwIP, ACPICA and other third-party code whose
+# licenses require their texts to travel with the binaries.
+cp "${root}/kernel/THIRD_PARTY_LICENSES" "${ctx}/tools/THIRD_PARTY_LICENSES"
 # The version marker the daemon reports to `jerboa version`, written the way
 # a downloaded toolset carries it.
 printf '%s\n' "${kernel_version}" > "${ctx}/tools/kernel-version.txt"

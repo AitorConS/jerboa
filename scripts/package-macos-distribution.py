@@ -175,7 +175,8 @@ def main() -> None:
     parser.add_argument("--source-date-epoch", required=True, type=int)
     parser.add_argument("--signing", choices=("adhoc", "developer-id"), default="adhoc")
     parser.add_argument("--source-root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1],
-                        help="Jerboa source tree providing LICENSE/NOTICE (default: this checkout)")
+                        help="Jerboa source tree providing LICENSE, NOTICE and THIRD_PARTY_LICENSES-go.txt "
+                             "(default: this checkout)")
     parser.add_argument("--jerboa-git-commit", help="commit recorded in the manifest (default: git rev-parse HEAD)")
     parser.add_argument("--provenance-json", type=pathlib.Path,
                         help="source-build provenance to embed; must not contain build paths or times")
@@ -191,7 +192,8 @@ def main() -> None:
     validate_input_tree(args.spark_package, "Spark input")
     for name in ("jerboa", "jerboad"):
         require_file(args.jerboa_dir / name, name)
-    for name in ("mkfs", "dump", "kernel.img", "boot.img", "platform.txt", "kernel-version.txt"):
+    for name in ("mkfs", "dump", "kernel.img", "boot.img", "platform.txt", "kernel-version.txt",
+                 "THIRD_PARTY_LICENSES"):
         require_file(args.tools_dir / name, f"tool {name}")
     for name in ("bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib", "manifest.json"):
         require_file(args.spark_package / name, f"Spark {name}")
@@ -216,7 +218,9 @@ def main() -> None:
             continue
         target = metadata / entry.name
         copy_tree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
-    for name in ("LICENSE", "NOTICE"):
+    # jerboa and jerboad link Go modules whose license texts must travel with
+    # them (scripts/release/go-licenses.py).
+    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES-go.txt"):
         require_file(args.source_root / name, f"source {name}")
         shutil.copy2(args.source_root / name, bundle / name)
 

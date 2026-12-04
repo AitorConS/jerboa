@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* identity-mapped space for initial page tables */
 #define INITIAL_PAGES_SIZE (1 * MB)
 
@@ -60,6 +61,10 @@
 /* Memory for v6 extent page maps (two bits per page); over it, writes into
  * uninited extents convert them whole. 8 MiB covers ~32 GiB of extents. */
 #define TFS_MAP_MEMORY_LIMIT (8 * MB)
+/* A write into a hole of a file with this many extents maps the aligned window
+ * around it (see tfs_sparse_window()). */
+#define TFS_SPARSE_EXTENTS 1024
+#define TFS_SPARSE_WINDOW  (1 * MB)
 /* Minimum number of obsolete log entries needed to trigger a log compaction. */
 #define TFS_LOG_COMPACT_OBSOLETE   8192
 /* Log compaction is not triggered if the ratio between total entries and
@@ -75,6 +80,10 @@
 #define MEM_CLEAN_THRESHOLD (64 * MB)
 #define MEM_CLEAN_THRESHOLD_SHIFT   6
 #define PAGECACHE_SCAN_PERIOD_SECONDS 5
+
+/* After a fatal error, the exit follows this long after the kernel log save
+ * started even if the save has not completed (see kernel_halt()). */
+#define KERNEL_HALT_TIMEOUT seconds(10)
 #define PAGEHEAP_MEMORY_RESERVE         (8 * MB)
 #define PAGEHEAP_LOWMEM_MEMORY_RESERVE  (4 * MB)
 #define PAGEHEAP_LOWMEM_PAGESIZE        (1 * MB)
@@ -107,6 +116,10 @@
 
 /* how long to wait for program to exit on sigterm */
 #define UNIX_SHUTDOWN_TIMEOUT_SECS 30
+
+/* A sync that runs out of memory reclaims this much before its first retry,
+ * and twice as much before each later one (see sync_complete()). */
+#define SYNC_OOM_RECLAIM_BYTES (1 * MB)
 
 /* net parameters (not covered by lwipopts.h) */
 

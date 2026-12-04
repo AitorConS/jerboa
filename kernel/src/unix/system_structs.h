@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* architecture-independent syscall types and definitions -
    arch-specific bits live in corresponding unix_machine.h */
 

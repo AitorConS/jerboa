@@ -211,6 +211,17 @@ type Config struct {
 	// VolumeCache selects how volume drives treat guest flushes:
 	// VolumeCacheWriteback (default when empty) or VolumeCacheUnsafe.
 	VolumeCache string `json:"volume_cache,omitempty"`
+	// Compose is the compose project and service the daemon started the VM
+	// for; nil for every other VM. It is kept with the VM and copied to the
+	// VM that `jerboa start` replaces it with, so the project finds its VMs
+	// whatever their IDs.
+	Compose *ComposeOwner `json:"compose,omitempty"`
+}
+
+// ComposeOwner names the compose project and service a VM belongs to.
+type ComposeOwner struct {
+	Project string `json:"project"`
+	Service string `json:"service"`
 }
 
 // tapDevice returns the host TAP interface name for this VM's network

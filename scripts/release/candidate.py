@@ -24,6 +24,32 @@ KERNEL_FILES = {'mkfs': 'mkfs-linux-amd64', 'dump': 'dump-linux-amd64',
                 'boot.img': 'boot.img', 'kernel.img': 'kernel.img',
                 'kernel-fc.img': 'kernel-fc.img'}
 
+# License texts the WSL rootfs must carry next to what it redistributes
+# (distro/build.sh, distro/Dockerfile): the kernel's third-party code (lwIP,
+# ACPICA and others), jerboa's own license and those of the Go modules in
+# jerboad, Firecracker's, and the Ubuntu packages' copyright files, of which
+# base-files stands for all of them since the same cleanup step keeps or
+# deletes every one.
+ROOTFS_LICENSES = ('root/.jerboa/tools/THIRD_PARTY_LICENSES',
+                   'usr/local/share/doc/jerboa/LICENSE', 'usr/local/share/doc/jerboa/NOTICE',
+                   'usr/local/share/doc/jerboa/THIRD_PARTY_LICENSES-go.txt',
+                   'usr/local/share/doc/firecracker/LICENSE', 'usr/local/share/doc/firecracker/NOTICE',
+                   'usr/local/share/doc/firecracker/THIRD-PARTY',
+                   'usr/share/doc/base-files/copyright')
+
+# jerboa's license, notice, the license texts of the Go modules linked into
+# jerboa and jerboad and those of the kernel's third-party code, published from
+# the checkout at releases/<version>/<same path> beside the installer. The
+# Linux binaries and kernel files are downloaded one file at a time through the
+# signed manifest, which released clients parse strictly, so the texts are
+# signed through the inventory like the installer and the notes: install.sh
+# installs the first three in /usr/local/share/doc/jerboa, and the CLI puts the
+# kernel's next to the kernel files it downloads (internal/tools). A release
+# that reuses a published kernel (kernel_source: stable) ships the kernel texts
+# of this checkout, which name every vendored dependency the kernel can have
+# (test_third_party_licenses.py).
+RELEASE_LICENSES = ('LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES-go.txt', 'kernel/THIRD_PARTY_LICENSES')
+
 # Host tools published beside each newly built kernel, so a client can run the
 # mkfs of the exact toolset an image recipe names. linux-amd64 is the kernel
 # component's own mkfs; the others come from their native build jobs.
@@ -352,6 +378,10 @@ def verify_linux_versions(manifest, payload, expected):
                 shutil.copyfileobj(source, dest)
             if digest(target) != {'sha256': asset['sha256'], 'size': asset['size']}:
                 raise ValueError('Distro kernel differs from tested toolset: ' + name)
+        for path in ROOTFS_LICENSES:
+            licenses = [m for m in archive.getmembers() if m.name.removeprefix('./') == path]
+            if len(licenses) != 1 or not licenses[0].isfile() or licenses[0].size == 0:
+                raise ValueError('Distro license texts missing: ' + path)
         members = [m for m in archive.getmembers() if m.name.lstrip('./') == 'usr/local/bin/jerboad']
         if len(members) != 1 or not members[0].isfile():
             raise ValueError('Distro daemon missing, duplicated or non-regular')
@@ -571,6 +601,8 @@ def assemble():
     # Keep bootstrap bytes in the signed candidate inventory; promotion must
     # never read an installer from a newer checkout.
     stage(pin_installer(Path('scripts/install.sh'), root / 'install.sh', manifest['generated']), f'releases/{v}/install.sh')
+    for name in RELEASE_LICENSES:
+        stage(Path(name), f'releases/{v}/{name}')
     # The release notes are the changelog entry of the engine revision that
     # was built; promotion publishes these bytes beside the release.
     (root / 'notes.md').write_text(release_notes(v), encoding='utf-8')
@@ -805,8 +837,13 @@ def promote():
     # The stable signature is made here, after every promotion check, and is
     # the only one clients accept for the stable channel.
     sign(stable, f'release:{v}')
+    # The license texts are served as text so a browser shows them.
+    texts = {f'releases/{v}/{name}' for name in RELEASE_LICENSES}
     for key in sorted(inv['assets']):
-        put(root/'payload'/key, key)
+        if key in texts:
+            put(root/'payload'/key, key, True, 'text/plain')
+        else:
+            put(root/'payload'/key, key)
     for name in ['inventory.json', 'inventory.json.minisig', 'latest.yml']:
         put(root/name, f'releases/{v}/{name}')
     # The candidate manifest stays inspectable beside the inventory naming its

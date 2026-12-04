@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* TODO:
    - keep refault stats
    - interface to physical free page list / shootdown epochs
@@ -354,7 +355,7 @@ static boolean touch_or_fill_page_nodelocked(pagecache_node pn, pagecache_page p
     case PAGECACHE_PAGESTATE_FREE:
         if (!realloc_pagelocked(pc, pp)) {
             if (m)
-                apply(apply_merge(m), timm("result", "failed to reallocate pagecache_page"));
+                merge_apply_status(m, timm("result", "failed to reallocate pagecache_page"));
             pagecache_unlock_state(pc);
             return false;
         }
@@ -554,7 +555,7 @@ static pagecache_page touch_or_fill_page_by_num_nodelocked(pagecache_node pn, u6
 {
     pagecache_page pp = page_lookup_or_alloc_nodelocked(pn, n);
     if (pp == INVALID_ADDRESS)
-        apply(apply_merge(m), timm("result", "failed to allocate pagecache_page"));
+        merge_apply_status(m, timm("result", "failed to allocate pagecache_page"));
     else
         touch_or_fill_page_nodelocked(pn, pp, m);
     return pp;
@@ -1176,6 +1177,25 @@ closure_function(5, 1, void, pagecache_commit_complete,
     closure_finish();
 }
 
+/* Node lock held: track whether pn has queued operations, for
+ * pagecache_sync_volume(). True if the volume's reference must be released
+ * once the node is no longer used. */
+static boolean pagecache_node_update_busy(pagecache_node pn)
+{
+    boolean busy = !list_empty(&pn->ops), release = false;
+    pagecache_volume pv = pn->pv;
+    pagecache_lock_volume(pv);
+    if (busy && !list_inserted(&pn->busy_l)) {
+        list_insert_before(&pv->busy_nodes, &pn->busy_l);
+        refcount_reserve(&pn->refcount);
+    } else if (!busy && list_inserted(&pn->busy_l)) {
+        list_delete(&pn->busy_l);
+        release = true;
+    }
+    pagecache_unlock_volume(pv);
+    return release;
+}
+
 static void commit_dirty_node_complete(pagecache_node pn, status_handler complete,
                  status s)
 {
@@ -1198,6 +1218,7 @@ static void commit_dirty_node_complete(pagecache_node pn, status_handler complet
             pagecache_lock_node(pn);
         }
     }
+    boolean release = pagecache_node_update_busy(pn);
     pagecache_unlock_node(pn);
     if (next != INVALID_ADDRESS)
         apply(next, STATUS_OK);
@@ -1205,6 +1226,8 @@ static void commit_dirty_node_complete(pagecache_node pn, status_handler complet
         async_apply_status_handler(complete, s);
     else if (!is_ok(s))
         timm_dealloc(s);
+    if (release)
+        refcount_release(&pn->refcount);
 }
 
 /* Release a queued commit's references for pages removed by truncation.
@@ -1364,12 +1387,17 @@ define_closure_function(3, 1, void, pagecache_commit_dirty_ranges,
     apply(sh, s);
 }
 
+/* Ranges taken by one commit operation: a page of them. */
+#define PAGECACHE_COMMIT_RANGES (PAGESIZE / sizeof(range))
+
 closure_function(2, 1, boolean, dirty_range_handler,
                  pagecache_node, pn, buffer, b,
                  rmnode n)
 {
     pagecache_node pn = bound(pn);
     pagecache pc = pn->pv->pc;
+    if (buffer_length(bound(b)) >= PAGECACHE_COMMIT_RANGES * sizeof(range))
+        return false;   /* this operation is full: the rest stays for the next one */
     assert(buffer_write(bound(b), &n->r, sizeof(n->r)));
     /* Two queued commits can cover the same page. The DIRTY state's reference
      * alone cannot protect the second commit after the first finishes. */
@@ -1385,6 +1413,29 @@ closure_function(2, 1, boolean, dirty_range_handler,
     return true;
 }
 
+/* Fault injection for tests/guest/commit_chunks.c, from a root tuple option:
+ * pagecache_fail_commit_ops:N makes the next N allocations of a node's second
+ * or later commit operation fail as when memory runs out. It ships in every
+ * kernel, so that CI tests the kernel it releases, and acts only on the guest
+ * whose manifest sets it. */
+static boolean pagecache_commit_op_fault(void)
+{
+    static boolean read;
+    static u64 failures;
+    if (!read) {
+        tuple root = get_root_tuple();
+        if (!root)
+            return false;
+        read = true;
+        if (!get_u64(root, sym(pagecache_fail_commit_ops), &failures))
+            failures = 0;
+    }
+    if (!failures)
+        return false;
+    failures--;
+    return true;
+}
+
 static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler complete)
 {
     pagecache_debug("committing dirty node %p\n", pn);
@@ -1395,28 +1446,51 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
     if (pn->truncating && !mutex_is_acquired(&pn->write_lock)) {
         pagecache_unlock_node(pn);
         if (complete)
-            apply(complete, timm("result", "truncate in progress", "fsstatus", "%d", -EAGAIN));
+            apply(complete, timm_append(timm("result", "truncate in progress"), "fsstatus", "%d", -EAGAIN));
         return false;
     }
     heap h = pn->pv->pc->h;
-    status_handler sh;
-    u64 range_count = rangemap_count(&pn->dirty);
+    status_handler sh = 0;
+    status_handler merge_sh = 0;
+    boolean oom = false;
     boolean busy = !list_empty(&pn->ops);
     pn->bg_dirty_bytes = 0;     /* everything dirty so far is committed below */
-    if (range_count != 0) {
-        buffer b = allocate_buffer(h, range_count * sizeof(range));
-        if (b == INVALID_ADDRESS)
-            goto oom;
-        struct pagecache_node_op_commit *op = allocate(h, sizeof(*op));
-        if (op == INVALID_ADDRESS) {
-            deallocate_buffer(b);
-            goto oom;
+    if (rangemap_count(&pn->dirty) != 0) {
+        /* Commit operations of at most PAGECACHE_COMMIT_RANGES ranges each,
+         * which run in turn: a buffer for every range of a node with many
+         * small dirty ranges is a large allocation, which fails once memory
+         * is short or fragmented. If an operation cannot be allocated, the
+         * ranges it would have taken stay dirty, the node stays on the dirty
+         * list, and complete gets ENOMEM: its caller may reclaim memory and
+         * commit again. */
+        merge m = 0;
+        if (complete) {
+            m = allocate_merge(h, complete);
+            if (m == INVALID_ADDRESS)
+                goto oom;
+            merge_sh = apply_merge(m);
         }
-        rangemap_range_lookup(&pn->dirty, irange(0, infinity),
-                              stack_closure(dirty_range_handler, pn, b));
-        op->common.type = PAGECACHE_NODE_OP_COMMIT;
-        list_push_back(&pn->ops, &op->common.l);
-        sh = init_closure(&op->commit, pagecache_commit_dirty_ranges, pn, b, complete);
+        while (rangemap_count(&pn->dirty) != 0) {
+            u64 count = MIN(rangemap_count(&pn->dirty), PAGECACHE_COMMIT_RANGES);
+            buffer b = (sh && pagecache_commit_op_fault()) ? INVALID_ADDRESS :
+                       allocate_buffer(h, count * sizeof(range));
+            struct pagecache_node_op_commit *op = (b == INVALID_ADDRESS) ? INVALID_ADDRESS :
+                                                  allocate(h, sizeof(*op));
+            if (op == INVALID_ADDRESS) {
+                if (b != INVALID_ADDRESS)
+                    deallocate_buffer(b);
+                oom = true;
+                break;
+            }
+            rangemap_range_lookup(&pn->dirty, irange(0, infinity),
+                                  stack_closure(dirty_range_handler, pn, b));
+            op->common.type = PAGECACHE_NODE_OP_COMMIT;
+            list_push_back(&pn->ops, &op->common.l);
+            status_handler op_sh = init_closure(&op->commit, pagecache_commit_dirty_ranges, pn, b,
+                                                m ? apply_merge(m) : 0);
+            if (!sh)
+                sh = op_sh;     /* the others start when the one before finishes */
+        }
     } else if ((sh = complete) && busy) {
         struct pagecache_node_op_complete *op = allocate(h, sizeof(*op));
         if (op == INVALID_ADDRESS)
@@ -1425,14 +1499,20 @@ static boolean pagecache_commit_dirty_node(pagecache_node pn, status_handler com
         op->sh = complete;
         list_push_back(&pn->ops, &op->common.l);
     }
-    pagecache_lock_volume(pn->pv);
-    if (list_inserted(&pn->l))
-        list_delete(&pn->l);
-    pagecache_unlock_volume(pn->pv);
+    if (!oom) {
+        pagecache_lock_volume(pn->pv);
+        if (list_inserted(&pn->l))
+            list_delete(&pn->l);
+        pagecache_unlock_volume(pn->pv);
+    }
+    pagecache_node_update_busy(pn);     /* ops can only have grown here */
     pagecache_unlock_node(pn);
     if (!busy && sh)
         apply(sh, STATUS_OK);
-    return true;
+    if (merge_sh)
+        apply(merge_sh, oom ? timm_append(timm("result", "out of memory"), "fsstatus", "%d", -ENOMEM) :
+                              STATUS_OK);
+    return !oom;
   oom:
     pagecache_unlock_node(pn);
     if (complete)
@@ -1486,11 +1566,73 @@ static void pagecache_scan(pagecache pc)
     pagecache_commit_dirty_pages(pc);
 }
 
+/* Completes sh once the operations queued on pn so far have finished. */
+static void pagecache_node_wait_ops(pagecache_node pn, status_handler sh)
+{
+    pagecache_lock_node(pn);
+    if (list_empty(&pn->ops)) {
+        pagecache_unlock_node(pn);
+        apply(sh, STATUS_OK);
+        return;
+    }
+    struct pagecache_node_op_complete *op = allocate(pn->pv->pc->h, sizeof(*op));
+    if (op == INVALID_ADDRESS) {
+        pagecache_unlock_node(pn);
+        apply(sh, timm_oom);
+        return;
+    }
+    op->common.type = PAGECACHE_NODE_OP_COMPLETE;
+    op->sh = sh;
+    list_push_back(&pn->ops, &op->common.l);
+    pagecache_unlock_node(pn);
+}
+
+/* A commit writes a node's dirty ranges in waves, each issued when the
+ * previous one completes, so the writes in flight are not all of it: wait for
+ * every operation queued on the volume's nodes, including commits that a scan
+ * or background writeback started earlier. */
 void pagecache_sync_volume(pagecache_volume pv, status_handler complete)
 {
     pagecache_debug("%s: pv %p, complete %p (%F)\n", func_ss, pv, complete, complete);
-    pagecache_scan(pv->pc);         /* commit dirty pages */
-    pagecache_finish_pending_writes(pv->pc, pv, 0, complete);
+    pagecache pc = pv->pc;
+    pagecache_scan(pc);             /* commit dirty pages */
+    merge m = allocate_merge(pc->h, complete);
+    if (m == INVALID_ADDRESS) {
+        apply(complete, timm_oom);
+        return;
+    }
+    status_handler sh = apply_merge(m);
+    u64 n = 0;
+    pagecache_lock_volume(pv);
+    list_foreach(&pv->busy_nodes, l)
+        n++;
+    pagecache_unlock_volume(pv);
+    if (n) {
+        /* Nodes that become busy after the count were committed after this
+         * sync began. */
+        vector nodes = allocate_vector(pc->h, n);
+        if (nodes == INVALID_ADDRESS) {
+            merge_apply_status(m, timm_oom);
+        } else {
+            pagecache_lock_volume(pv);
+            list_foreach(&pv->busy_nodes, l) {
+                if (vector_length(nodes) == n)
+                    break;
+                pagecache_node pn = struct_from_list(l, pagecache_node, busy_l);
+                refcount_reserve(&pn->refcount);
+                vector_push(nodes, pn);
+            }
+            pagecache_unlock_volume(pv);
+            pagecache_node pn;
+            vector_foreach(nodes, pn) {
+                pagecache_node_wait_ops(pn, apply_merge(m));
+                refcount_release(&pn->refcount);
+            }
+            deallocate_vector(nodes);
+        }
+    }
+    pagecache_finish_pending_writes(pc, pv, 0, apply_merge(m));
+    apply(sh, STATUS_OK);
 }
 
 /* not quite sync; the caller takes care of committing dirty pages */
@@ -2234,9 +2376,10 @@ closure_function(6, 3, boolean, pagecache_unmap_page_nodelocked,
     return true;
 }
 
-closure_function(4, 0, void, pagecache_node_unmap_pages_complete,
-                 buffer, unmap_entries, boolean, shared_mappings, boolean, on_stack, bytes *, remaining)
+closure_function(5, 0, void, pagecache_node_unmap_pages_complete,
+                 pagecache_node, pn, buffer, unmap_entries, boolean, shared_mappings, boolean, on_stack, bytes *, remaining)
 {
+    pagecache_node pn = bound(pn);
     buffer unmap_entries = bound(unmap_entries);
     boolean check_dirty = bound(shared_mappings);
     pagecache_page_entry e;
@@ -2252,7 +2395,6 @@ closure_function(4, 0, void, pagecache_node_unmap_pages_complete,
         pagecache pc = global_pagecache;
         pagecache_page pp = e->pp;
         if (check_dirty && pte_is_dirty(old_pte)) {
-            pagecache_node pn = pp->node;
             pagecache_lock_node(pn);
             boolean success = pagecache_set_dirty(pn, range_lshift(irangel(page_offset(pp), 1),
                                                                    pc->page_order));
@@ -2290,6 +2432,7 @@ closure_function(4, 0, void, pagecache_node_unmap_pages_complete,
         buffer_clear(unmap_entries);
     } else {
         deallocate_buffer(unmap_entries);
+        pagecache_node_unref(pn);
         closure_finish();
     }
 }
@@ -2299,7 +2442,7 @@ static void pagecache_node_unmap_pages_sync(pagecache_node pn, range v, u64 node
 {
     buffer unmap_entries = little_stack_buffer(context_stack_space() / 2);
     bytes remaining;
-    thunk completion = stack_closure(pagecache_node_unmap_pages_complete, unmap_entries,
+    thunk completion = stack_closure(pagecache_node_unmap_pages_complete, pn, unmap_entries,
                                      shared_mappings, true, &remaining);
     boolean done, progress;
     do {
@@ -2336,7 +2479,8 @@ void pagecache_node_unmap_pages(pagecache_node pn, range v /* bytes */, u64 node
     buffer unmap_entries = allocate_buffer(h, 512);
     if (unmap_entries == INVALID_ADDRESS)
         return pagecache_node_unmap_pages_sync(pn, v, node_offset, false);
-    thunk completion = closure(h, pagecache_node_unmap_pages_complete, unmap_entries, false, false,
+    thunk completion = closure(h, pagecache_node_unmap_pages_complete, pn, unmap_entries,
+                               false, false,
                                0);
     if (completion == INVALID_ADDRESS) {
         deallocate_buffer(unmap_entries);
@@ -2348,6 +2492,7 @@ void pagecache_node_unmap_pages(pagecache_node pn, range v /* bytes */, u64 node
                                     stack_closure(pagecache_unmap_page_nodelocked, pn, v.start,
                                                   node_offset, fe, true, unmap_entries));
     pagecache_unlock_node(pn);
+    pagecache_node_ref(pn); /* reference to be released on completion */
     page_invalidate_sync(fe, completion, !success);
     if (!success)
         pagecache_node_unmap_pages_sync(pn, v, node_offset, false);
@@ -2458,6 +2603,7 @@ pagecache_node pagecache_allocate_node(pagecache_volume pv, sg_io fs_read, sg_io
     pn->fs_write = fs_write;
     pn->fs_reserve = fs_reserve;
     list_init(&pn->ops);
+    list_init_member(&pn->busy_l);
     pn->truncating = false;
     pn->bg_dirty_bytes = 0;
     pn->bg_seq_end = 0;
@@ -2495,6 +2641,7 @@ pagecache_volume pagecache_allocate_volume(u64 length, int block_order)
     list_insert_before(&pc->volumes, &pv->l);
     pagecache_unlock(pc);
     list_init(&pv->dirty_nodes);
+    list_init(&pv->busy_nodes);
     spin_lock_init(&pv->lock);
     if (!timer_is_active(&pc->scan_timer)) {
         timestamp t = seconds(PAGECACHE_SCAN_PERIOD_SECONDS);

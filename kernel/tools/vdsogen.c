@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 /* Simple utility to generate a source file containing the raw VDSO image that
  * we compile into the kernel
  */

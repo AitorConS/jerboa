@@ -123,6 +123,48 @@ func TestRunPullsAMissingImage(t *testing.T) {
 	assert.Equal(t, reg.host+"/acme/web:v1", p.Image)
 }
 
+// A run that publishes ports without --network sends them as they are, with
+// no network and no Network.Get: the daemon picks the network (on Linux and
+// WSL, its default one), so every client gets the same behavior.
+func TestRunPortWithoutNetworkLeavesTheNetworkToTheDaemon(t *testing.T) {
+	d := fdNew(t).
+		on("Image.Get", fdOK(api.ImageManifestResult{Name: "acme/web", Tag: "v1", DiskDigest: pfDisk})).
+		on("VM.Run", fdOK(api.VMInfo{ID: "vm-1"}))
+	res := fdRun(t, d.endpoint, "run", "-p", "8080:80", "acme/web:v1")
+	require.NoError(t, res.err)
+	assert.Equal(t, []string{"Image.Get", "VM.Run"}, d.methods())
+	assert.Equal(t, "vm-1\n", res.stdout)
+	var p api.RunParams
+	d.params("VM.Run", 0, &p)
+	assert.Empty(t, p.NetworkName)
+	assert.Empty(t, p.BridgeName)
+	assert.Empty(t, p.GatewayIP)
+	require.Len(t, p.PortMaps, 1)
+	assert.EqualValues(t, 8080, p.PortMaps[0].HostPort)
+	assert.EqualValues(t, 80, p.PortMaps[0].GuestPort)
+}
+
+// "none" and "default" are left to the daemon: no Network.Get that would
+// fail for a default network not created yet, or for "none", which is no
+// network at all. What the daemon reports about the run is shown.
+func TestRunReservedNetworksAreResolvedByTheDaemon(t *testing.T) {
+	for _, network := range []string{"none", "default"} {
+		t.Run(network, func(t *testing.T) {
+			d := fdNew(t).
+				on("Image.Get", fdOK(api.ImageManifestResult{Name: "acme/web", Tag: "v1", DiskDigest: pfDisk})).
+				on("VM.Run", fdOK(api.VMInfo{ID: "vm-1", Notices: []string{"the image's ports (8080:80) are not published"}}))
+			res := fdRun(t, d.endpoint, "run", "--network", network, "acme/web:v1")
+			require.NoError(t, res.err)
+			assert.Equal(t, []string{"Image.Get", "VM.Run"}, d.methods())
+			assert.Equal(t, "vm-1\n", res.stdout)
+			assert.Contains(t, res.stderr, "notice: the image's ports (8080:80) are not published\n")
+			var p api.RunParams
+			d.params("VM.Run", 0, &p)
+			assert.Equal(t, network, p.NetworkName)
+		})
+	}
+}
+
 func TestRunPullPolicy(t *testing.T) {
 	t.Run("stored image is not pulled", func(t *testing.T) {
 		d := fdNew(t).

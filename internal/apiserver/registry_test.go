@@ -47,7 +47,7 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "", nil)
+	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
 	srv.EnableImageBuild(func(ctx context.Context, out, _ string, manifest string) *exec.Cmd {

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 typedef struct pagelist {
     struct list l;
     struct list eligible; /* same relative order as l, only pages with !evicted */
@@ -50,6 +51,7 @@ typedef struct pagecache_volume {
     pagecache pc;
     struct spinlock lock;
     struct list dirty_nodes;    /* head of pagecache_nodes */
+    struct list busy_nodes;     /* nodes with queued operations (pagecache_node.busy_l) */
     u64 length;                 /* end of volume */
     int block_order;
 } *pagecache_volume;
@@ -67,6 +69,7 @@ typedef struct pagecache_node {
     struct rbtree pages;
     struct rangemap dirty;
     struct list ops;
+    struct list busy_l;         /* in the volume's busy_nodes, holding a reference, while ops is not empty */
     boolean truncating;
     u64 length;
 

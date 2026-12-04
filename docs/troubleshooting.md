@@ -442,25 +442,57 @@ caller owns.
 
 ### `--port requires --network`
 
-On Linux and Windows, port publishing goes through the managed network's
-bridge (kernel NAT or the userspace proxy, see `jerboad --port-publish` in the
-CLI reference); there is no SLIRP fallback. (On macOS, `-p` works without
-`--network`.)
+On Linux and Windows, port publishing goes through a managed network's bridge
+(kernel NAT or the userspace proxy, see `jerboad --port-publish` in the CLI
+reference); there is no SLIRP fallback. Current versions put a VM that
+publishes ports without `--network` on the
+[`default` network]({% link cli-reference.md %}#the-default-network); this
+error comes from an older `jerboa` or `jerboad`.
 
-**Fix**:
+**Fix**: update both, or name a network:
 
 ```sh
 jerboa network create app
 jerboa run web:latest --network app -p 8080:80
 ```
 
+### `publishing ports without --network uses the "default" network, which cannot be used`
+
+`jerboa run -p` without `--network` puts the VM on the `default` network, and
+the daemon could neither use nor create it. The error ends with the reason:
+most often the network's record cannot be read (for example after a disk
+failure), which the daemon does not repair on its own since VMs may still use
+the network, or no free /24 is left in 10.100.0.0/16.
+
+**Fix**: pass `--network <name>` to use another network. For a damaged
+record, stop the VMs on the network and remove it; the next `jerboa run -p`
+creates it again.
+
+```sh
+jerboa network rm default
+```
+
 ### UDP port mapping does not forward
 
-On Linux, UDP ports are published by kernel NAT, the default where nftables is
-available (`jerboad --port-publish auto`, `nat` or `nat-lan`). With
-`--port-publish proxy`, on WSL2, or when kernel NAT is unavailable, the
-userspace proxy skips UDP mappings with a warning in the daemon log. macOS
-forwards both TCP and UDP.
+Every port publishing mode forwards UDP: kernel NAT where nftables is
+available, and the userspace proxy with `--port-publish proxy`, on WSL2 or
+when kernel NAT is unavailable. Daemons before this change skipped UDP
+mappings on the proxy with the warning `UDP needs kernel NAT`; upgrade if the
+daemon log shows it.
+
+The proxy keeps one flow per client address and ends it after 90 seconds
+without a datagram either way; the next datagram opens a new one, from another
+source port toward the guest. It serves at most 1024 clients per VM at a time
+and drops datagrams from further ones until a flow ends (the daemon logs
+`too many udp clients`, at most once a minute). A sender that uses many source
+addresses or ports can hold all of those flows, and keep them by resending,
+which locks real clients out: publish UDP ports that only local clients need on
+`127.0.0.1`, and firewall the others to the clients that use them. A guest that must see the client's own address
+needs kernel NAT with `--port-publish nat-lan`: through the proxy the source is
+the host.
+
+On Windows, see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux)
+for where a UDP port can be reached.
 
 ### Published port unreachable from other hosts with `--port-publish nat-lan`
 
@@ -595,18 +627,15 @@ spaces or other characters that earlier versions accepted are now refused.
 **Fix**: rename the service in the compose file. Bring a stack started under
 the old name down with the old file first.
 
-### jerboad says the cluster or observability token is too short
+### jerboad says the observability token is too short
 
-The daemon refuses a cluster token shorter than 32 characters, and an
-observability token shorter than 32 characters when metrics or the dashboard
-listen off loopback, because anyone who reaches the port can try tokens.
-Earlier versions accepted them.
+The daemon refuses an observability token shorter than 32 characters when
+metrics or the dashboard listen off loopback, because anyone who reaches the
+port can try tokens. Earlier versions accepted them.
 
 **Fix**: generate a token with `openssl rand -hex 32` and put it where the
-daemon reads it: the `--cluster-token-file` of every node (or
-`JERBOA_CLUSTER_TOKEN`) and restart all of them, or
-`--observability-token-file` / `JERBOA_OBSERVABILITY_TOKEN`. For a daemon
-started by `jerboa daemon start`, set `observability_token` in
+daemon reads it: `--observability-token-file` / `JERBOA_OBSERVABILITY_TOKEN`.
+For a daemon started by `jerboa daemon start`, set `observability_token` in
 `~/.jerboa/config.toml`, or delete it and a new one is generated. Update your
 Prometheus scrape configuration with the new token. Binding metrics and the
 dashboard to `127.0.0.1` also lifts the observability check.
@@ -869,12 +898,23 @@ curl http://127.0.0.1:8080
 
 ### `UNSUPPORTED_CAPABILITY` on `jerboa snapshot`
 
-Snapshots require the Spark engine, a VM on a named network (`--network`)
-and no volumes.
+Snapshots require Firecracker (Linux) or Spark (macOS), a VM on a named
+network (`--network`) and no volumes. On Linux a VM whose memory is backed by
+huge pages is refused too.
 
-**Fix**: switch to Spark, run the VM with `--network <name>` and without
-`-v`, then create the snapshot. Restore only works on the same VM, while it is
-stopped.
+**Fix**: use the Firecracker or Spark engine, run the VM with
+`--network <name>` and without `-v`, then create the snapshot. Restore only
+works on the same VM, while it is stopped.
+
+### Snapshot restore refused on this host (Linux)
+
+Firecracker restores a snapshot only on the software and hardware it was
+taken on. The error names what differs: the Firecracker version, the CPU
+vendor or a CPU feature, the host kernel series, or the directory of the VM
+disks (`jerboad --disk-dir`).
+
+**Fix**: restore on the host and setup that took the snapshot, or take a new
+snapshot. See [VM snapshots]({% link snapshots.md %}).
 
 ### `vm lifecycle operation in progress`
 

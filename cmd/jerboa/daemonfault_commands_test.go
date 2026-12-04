@@ -58,7 +58,6 @@ func TestDaemonFault_JSONOutputForEmptyResults(t *testing.T) {
 	}
 
 	objects := []fdCommand{
-		{"node ls", []string{"node", "ls"}},
 		{"system df", []string{"system", "df"}},
 		{"system prune", []string{"system", "prune", "--dry-run"}},
 		{"system prune yes", []string{"system", "prune", "--yes"}},
@@ -329,8 +328,9 @@ volumes:
 `
 
 // fdComposeProject writes a compose file and returns its path. Compose
-// keeps project state in the user's home, so it also isolates the home once
-// for the test, and the test runs commands with fdRunHere to keep it.
+// reads state an earlier version kept in the user's home, so it also
+// isolates the home once for the test, and the test runs commands with
+// fdRunHere to keep it.
 func fdComposeProject(t *testing.T, content string) string {
 	t.Helper()
 	fdIsolate(t)
@@ -339,83 +339,73 @@ func fdComposeProject(t *testing.T, content string) string {
 	return path
 }
 
-// fdComposeVM answers VM.Get as the daemon does for the VMs compose up
-// started: the VM with ID "vm-<service>" is named after its service.
-func fdComposeVM(state string) fdHandler {
-	return func(_ int, req api.Request) fdReply {
-		var p api.IDParams
-		_ = json.Unmarshal(req.Params, &p)
-		return fdReply{result: api.VMInfo{ID: p.ID, Name: strings.TrimPrefix(p.ID, "vm-"), State: state}}
-	}
-}
-
 // fdScoped is the name compose up gives a network or volume of file.
 func fdScoped(file, name string) string { return composeScopePrefix(file) + name }
 
-func fdComposeState(t *testing.T, file string) compose.State {
-	t.Helper()
-	state, err := readState(file)
-	require.NoError(t, err, "compose must leave a readable state file behind")
-	return state
+// compose up sends the daemon the file and what identifies its project, and
+// prints the steps the daemon took. The client keeps only a copy of the
+// project the daemon holds, where the previous release reads it.
+func TestDaemonFault_ComposeUpSendsTheProject(t *testing.T) {
+	file := fdComposeProject(t, fdComposeFile)
+	d := fdNew(t).on("Compose.Up", fdOK(api.ComposeResult{Events: []api.ComposeEvent{
+		{Kind: "volume-created", Name: fdScoped(file, "data")},
+		{Kind: "network-reused", Name: fdScoped(file, "back")},
+		{Kind: "service-started", Name: "db", ID: "vm-db"},
+		{Kind: "service-healthy", Name: "db", ID: "vm-db"},
+		{Kind: "service-started", Name: "web", ID: "vm-web"},
+		{Kind: "warning", Name: "web", Message: `service "web" not healthy: timed out`},
+	}})).on("Compose.Get", fdOK(api.ComposeProject{
+		Project:  composeProject(file),
+		Services: []api.ComposeService{{Service: "db", ID: "vm-db", State: "running"}, {Service: "web", ID: "vm-web", State: "running"}},
+		Volumes:  []string{fdScoped(file, "data")},
+	}))
+	res := fdRunHere(t, d.endpoint, "compose", "up", file)
+	require.NoError(t, res.err)
+	assert.Equal(t, "created volume "+fdScoped(file, "data")+"\n"+
+		"network "+fdScoped(file, "back")+" already exists, reusing\n"+
+		"started db → vm-db\nservice db is healthy\nstarted web → vm-web\n", res.stdout)
+	assert.Contains(t, res.stderr, `warning: service "web" not healthy`)
+
+	var p api.ComposeUpParams
+	d.params("Compose.Up", 0, &p)
+	assert.Equal(t, composeProject(file), p.Project)
+	assert.Equal(t, canonicalComposePath(file), p.Name)
+	assert.Equal(t, filepath.Dir(canonicalComposePath(file)), p.Dir)
+	assert.Equal(t, fdComposeFile, p.File)
+
+	copied, kept := readClientCopy(t, file)
+	assert.True(t, kept)
+	assert.Equal(t, map[string]string{"db": "vm-db", "web": "vm-web"}, copied.Services)
+	assert.Equal(t, []string{fdScoped(file, "data")}, copied.CreatedVolumes)
+	_, err := os.Stat(legacyStateFilePath(file))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// fdComposeDaemon answers what compose up needs; run decides each VM.Run.
-func fdComposeDaemon(t *testing.T, run fdHandler) *fdDaemon {
-	t.Helper()
-	return fdNew(t).
-		on("Volume.Get", fdFail(api.CodeNotFound, "volume not found")).
-		on("Volume.Create", fdOK(map[string]any{"id": "v"})).
-		on("Network.Get", fdSeq(fdFail(api.CodeNotFound, "network not found"),
-			fdOK(api.NetworkInfo{Subnet: "10.50.0.0/24", Gateway: "10.50.0.1", Bridge: "jb1"}))).
-		on("Network.Create", fdOK(api.NetworkInfo{Subnet: "10.50.0.0/24"})).
-		on("VM.Run", run)
-}
-
-// compose up fails at the second service, by refusal or because the daemon
-// died. The state file must name everything that was created up to there,
-// so that compose down can remove it; nothing may be orphaned.
+// compose up fails part-way: the steps the daemon took are shown, and the
+// error says how to remove them. A daemon that dies is a clean failure.
 func TestDaemonFault_ComposeUpFailsHalfway(t *testing.T) {
-	failures := map[string]fdHandler{
-		"daemon refuses":       fdFail(-32000, "image web:latest not found"),
-		"daemon dies":          fdHangup(),
-		"daemon dies mid-word": fdTruncated(),
-	}
-	for name, second := range failures {
+	file := fdComposeProject(t, fdComposeFile)
+	d := fdNew(t).on("Compose.Up", fdOK(api.ComposeResult{
+		Events: []api.ComposeEvent{{Kind: "service-started", Name: "db", ID: "vm-db"}},
+		Error:  `service "web": image web:latest not found`,
+	}))
+	res := fdRunHere(t, d.endpoint, "compose", "up", file)
+	fdRequireCleanFailure(t, res, `service "web"`, "compose down")
+	assert.Contains(t, res.stdout, "started db → vm-db")
+
+	for name, h := range map[string]fdHandler{"daemon dies": fdHangup(), "daemon dies mid-word": fdTruncated()} {
 		t.Run(name, func(t *testing.T) {
-			file := fdComposeProject(t, fdComposeFile)
-			d := fdComposeDaemon(t, fdSeq(fdOK(api.VMInfo{ID: "vm-db", State: "running"}), second))
-			res := fdRunHere(t, d.endpoint, "compose", "up", file)
-			fdRequireCleanFailure(t, res, `service "web"`)
-
-			state := fdComposeState(t, file)
-			assert.Equal(t, map[string]string{"db": "vm-db"}, state.Services)
-			require.Len(t, state.CreatedVolumes, 1)
-			require.Len(t, state.CreatedNetworks, 1)
-			assert.True(t, strings.HasSuffix(state.CreatedVolumes[0], "data"))
-			assert.NotEqual(t, "data", state.CreatedVolumes[0], "a project volume must be scoped to the project")
-
-			// A second up must not start the stack again on top of the half.
-			again := fdComposeDaemon(t, fdOK(api.VMInfo{ID: "vm-x"}))
-			res = fdRunHere(t, again.endpoint, "compose", "up", file)
-			fdRequireCleanFailure(t, res, "run down first")
-			assert.Zero(t, again.count("VM.Run"))
-
-			// down removes what the failed up created and then the state.
-			down := fdNew(t).all(fdOK(nil)).on("VM.Get", fdComposeVM("running"))
-			res = fdRunHere(t, down.endpoint, "compose", "down", "--volumes", file)
-			require.NoError(t, res.err)
-			assert.Equal(t, 1, down.count("VM.Stop"))
-			assert.Equal(t, 1, down.count("VM.Remove"))
-			assert.Equal(t, 1, down.count("Network.Remove"))
-			assert.Equal(t, 1, down.count("Volume.Remove"))
-			_, err := readState(file)
-			require.ErrorIs(t, err, os.ErrNotExist)
+			d := fdNew(t).on("Compose.Up", h)
+			fdRequireCleanFailure(t, fdRunHere(t, d.endpoint, "compose", "up", file), "compose up")
 		})
 	}
+
+	again := fdNew(t).on("Compose.Up", fdFail(-32000, "compose project already has state; run down first"))
+	fdRequireCleanFailure(t, fdRunHere(t, again.endpoint, "compose", "up", file), "run down first")
 }
 
 // A compose file that is wrong is refused before the daemon is asked for
-// anything and before any state is written.
+// anything.
 func TestDaemonFault_ComposeUpRejectsBadFilesBeforeTheDaemon(t *testing.T) {
 	files := map[string]string{
 		"not yaml":           "services: [\n",
@@ -426,6 +416,7 @@ func TestDaemonFault_ComposeUpRejectsBadFilesBeforeTheDaemon(t *testing.T) {
 		"undeclared network": "version: \"1\"\nservices:\n  web:\n    image: web:latest\n    networks: [ghost]\n",
 		"service is a list":  "version: \"1\"\nservices:\n  - web\n",
 		"wrong version":      "version: \"9\"\nservices:\n  web:\n    image: web:latest\n",
+		"too large":          "# " + strings.Repeat("x", compose.MaxFileSize) + "\nservices:\n  web:\n    image: web:latest\n",
 	}
 	for name, content := range files {
 		t.Run(name, func(t *testing.T) {
@@ -438,14 +429,12 @@ func TestDaemonFault_ComposeUpRejectsBadFilesBeforeTheDaemon(t *testing.T) {
 			require.ErrorContains(t, res.err, "compose up")
 			assert.LessOrEqual(t, strings.Count(res.err.Error(), "\n"), 1)
 			assert.Empty(t, d.methods(), "a refused compose file reached the daemon")
-			_, err := os.Stat(stateFilePath(file))
-			require.ErrorIs(t, err, os.ErrNotExist, "a refused compose file left state behind")
 		})
 	}
 }
 
 // A service whose own settings are wrong is refused with the service named,
-// before the daemon is asked for anything: no half-started stack, no state.
+// before the daemon is asked for anything.
 func TestDaemonFault_ComposeUpBadServiceSettings(t *testing.T) {
 	settings := map[string]string{
 		"port":         "    ports: [\"99999:80\"]\n",
@@ -460,84 +449,62 @@ func TestDaemonFault_ComposeUpBadServiceSettings(t *testing.T) {
 			res := fdRunHere(t, d.endpoint, "compose", "up", file)
 			fdRequireCleanFailure(t, res, `service "web"`)
 			assert.Empty(t, d.methods())
-			_, err := os.Stat(stateFilePath(file))
-			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
 }
 
-// compose down with a daemon that cannot stop one service: the others are
-// still stopped, the failed one stays in the state for the next attempt, and
-// the command fails.
+// compose down when the daemon could not remove everything: what it did is
+// shown, and the command fails saying a second down will retry the rest.
 func TestDaemonFault_ComposeDownKeepsWhatItCouldNotStop(t *testing.T) {
 	file := fdComposeProject(t, fdComposeFile)
-	require.NoError(t, writeState(file, compose.State{
-		Services:        map[string]string{"db": "vm-db", "web": "vm-web"},
-		CreatedNetworks: []string{fdScoped(file, "back")},
+	d := fdNew(t).on("Compose.Down", fdOK(api.ComposeResult{
+		Events: []api.ComposeEvent{{Kind: "service-stopped", Name: "web", ID: "vm-web"}},
+		Error:  `service "db": stop: vm vm-db: hypervisor does not answer`,
 	}))
-	d := fdNew(t).all(fdOK(nil)).
-		on("VM.Get", fdComposeVM("running")).
-		on("VM.Stop", func(_ int, req api.Request) fdReply {
-			if strings.Contains(string(req.Params), "vm-db") {
-				return fdReply{rpcErr: &api.RPCError{Code: -32000, Message: "vm vm-db: hypervisor does not answer"}}
-			}
-			return fdReply{}
-		})
-	res := fdRunHere(t, d.endpoint, "compose", "down", file)
-	require.Nil(t, res.panicked)
-	require.ErrorContains(t, res.err, "hypervisor does not answer")
+	res := fdRunHere(t, d.endpoint, "compose", "down", "--force", "--volumes", file)
+	fdRequireCleanFailure(t, res, "hypervisor does not answer", "run down again")
 	assert.Contains(t, res.stdout, "stopped web")
 	assert.NotContains(t, res.stdout, "stopped db")
-	assert.Equal(t, map[string]string{"db": "vm-db"}, fdComposeState(t, file).Services)
+	var p api.ComposeDownParams
+	d.params("Compose.Down", 0, &p)
+	assert.Equal(t, api.ComposeDownParams{Project: composeProject(file), Force: true, Volumes: true}, p)
 }
 
-// compose down when the daemon is gone or dies: the state file is what lets
-// the user retry, so it must survive, complete.
-func TestDaemonFault_ComposeDownKeepsStateWhenTheDaemonIsGone(t *testing.T) {
-	stateFor := func(file string) compose.State {
-		return compose.State{Project: composeProject(file), Services: map[string]string{"db": "vm-db", "web": "vm-web"}, CreatedVolumes: []string{fdScoped(file, "data")}, CreatedNetworks: []string{fdScoped(file, "back")}}
-	}
+// compose down needs the daemon, which holds the project; one that never
+// came up, or is already down, is nothing to do.
+func TestDaemonFault_ComposeDownWithoutTheDaemon(t *testing.T) {
 	t.Run("unreachable", func(t *testing.T) {
 		file := fdComposeProject(t, fdComposeFile)
-		want := stateFor(file)
-		require.NoError(t, writeState(file, want))
 		res := fdRunHere(t, "unix://"+filepath.Join(fdShortDir(t), "absent.sock"), "compose", "down", "--volumes", file)
 		fdRequireCleanFailure(t, res, "connect to daemon")
-		assert.Equal(t, want, fdComposeState(t, file))
 	})
 	t.Run("dies", func(t *testing.T) {
 		file := fdComposeProject(t, fdComposeFile)
-		want := stateFor(file)
-		require.NoError(t, writeState(file, want))
 		d := fdNew(t).all(fdHangup())
 		res := fdRunHere(t, d.endpoint, "compose", "down", "--volumes", file)
 		require.Nil(t, res.panicked)
 		require.Error(t, res.err)
-		assert.Equal(t, want, fdComposeState(t, file))
 		assert.NotContains(t, res.stdout, "stopped")
 	})
-	t.Run("vm already gone", func(t *testing.T) {
+	t.Run("never brought up", func(t *testing.T) {
 		file := fdComposeProject(t, fdComposeFile)
-		require.NoError(t, writeState(file, stateFor(file)))
-		d := fdNew(t).all(fdOK(nil)).on("VM.Get", fdFail(-32000, "vm not found"))
+		d := fdNew(t).on("Compose.Down", fdFail(api.CodeNotFound, "compose store: no such project"))
 		res := fdRunHere(t, d.endpoint, "compose", "down", file)
 		require.NoError(t, res.err)
-		assert.Zero(t, d.count("VM.Stop"))
-		_, err := readState(file)
-		require.ErrorIs(t, err, os.ErrNotExist)
 	})
-	t.Run("never brought up", func(t *testing.T) {
-		// Nothing to do, so no daemon is needed either.
-		res := fdRunHere(t, "unix://"+filepath.Join(fdShortDir(t), "absent.sock"), "compose", "down", fdComposeProject(t, fdComposeFile))
-		require.NoError(t, res.err)
+	t.Run("busy", func(t *testing.T) {
+		file := fdComposeProject(t, fdComposeFile)
+		d := fdNew(t).on("Compose.Down", fdFail(api.CodeComposeBusy, "another compose up, down or import of this project is in progress"))
+		fdRequireCleanFailure(t, fdRunHere(t, d.endpoint, "compose", "down", file), "in progress")
 	})
 }
 
-// A state file damaged by hand or by a crash is reported as such by every
-// compose command; none treats it as an empty project.
+// A state file the previous version left damaged is reported as such by
+// every compose command; none treats it as an empty project or sends the
+// daemon anything.
 func TestDaemonFault_ComposeDamagedState(t *testing.T) {
 	for name, content := range map[string]string{"truncated": `{"services":{"web":"vm-`, "garbage": "\x00\x01not json", "wrong type": `{"services":["web"]}`} {
-		for _, args := range [][]string{{"compose", "ps"}, {"compose", "down"}, {"compose", "logs"}} {
+		for _, args := range [][]string{{"compose", "ps"}, {"compose", "down"}, {"compose", "logs"}, {"compose", "up"}} {
 			t.Run(name+"/"+args[1], func(t *testing.T) {
 				file := fdComposeProject(t, fdComposeFile)
 				require.NoError(t, os.MkdirAll(filepath.Dir(stateFilePath(file)), 0o700))
@@ -558,12 +525,14 @@ func TestDaemonFault_ComposeDamagedState(t *testing.T) {
 	}
 }
 
-// compose ps reports a service whose VM the daemon no longer knows as
-// unknown instead of failing the whole listing.
+// compose ps shows a service whose VM the daemon no longer knows as unknown,
+// and logs names a service the project does not have.
 func TestDaemonFault_ComposePsWithLostVMs(t *testing.T) {
 	file := fdComposeProject(t, fdComposeFile)
-	require.NoError(t, writeState(file, compose.State{Services: map[string]string{"db": "vm-db", "web": "vm-web"}}))
-	d := fdNew(t).on("VM.Get", fdSeq(fdFail(-32000, "vm vm-db not found"), fdComposeVM("running")))
+	d := fdNew(t).on("Compose.Get", fdOK(api.ComposeProject{Services: []api.ComposeService{
+		{Service: "db", ID: "vm-db", State: "unknown"},
+		{Service: "web", ID: "vm-web", State: "running"},
+	}}))
 	res := fdRunHere(t, d.endpoint, "--output", "json", "compose", "ps", file)
 	require.NoError(t, res.err)
 	rows, ok := fdRequireJSON(t, res).([]any)
@@ -574,6 +543,49 @@ func TestDaemonFault_ComposePsWithLostVMs(t *testing.T) {
 
 	res = fdRunHere(t, d.endpoint, "compose", "logs", file, "ghost")
 	fdRequireCleanFailure(t, res, `service "ghost" not found`)
+	assert.Zero(t, d.count("VM.Logs"))
+}
+
+// ps and logs of a project the daemon does not keep say to bring it up.
+func TestDaemonFault_ComposePsUnknownProject(t *testing.T) {
+	file := fdComposeProject(t, fdComposeFile)
+	d := fdNew(t).on("Compose.Get", fdFail(api.CodeNotFound, "no such project"))
+	for _, args := range [][]string{{"compose", "ps", file}, {"compose", "logs", file, "web"}} {
+		fdRequireCleanFailure(t, fdRunHere(t, d.endpoint, args...), "run 'jerboa compose up' first")
+	}
+}
+
+// A daemon older than the CLI has no Compose methods: every command says to
+// restart it instead of failing with a protocol error.
+func TestDaemonFault_ComposeOldDaemon(t *testing.T) {
+	file := fdComposeProject(t, fdComposeFile)
+	d := fdNew(t)
+	for _, args := range [][]string{{"compose", "up", file}, {"compose", "down", file}, {"compose", "ps", file}, {"compose", "logs", file, "web"}, {"compose", "ls"}} {
+		t.Run(args[1], func(t *testing.T) {
+			fdRequireCleanFailure(t, fdRunHere(t, d.endpoint, args...), "restart the daemon")
+		})
+	}
+}
+
+// compose ls lists every project the daemon keeps, whichever client brought
+// it up.
+func TestDaemonFault_ComposeLs(t *testing.T) {
+	fdIsolate(t)
+	d := fdNew(t).on("Compose.List", fdOK([]api.ComposeProject{
+		{Project: "/a/.jerboa-compose-1.json", Name: "/a/compose.yaml", Services: []api.ComposeService{{Service: "web", State: "running"}, {Service: "db", State: "stopped"}}},
+		{Project: "/b/.jerboa-compose-2.json"},
+	}))
+	res := fdRunHere(t, d.endpoint, "compose", "ls")
+	require.NoError(t, res.err)
+	assert.Contains(t, res.stdout, "/a/compose.yaml")
+	assert.Regexp(t, `/a/compose.yaml\s+2\s+1`, res.stdout)
+	assert.Contains(t, res.stdout, "/b/.jerboa-compose-2.json", "a project without a name is shown by its identifier")
+
+	res = fdRunHere(t, d.endpoint, "--output", "json", "compose", "ls")
+	require.NoError(t, res.err)
+	list, ok := fdRequireJSON(t, res).([]any)
+	require.True(t, ok)
+	require.Len(t, list, 2)
 }
 
 // --- authentication and endpoint selection ---

@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 //#define SOCKET_USER_EPOLL_DEBUG
 
 #include <runtime.h>

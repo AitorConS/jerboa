@@ -1,3 +1,4 @@
+/* Modified by the Jerboa contributors; see NOTICE. */
 OUTPUT_FORMAT("elf64-littleaarch64")
 
 SECTIONS

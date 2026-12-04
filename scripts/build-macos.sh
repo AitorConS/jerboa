@@ -33,6 +33,7 @@ cp kernel/output/platform/virt/bin/kernel.img "$dest/tools/kernel.img"
 cp kernel/output/platform/virt/boot-stub.img "$dest/tools/boot.img"
 printf 'darwin-arm64\n' > "$dest/tools/platform.txt"
 cp kernel/VERSION "$dest/tools/kernel-version.txt"
+cp kernel/THIRD_PARTY_LICENSES "$dest/tools/THIRD_PARTY_LICENSES"
 # A pre-staged tools/x86 (release.yml stages the candidate's own) is kept.
 # JERBOA_X86_KERNEL_VERSION makes the fetch refuse any other stable kernel.
 if "$with_x86" && [ ! -d "$dest/tools/x86" ]; then

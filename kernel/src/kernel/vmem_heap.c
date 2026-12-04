@@ -6,13 +6,13 @@ typedef struct vmem_heap {
     heap virtual;
 } *vmem_heap;
 
+/* An allocation is mapped from physical chunks of any size: unmapping must
+ * give each back, or every buffer that grows or is freed here (the log's
+ * staging buffers) leaks the physical memory it used. */
 static void vmem_dealloc(heap h, u64 a, bytes len)
 {
-    bytes pagesize = h->pagesize;
-    len = pad(len, pagesize);
-    for (u64 v = a; v < a + len; v += pagesize) {
-        unmap(v, pagesize);
-    }
+    len = pad(len, h->pagesize);
+    unmap_and_free_phys(a, len);
     vmem_heap vmh = (vmem_heap)h;
     deallocate(vmh->virtual, a, len);
 }
@@ -44,7 +44,9 @@ static u64 vmem_alloc(heap h, bytes len)
             }
         } while (virt_offset < len);
         if (virt_offset < len) {    /* physical memory allocation failed */
-            vmem_dealloc(h, v, virt_offset);
+            if (virt_offset)
+                unmap_and_free_phys(v, virt_offset);
+            deallocate_u64(vmh->virtual, v, len);
             v = INVALID_PHYSICAL;
         }
     }
@@ -61,7 +63,9 @@ heap create_vmem_heap(void)
         vmh->h.allocated = 0;
         vmh->h.total = 0;
         vmh->h.management = 0;
-        vmh->physical = heap_physical(kh);
+        /* Mapped from pages wherever they are free: leave the blocks
+         * reserved for kernel heaps to them. */
+        vmh->physical = pageheap_unreserved();
         vmh->virtual = &heap_virtual_page(kh)->h;
         vmh->h.pagesize = vmh->physical->pagesize;
     }
