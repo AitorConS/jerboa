@@ -455,6 +455,18 @@ func (m *QEMUManager) Remove(_ context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("qemu remove %s: %w", id, err)
 	}
+	return m.removeResolved(id, v)
+}
+
+// RemoveVM deletes v only while it is still the registration under v.ID.
+func (m *QEMUManager) RemoveVM(_ context.Context, v *VM) error {
+	if cur, err := m.store.Get(v.ID); err != nil || cur != v {
+		return fmt.Errorf("qemu remove %s: %w", v.ID, ErrVMReplaced)
+	}
+	return m.removeResolved(v.ID, v)
+}
+
+func (m *QEMUManager) removeResolved(id string, v *VM) error {
 	if st := v.GetState(); st != StateStopped && st != StateCreated {
 		return fmt.Errorf("qemu remove %s: vm is %s, must be stopped first", id, st)
 	}

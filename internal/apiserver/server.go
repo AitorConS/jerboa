@@ -908,7 +908,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
 	if err := s.mgr.Start(ctx, v.ID); err != nil {
-		if removeErr := s.mgr.Remove(ctx, v.ID); removeErr != nil {
+		if removeErr := s.mgr.RemoveVM(ctx, v); removeErr != nil {
 			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("%v; cleanup VM %s: %v", err, v.ID, removeErr)}
 		}
 		if assignedIP != "" {
@@ -1000,10 +1000,11 @@ func (s *Server) removeAutoRemoved(ctx context.Context, v *vm.VM, deadline time.
 	if time.Now().After(deadline) {
 		return fmt.Errorf("auto-remove %s: gave up after %s", v.ID, autoRemoveRetryFor)
 	}
+	// Stop retrying once v is gone; removeVMLocked would refuse it anyway.
 	if cur, err := s.mgr.Get(v.ID); err != nil || cur != v {
-		return fmt.Errorf("auto-remove %s: the VM was removed or replaced", v.ID)
+		return fmt.Errorf("auto-remove %s: %w", v.ID, vm.ErrVMReplaced)
 	}
-	return s.removeVMLocked(ctx, v.ID)
+	return s.removeVMLocked(ctx, v)
 }
 
 // Bounds of the retries of an automatic removal that finds the VM busy with
@@ -1020,15 +1021,18 @@ var (
 func (s *Server) removeVM(ctx context.Context, id string) error {
 	s.resourceMu.Lock()
 	defer s.resourceMu.Unlock()
-	return s.removeVMLocked(ctx, id)
-}
-
-// removeVMLocked is removeVM for a caller that already holds resourceMu.
-func (s *Server) removeVMLocked(ctx context.Context, id string) error {
 	v, err := s.mgr.Get(id)
 	if err != nil {
 		return err
 	}
+	return s.removeVMLocked(ctx, v)
+}
+
+// removeVMLocked removes v, and only v, for a caller that already holds
+// resourceMu. The caller resolved v; the removal never resolves its ID
+// again, because a Firecracker restart, which does not take resourceMu, can
+// drop v meanwhile and leave a replacement that the ID or name would find.
+func (s *Server) removeVMLocked(ctx context.Context, v *vm.VM) error {
 	release := s.netStore != nil && v.Cfg.NetworkName != "" && v.Cfg.IPAddress != ""
 	if release {
 		for _, other := range s.mgr.List() {
@@ -1049,7 +1053,7 @@ func (s *Server) removeVMLocked(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if err := s.mgr.Remove(ctx, v.ID); err != nil {
+	if err := s.mgr.RemoveVM(ctx, v); err != nil {
 		return err
 	}
 	if !release {
@@ -1147,7 +1151,7 @@ func (s *Server) handleStart(ctx context.Context, params json.RawMessage) (any, 
 	// even if the daemon dies before the project records it.
 	if s.compose != nil {
 		if err := s.compose.Replaced(old.ID, v.ID); err != nil {
-			if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
+			if rerr := s.mgr.RemoveVM(ctx, v); rerr != nil {
 				slog.Warn("vm start: failed to remove unrecorded replacement", "vm_id", v.ID, "err", rerr)
 			}
 			if errors.Is(err, compose.ErrBusy) {
@@ -1163,12 +1167,12 @@ func (s *Server) handleStart(ctx context.Context, params json.RawMessage) (any, 
 				slog.Warn("vm start: failed to give the compose project back its stopped VM", "vm_id", old.ID, "err", rerr)
 			}
 		}
-		if rerr := s.mgr.Remove(ctx, v.ID); rerr != nil {
+		if rerr := s.mgr.RemoveVM(ctx, v); rerr != nil {
 			slog.Warn("vm start: failed to remove unstartable replacement", "vm_id", v.ID, "err", rerr)
 		}
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
-	if err := s.mgr.Remove(ctx, old.ID); err != nil {
+	if err := s.mgr.RemoveVM(ctx, old); err != nil {
 		slog.Warn("vm start: failed to remove stopped predecessor", "vm_id", old.ID, "err", err)
 	}
 	if s.collectors != nil {

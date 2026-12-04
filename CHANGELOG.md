@@ -191,6 +191,12 @@ Which versions exist, and where:
   `stopped` until removed by hand. It is now tried again once the stop
   has finished. (#377)
 
+- **Removing a Firecracker VM never removes its automatic restart instead.**
+  A restart replaces a crashed VM with a new one that keeps its name. A
+  removal running at that moment, such as the cleanup of a `--rm` VM, looked
+  the VM up again by ID and could land on the replacement and delete it once
+  stopped. Removal now acts only on the VM it checked.
+
 - **A malformed entry in an image's `[run] ports` is reported**: the daemon
   logs a warning naming the image and the entry, and publishes the other
   entries, instead of silently publishing none of them. (#351)

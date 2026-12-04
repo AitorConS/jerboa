@@ -141,3 +141,35 @@ func TestClaimRejectsVMRemovedAfterResolve(t *testing.T) {
 	require.ErrorContains(t, err, "removed or replaced")
 	require.Empty(t, m.claims.current(v.ID))
 }
+
+// A restart replaces a VM with a new registration that keeps its name. A
+// caller that still holds the old VM must not remove the replacement when it
+// asks for the old one to go, even though the name or ID would resolve to it.
+func TestRemoveVMLeavesRestartReplacementAlone(t *testing.T) {
+	newManagers := map[string]func(Store) Manager{
+		"firecracker": func(s Store) Manager { return NewFirecrackerManager("firecracker", "kernel", WithFCStore(s)) },
+		"qemu":        func(s Store) Manager { return NewQEMUManager("qemu", WithStore(s)) },
+	}
+	for name, newManager := range newManagers {
+		t.Run(name, func(t *testing.T) {
+			s := NewMemoryStore()
+			m := newManager(s)
+			old, err := s.Create(Config{Name: "web"})
+			require.NoError(t, err)
+			// The restart drops the old VM after its replacement started;
+			// the replacement then stops, so Remove would accept it.
+			replacement, err := s.Create(old.Cfg)
+			require.NoError(t, err)
+			require.NoError(t, s.Remove(old.ID))
+
+			err = m.RemoveVM(context.Background(), old)
+			require.ErrorIs(t, err, ErrVMReplaced)
+			got, err := s.Get(replacement.ID)
+			require.NoError(t, err)
+			require.Same(t, replacement, got)
+
+			require.NoError(t, m.RemoveVM(context.Background(), replacement))
+			require.Empty(t, s.List())
+		})
+	}
+}

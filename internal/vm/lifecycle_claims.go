@@ -14,6 +14,9 @@ import (
 var (
 	// ErrVMBusy is returned when another lifecycle operation owns the VM.
 	ErrVMBusy = errors.New("vm lifecycle operation in progress")
+	// ErrVMReplaced reports that a VM a caller held is no longer the
+	// registration under its ID: it was removed, or replaced by a restart.
+	ErrVMReplaced = errors.New("vm was removed or replaced")
 	// ErrSnapshotUnsupported marks a backend or configuration without
 	// snapshot support; the API reports it as UNSUPPORTED_CAPABILITY.
 	ErrSnapshotUnsupported = errors.New("UNSUPPORTED_CAPABILITY")
@@ -101,20 +104,30 @@ func (m *FirecrackerManager) claimVM(id, op string) (*VM, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := m.claims.claim(v.ID, op); err != nil {
+	release, err := m.claimExact(v, op)
+	if err != nil {
 		return nil, nil, err
+	}
+	return v, release, nil
+}
+
+// claimExact claims op on v itself: it fails, holding nothing, when v is no
+// longer the registration under v.ID.
+func (m *FirecrackerManager) claimExact(v *VM, op string) (func(), error) {
+	if err := m.claims.claim(v.ID, op); err != nil {
+		return nil, err
 	}
 	release := func() { m.claims.release(v.ID, op) }
 	current, err := m.store.Get(v.ID)
 	if err != nil || current != v {
 		release()
-		return nil, nil, fmt.Errorf("vm %s was removed or replaced", v.ID)
+		return nil, fmt.Errorf("%w: %s", ErrVMReplaced, v.ID)
 	}
 	if v.GetState() == StateRestoring {
 		release()
-		return nil, nil, fmt.Errorf("%w: %s", ErrVMBusy, opSnapshotRestore)
+		return nil, fmt.Errorf("%w: %s", ErrVMBusy, opSnapshotRestore)
 	}
-	return v, release, nil
+	return release, nil
 }
 
 // beginRestore moves a stopped VM to restoring, renewing the done channel the
