@@ -304,7 +304,7 @@ func (s *Server) systemPrune(ctx context.Context, p api.SystemPruneParams) api.S
 				size = 0
 			}
 			if !p.DryRun {
-				if err := s.removeVMLocked(ctx, v.ID); err != nil {
+				if err := s.removeVMLocked(ctx, v); err != nil {
 					fail("vm %s: %v", name, err)
 					kept = append(kept, v)
 					continue

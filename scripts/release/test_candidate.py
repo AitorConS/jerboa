@@ -254,6 +254,11 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(message=message),self.assertRaisesRegex(ValueError,message):
                 self.lock(self.stable(),(compare,{'check_runs':runs}))
         self.lock(self.stable(),({'status':'identical'},{'check_runs':[ok,{'name':'n','status':'completed','conclusion':'neutral'}]}))
+        # A failed Dependabot update job is not a check of the commit.
+        dependabot={'name':'Dependabot','status':'completed','conclusion':'failure','app':{'slug':'github-actions'}}
+        self.lock(self.stable(),({'status':'identical'},{'check_runs':[ok,dependabot]}))
+        with self.assertRaisesRegex(ValueError,'no successful check run'):
+            self.lock(self.stable(),({'status':'identical'},{'check_runs':[dict(dependabot,conclusion='success')]}))
 
     def test_promotion_refuses_a_floor_a_later_release_overtook(self):
         inv={'min_stable_generated':'2026-11-13T19:07:13Z'}

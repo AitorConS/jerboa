@@ -24,6 +24,10 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-04
+
+Kernel toolset 0.2.6.
+
 ### Added
 
 - **The kernel's third-party license texts ship with it.** The macOS
@@ -190,6 +194,18 @@ Which versions exist, and where:
   find the VM still owned by the stop and give up, leaving it listed as
   `stopped` until removed by hand. It is now tried again once the stop
   has finished. (#377)
+
+- **Removing a Firecracker VM never removes its automatic restart instead.**
+  A restart replaces a crashed VM with a new one that keeps its name. A
+  removal running at that moment, such as the cleanup of a `--rm` VM, looked
+  the VM up again by ID and could land on the replacement and delete it once
+  stopped. Removal now acts only on the VM it checked.
+
+- **A guest no longer halts with `assertion remain-- > 0 failed` when the
+  host is busy.** A CPU waiting to resume a kernel context gave up after a
+  fixed number of spins, under a second, while the vCPU holding it could be
+  descheduled by the host for longer. It now waits up to 30 seconds, then
+  halts naming the context and the CPU that still holds it.
 
 - **A malformed entry in an image's `[run] ports` is reported**: the daemon
   logs a warning naming the image and the entry, and publishes the other
@@ -1614,6 +1630,7 @@ release.
 - Windows support through WSL2, and `uni upgrade`.
 
 [Unreleased]: https://github.com/AitorConS/jerboa/commits/main
+[0.64.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.64.0
 [0.63.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.63.0
 [0.62.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.62.0
 [0.61.0]: https://github.com/AitorConS/jerboa/tree/main/docs/releases/v0.61.0

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
 	"github.com/stretchr/testify/assert"
@@ -37,7 +38,13 @@ func TestSnapshotsSurvive(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, str(want, "vm_id"), info.VMID)
 			assert.Equal(t, str(want, "vm_name"), info.VMName)
-			assert.Equal(t, str(want, "backend"), info.Backend)
+			// The store keeps "firecracker-hvf"; from v0.63.0 on the API shows
+			// that backend by its public name, which is what the fixture recorded.
+			backend := info.Backend
+			if backend == "firecracker-hvf" && str(want, "backend") == hypervisor.Spark {
+				backend = hypervisor.Spark
+			}
+			assert.Equal(t, str(want, "backend"), backend)
 			assert.Equal(t, str(want, "image_digest"), info.ImageDigest)
 			assert.Equal(t, str(want, "memory"), info.Memory)
 			assert.Equal(t, str(want, "network"), info.Network.Name)

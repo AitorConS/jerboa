@@ -313,7 +313,14 @@ static inline void async_apply_1(void *a, void *arg0)
 }
 #define async_apply_status_handler async_apply_1
 
+/* Pauses context_acquire() spins before waiting by time instead. */
 #define CONTEXT_RESUME_SPIN_LIMIT (1ull << 24)
+/* How long context_acquire() waits for another CPU to release a context
+   before it halts: long enough for a host to deschedule the owning vCPU,
+   short enough to report a context that is never released. */
+#define CONTEXT_ACQUIRE_TIMEOUT_SECONDS 30
+
+void context_acquire_wait(context ctx);
 
 boolean init_context_machine(context c, u32 alloc_flags);
 kernel_context allocate_kernel_context(cpuinfo ci);
@@ -356,8 +363,11 @@ static inline void __attribute__((always_inline)) context_acquire(context ctx, c
     u64 remain = CONTEXT_RESUME_SPIN_LIMIT;
     volatile u32 *ac = &ctx->active_cpu;
     while (*ac != -1u) {
+        if (remain-- == 0) {
+            context_acquire_wait(ctx);
+            break;
+        }
         kern_pause();
-        assert(remain-- > 0);
     }
     ctx->active_cpu = ci->id;
     context_debug("%s: ctx %p, cpu %d acquired\n", func_ss, ctx, ci->id);

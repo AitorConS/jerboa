@@ -123,6 +123,22 @@ func (m *MockManager) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *MockManager) RemoveVM(ctx context.Context, v *VM) error {
+	if m.RemoveFn != nil {
+		return m.RemoveFn(ctx, v.ID)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, ok := m.vms[v.ID]; !ok || cur != v {
+		return fmt.Errorf("mock manager: vm %s: %w", v.ID, ErrVMReplaced)
+	}
+	if st := v.GetState(); st != StateStopped && st != StateCreated {
+		return fmt.Errorf("mock manager: vm %s is %s, must be stopped", v.ID, st)
+	}
+	delete(m.vms, v.ID)
+	return nil
+}
+
 func (m *MockManager) Get(id string) (*VM, error) {
 	if m.GetFn != nil {
 		return m.GetFn(id)
