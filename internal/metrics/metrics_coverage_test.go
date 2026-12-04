@@ -76,6 +76,8 @@ func (m *mockManager) Signal(_ context.Context, _ string, _ os.Signal) error {
 
 func (m *mockManager) Remove(_ context.Context, _ string) error { return nil }
 
+func (m *mockManager) RemoveVM(_ context.Context, _ *vm.VM) error { return nil }
+
 func (m *mockManager) Get(_ string) (*vm.VM, error) { return nil, nil }
 
 func (m *mockManager) List() []*vm.VM { return m.vms }
