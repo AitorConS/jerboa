@@ -99,7 +99,7 @@ type report struct {
 
 func main() {
 	var o options
-	flag.Var(&o.runtimes, "runtime", "runtime to benchmark, label=jerboa|docker[,host=...,layout=...,network=...,store=...,image=...,args=...] (repeatable)")
+	flag.Var(&o.runtimes, "runtime", "runtime to benchmark, label=jerboa|docker[,host=...,layout=...,kernel=...,network=...,store=...,image=...,args=...] (repeatable)")
 	flag.StringVar(&o.jerboaBin, "jerboa", "jerboa", "jerboa CLI binary")
 	flag.StringVar(&o.appBinary, "app-binary", "", "static Linux binary to benchmark (default: build cmd/jerboa-bench/testapp)")
 	flag.StringVar(&o.appArch, "app-arch", runtime.GOARCH, "GOARCH for the default test app")
