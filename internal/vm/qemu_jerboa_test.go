@@ -242,3 +242,21 @@ func TestJerboaControlConfigNetwork(t *testing.T) {
 	_, err = jerboaControlConfig(cfg)
 	require.Error(t, err)
 }
+
+// The Rust kernel is built for the host's architecture, so on an ARM64 Linux
+// host it is run by the ARM64 QEMU, not the x86 one the daemon defaults to
+// for the C kernel.
+func TestJerboaRunsOnTheHostsQEMU(t *testing.T) {
+	want := map[string]string{
+		"qemu-system-x86_64":            "qemu-system-x86_64",
+		"/opt/q/bin/qemu-system-x86_64": "/opt/q/bin/qemu-system-x86_64",
+		"/opt/q/my-qemu":                "/opt/q/my-qemu",
+	}
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		want["qemu-system-x86_64"] = "qemu-system-aarch64"
+		want["/opt/q/bin/qemu-system-x86_64"] = "/opt/q/bin/qemu-system-aarch64"
+	}
+	for bin, run := range want {
+		require.Equal(t, run, NewQEMUManager(bin).jerboaQEMUBin(), bin)
+	}
+}

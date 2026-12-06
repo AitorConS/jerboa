@@ -42,7 +42,9 @@ Which versions exist, and where:
   channel: the environment (never on QEMU's command line), the network,
   volumes by label, `stop` as SIGTERM with a grace period, signals, and the
   program's exit status, which `--restart on-failure` now follows. Guest
-  diagnostics reach `jerboa logs` as `guest: <level> ...`.
+  diagnostics reach `jerboa logs` as `guest: <level> ...`. On an ARM64
+  Linux host the kernel runs on `qemu-system-aarch64`, found beside the
+  x86 QEMU the daemon uses for the C kernel, unless `--qemu` names another.
 
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a

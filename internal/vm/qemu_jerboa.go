@@ -74,6 +74,21 @@ func jerboaMachine() []string {
 	return append(machine, accel...)
 }
 
+// jerboaQEMUBin is the QEMU that runs the Rust kernel: the host's own
+// architecture, since the kernel is built for it. On an ARM64 Linux host the
+// daemon's default QEMU is the x86 one the C kernel needs, so the ARM64
+// binary beside it is used instead; a QEMU named with --qemu is kept.
+func (m *QEMUManager) jerboaQEMUBin() string {
+	const x86 = "qemu-system-x86_64"
+	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || filepath.Base(m.qemuBin) != x86 {
+		return m.qemuBin
+	}
+	if m.qemuBin == x86 {
+		return "qemu-system-aarch64"
+	}
+	return filepath.Join(filepath.Dir(m.qemuBin), "qemu-system-aarch64")
+}
+
 // buildJerboaCmd is QEMU's command line for a VM of the Rust kernel.
 func (m *QEMUManager) buildJerboaCmd(ctx context.Context, cfg Config, qmpAddr, control string) (*exec.Cmd, error) {
 	if len(cfg.Volumes) > maxJerboaVolumes {
@@ -123,13 +138,14 @@ func (m *QEMUManager) buildJerboaCmd(ctx context.Context, cfg Config, qmpAddr, c
 		args = append(args, "-netdev", netdev,
 			"-device", fmt.Sprintf("virtio-net-pci,netdev=net0,addr=%#x,disable-legacy=on,mac=%s", slotNet, jerboaMAC(cfg)))
 	}
-	if MemoryReclaim() && qemuFreePageReporting(m.qemuBin) {
+	qemu := m.jerboaQEMUBin()
+	if MemoryReclaim() && qemuFreePageReporting(qemu) {
 		args = append(args, "-device", fmt.Sprintf("virtio-balloon-pci,addr=%#x,disable-legacy=on,free-page-reporting=on,vectors=5", slotBalloon))
 	}
 	if qmpAddr != "" {
 		args = append(args, "-qmp", qmpAddr+",server,nowait")
 	}
-	return m.mkCmd(ctx, m.qemuBin, args...), nil
+	return m.mkCmd(ctx, qemu, args...), nil
 }
 
 // jerboaNetdev is the VM's network backend: the TAP of its network on

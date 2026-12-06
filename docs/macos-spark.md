@@ -127,7 +127,11 @@ kernel.
 QEMU boots these images too (`jerboad --hypervisor qemu --jerboa-kernel
 PATH`, on macOS and on Linux): the daemon answers the kernel's control
 channel itself, with the same environment, network, volumes, stop and exit
-status as on Spark.
+status as on Spark. On an ARM64 Linux host it uses `qemu-system-aarch64`
+(from the same directory as the default `qemu-system-x86_64`), with KVM
+where `/dev/kvm` opens and emulation otherwise. Memory reclaim there needs a
+QEMU whose balloon has the `vectors` property (QEMU 10 does; Debian 12's 7.2
+does not, and the daemon logs that the VMs keep the memory they free).
 
 Not yet supported for these images, and refused with that reason:
 snapshots, and Firecracker on Linux, which has no device for the control
