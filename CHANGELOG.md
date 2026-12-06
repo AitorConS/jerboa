@@ -33,8 +33,17 @@ Which versions exist, and where:
   ports and a clean stop. `jerboad` takes the kernel with `--jerboa-kernel`
   and the tool with `--burrow` (default: `burrow` on PATH). Images built
   without `--kernel` are unchanged, and every existing image keeps booting the
-  C kernel. Volumes, snapshots and Linux hypervisors refuse these images with
-  a reason for now. Older daemons do not read schema version 2.
+  C kernel. Snapshots and Linux hypervisors refuse these images with a
+  reason for now. Older daemons do not read schema version 2.
+
+- **Volumes for images of the Rust kernel, and `jerboa volume convert`.**
+  `jerboa run -v` formats a new volume with Burrow, the new kernel's file
+  system, the first time an image built with `--kernel jerboa` mounts it,
+  and mounts a Burrow volume as it is. A volume of the C kernel's file
+  system is refused for these images with the way across: `jerboa volume
+  convert NAME` copies it into Burrow, verifies the copy and keeps the TFS
+  disk beside it (`disk-tfs.img`) until the volume is removed. Volumes of
+  images for the C kernel are unchanged.
 
 - **`jerboa build --kernel jerboa` warns of the system calls the program
   makes that the new kernel does not have.** `burrow` reads them from the

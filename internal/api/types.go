@@ -457,6 +457,20 @@ type VolumeRemoveParams struct {
 	DiskPath string `json:"disk_path"`
 }
 
+// VolumeConvertParams names the volume Volume.Convert moves to the jerboa
+// kernel's file system.
+type VolumeConvertParams struct {
+	Name string `json:"name"`
+}
+
+// VolumeConvertResult says what Volume.Convert did: Converted is false for
+// a volume that was Burrow already. Kept is where the TFS disk was kept.
+type VolumeConvertResult struct {
+	Name      string `json:"name"`
+	Converted bool   `json:"converted"`
+	Kept      string `json:"kept,omitempty"`
+}
+
 // ImageTagParams gives a stored image another name:tag.
 type ImageTagParams struct {
 	Source string `json:"source"`

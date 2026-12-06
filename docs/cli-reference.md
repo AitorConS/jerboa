@@ -759,6 +759,18 @@ Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
 
+### `jerboa volume convert <name>`
+
+Convert a volume of the C kernel's file system (TFS) to the Rust kernel's
+(Burrow), for images built with `--kernel jerboa`, which do not mount TFS.
+The daemon runs `burrow convert`, which copies files, directories, symbolic
+and hard links, holes, times, the label and the UUID, and then compares the
+copy with the source. The TFS disk is kept beside the volume as
+`disk-tfs.img` until the volume is removed; what is written after the
+conversion is not in it. A volume that holds Burrow already is left as it
+is. Rejected while any VM references the volume, and on a daemon without
+`--burrow`. A conversion cut short leaves the volume as it was.
+
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
 ### `jerboa volume rm <name>`

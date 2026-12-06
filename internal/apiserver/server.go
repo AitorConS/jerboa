@@ -4,6 +4,7 @@ package apiserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -13,9 +14,11 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -556,6 +559,8 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleNetworkRemove(req.Params)
 	case "Volume.Remove":
 		return s.handleVolumeRemove(req.Params)
+	case "Volume.Convert":
+		return s.handleVolumeConvert(ctx, req.Params)
 	case "Volume.Create", "Volume.Get", "Volume.List":
 		return s.handleVolume(req.Method, req.Params)
 	case "Compose.Up", "Compose.Down", "Compose.Get", "Compose.List", "Compose.Import":
@@ -744,7 +749,11 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	if rerr := s.resolveNamedVolumes(p.Volumes); rerr != nil {
 		return nil, rerr
 	}
-	if rerr := s.ensureVolumesFormatted(ctx, p.Volumes); rerr != nil {
+	if imageKernel == image.KernelJerboa {
+		if rerr := s.ensureBurrowVolumes(ctx, p.Volumes); rerr != nil {
+			return nil, rerr
+		}
+	} else if rerr := s.ensureVolumesFormatted(ctx, p.Volumes); rerr != nil {
 		return nil, rerr
 	}
 
@@ -1491,6 +1500,89 @@ func (s *Server) ensureVolumesFormatted(ctx context.Context, specs []api.VolumeM
 		}
 	}
 	return nil
+}
+
+// ensureBurrowVolumes readies the volumes of a VM of the jerboa kernel,
+// which mounts only its own file system: a new volume is formatted with
+// Burrow, one that holds Burrow is used as it is, and anything else is
+// refused before the VM starts, with what to do, rather than mounted by
+// nobody in the guest. A read-only volume is never formatted.
+func (s *Server) ensureBurrowVolumes(ctx context.Context, specs []api.VolumeMountSpec) *api.RPCError {
+	for _, sp := range specs {
+		if sp.DiskPath == "" || sp.GuestPath == "" {
+			continue // a bare block device: the program reads it as it is
+		}
+		held, err := volume.Probe(sp.DiskPath)
+		if err != nil {
+			return &api.RPCError{Code: -32000, Message: "volume probe: " + err.Error()}
+		}
+		switch {
+		case held == volume.Burrow:
+			continue
+		case held == volume.TFS:
+			return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+				"the volume mounted at %s holds %s, which the jerboa kernel does not mount: convert it with jerboa volume convert, or run an image built for the C kernel",
+				sp.GuestPath, held)}
+		case held != volume.Blank:
+			return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+				"the volume mounted at %s holds %s: the jerboa kernel mounts only Burrow, and the volume is not formatted over",
+				sp.GuestPath, held)}
+		case sp.ReadOnly:
+			return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
+				"read-only volume mounted at %s is empty (no filesystem): a read-only volume is never formatted at attach time, so mount it writable once first",
+				sp.GuestPath)}
+		}
+		if s.burrow == nil {
+			return &api.RPCError{Code: -32000, Message: "this daemon cannot format volumes for the jerboa kernel: start jerboad with --burrow PATH, or put burrow on its PATH"}
+		}
+		label := sp.Label
+		if label == "" {
+			label = volume.SanitizeLabel(filepath.Base(filepath.Dir(sp.DiskPath)))
+		}
+		if err := s.volumeUnused(sp.DiskPath); err != nil {
+			return &api.RPCError{Code: -32000, Message: err.Error()}
+		}
+		if err := volume.FormatBurrow(ctx, sp.DiskPath, label, s.burrowMkfs); err != nil {
+			return &api.RPCError{Code: -32000, Message: err.Error()}
+		}
+	}
+	return nil
+}
+
+// burrowMkfs writes an empty Burrow file system with the burrow tool.
+func (s *Server) burrowMkfs(ctx context.Context, img string, size int64, label string) error {
+	return runBurrow(s.burrow(ctx, "mkfs", img, "--size", strconv.FormatInt(size, 10), "--label", label))
+}
+
+// runBurrowSaidMax bounds what runBurrow keeps of the tool's output for an
+// error: the tool says why it failed in its first lines.
+const runBurrowSaidMax = 4 << 10
+
+// runBurrow runs a burrow command; when it fails, the error carries what
+// the tool said.
+func runBurrow(cmd *exec.Cmd) error {
+	said := &cappedBuffer{max: runBurrowSaidMax}
+	cmd.Stdout, cmd.Stderr = said, said
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(said.String()); msg != "" {
+			return fmt.Errorf("burrow %s: %s: %w", cmd.Args[1], msg, err)
+		}
+		return fmt.Errorf("burrow %s: %w", cmd.Args[1], err)
+	}
+	return nil
+}
+
+// cappedBuffer keeps the first max bytes written to it and drops the rest.
+type cappedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.Len(); room > 0 {
+		b.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 // volumeMountsFromSpec converts API wire types to vm domain types.

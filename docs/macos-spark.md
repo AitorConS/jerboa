@@ -106,8 +106,19 @@ not have (`warning: /program makes system calls this kernel does not have
 ...`); `burrow syscalls PROGRAM` lists every call it finds. A program may
 never reach a call it links, so the image is built all the same.
 
-Not yet supported for these images, and refused with that reason: volumes
-(`-v`), snapshots, Firecracker and QEMU on Linux. An older daemon that does not
+Volumes (`-v`) hold Burrow, the new kernel's file system. A new volume is
+formatted with it on the first `run` that mounts it writable, with the
+volume's label; a volume that holds Burrow is mounted as it is. A volume of
+the C kernel's file system (TFS) is refused with the way across:
+`jerboa volume convert NAME` copies it into Burrow, verifies the copy and
+keeps the TFS disk beside it as `disk-tfs.img`, the way back to the C
+kernel until the volume is removed (what the program writes after the
+conversion is not in it). A converted volume is not mounted by images of
+the C kernel. An empty volume mounted `:ro` is refused, as it is for the C
+kernel.
+
+Not yet supported for these images, and refused with that reason:
+snapshots, Firecracker and QEMU on Linux. An older daemon that does not
 know `--kernel` builds for the C kernel; the CLI notices and says to update
 `jerboad`.
 

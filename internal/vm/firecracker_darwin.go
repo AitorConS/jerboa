@@ -393,11 +393,6 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if err := m.ValidateImageKernel(cfg.ImageKernel); err != nil {
 		return err
 	}
-	// The daemon makes volumes with the C kernel's file system, which the
-	// Rust kernel does not mount: a volume of its own comes with B8.
-	if cfg.ImageKernel == imageKernelJerboa && len(cfg.Volumes) > 0 {
-		return fmt.Errorf("volumes are not supported yet for images built for the jerboa kernel")
-	}
 	if err := validateHostConfig(cfg, m.bootKernel(cfg)); err != nil {
 		return err
 	}

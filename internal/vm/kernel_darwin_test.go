@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -75,12 +76,47 @@ func TestSparkRefusesTheRustKernelWithAReason(t *testing.T) {
 	gone := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(filepath.Join(t.TempDir(), "missing")))
 	require.ErrorContains(t, gone.ValidateImageKernel(imageKernelJerboa), "not at")
 
-	// The daemon's volumes are TFS, which the Rust kernel does not mount.
-	err := m.validateFCPlatform(Config{Memory: "256M", CPUs: 1, Architecture: "arm64", ImageKernel: imageKernelJerboa,
-		Volumes: []VolumeMount{{DiskPath: "/v.img", Label: "data", GuestPath: "/data"}}})
-	require.ErrorContains(t, err, "volumes are not supported yet")
-
 	require.ErrorContains(t, NewQEMUManager("qemu").ValidateImageKernel(imageKernelJerboa), "runs only on Spark")
+}
+
+// arm64ELFHeader is the header of an ARM64 executable: what the daemon
+// checks of a boot kernel before it starts a VM.
+func arm64ELFHeader() []byte {
+	h := make([]byte, 64)
+	copy(h, "\x7fELF")
+	h[4], h[5], h[6] = 2, 1, 1                 // 64-bit, little-endian, version 1
+	binary.LittleEndian.PutUint16(h[16:], 2)   // executable
+	binary.LittleEndian.PutUint16(h[18:], 183) // EM_AARCH64
+	binary.LittleEndian.PutUint32(h[20:], 1)
+	binary.LittleEndian.PutUint16(h[52:], 64) // header size
+	return h
+}
+
+// A VM of the Rust kernel takes volumes: the daemon has readied them as
+// Burrow, and Spark tells the kernel to mount each by its label, read-only
+// where asked.
+func TestSparkGivesTheRustKernelItsVolumes(t *testing.T) {
+	m, kernel := sparkWithJerboaKernel(t, sparkV1)
+	require.NoError(t, os.WriteFile(kernel, arm64ELFHeader(), 0o644))
+	cfg := Config{Memory: "256M", CPUs: 1, Architecture: "arm64", ImageKernel: imageKernelJerboa,
+		Volumes: []VolumeMount{
+			{DiskPath: "/v/data.img", Label: "data", GuestPath: "/data"},
+			{DiskPath: "/v/seeds.img", Label: "seeds", GuestPath: "/seeds", ReadOnly: true},
+		}}
+	require.NoError(t, m.validateFCPlatform(cfg))
+	p, err := m.writeFCConfig("test", cfg, "/private-root.img")
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupFCConfig(p) })
+	data, err := os.ReadFile(p)
+	require.NoError(t, err)
+	var c nativeFCConfig
+	require.NoError(t, json.Unmarshal(data, &c))
+	require.Len(t, c.Drives, 3)
+	require.Equal(t, "/v/seeds.img", c.Drives[2].PathOnHost)
+	require.True(t, c.Drives[2].IsReadOnly)
+	mounts, err := os.ReadFile(c.Firmware["opt/uni/mounts"])
+	require.NoError(t, err)
+	require.Equal(t, "data:/data\nseeds:/seeds", string(mounts))
 }
 
 func TestSnapshotOfARustKernelVMIsRefused(t *testing.T) {

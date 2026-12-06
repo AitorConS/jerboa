@@ -87,7 +87,9 @@ func NewStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("volume store mkdir %s: %w", dir, err)
 	}
-	return &Store{root: dir}, nil
+	s := &Store{root: dir}
+	s.removeTemps()
+	return s, nil
 }
 
 // Create allocates a new volume named name with the given size in bytes.
