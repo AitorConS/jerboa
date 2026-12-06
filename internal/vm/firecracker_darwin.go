@@ -480,6 +480,9 @@ type nativeFCConfig struct {
 		CPUs        int  `json:"vcpu_count"`
 		Memory      int  `json:"mem_size_mib"`
 		PowerButton bool `json:"power_button"`
+		// MemoryReclaim gives the VM a virtio-balloon through which the
+		// guest reports the memory it frees, and Spark returns it to macOS.
+		MemoryReclaim bool `json:"memory_reclaim,omitempty"`
 	} `json:"machine-config"`
 	Drives   []fcDrive                  `json:"drives"`
 	Firmware map[string]string          `json:"firmware"`
@@ -522,6 +525,9 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 		return "", err
 	}
 	c.Machine.PowerButton = true
+	// The Rust kernel reports free memory; the C kernel's balloon driver
+	// was never run on Spark, so its VMs keep the machine they had.
+	c.Machine.MemoryReclaim = cfg.ImageKernel == imageKernelJerboa && MemoryReclaim()
 	c.Drives = []fcDrive{{DriveID: "rootfs", PathOnHost: rootfs, IsRootDevice: true}}
 	for i, vol := range cfg.Volumes {
 		p, err := filepath.Abs(vol.DiskPath)

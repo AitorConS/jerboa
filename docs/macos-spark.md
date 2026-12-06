@@ -106,6 +106,12 @@ not have (`warning: /program makes system calls this kernel does not have
 ...`); `burrow syscalls PROGRAM` lists every call it finds. A program may
 never reach a call it links, so the image is built all the same.
 
+The memory the program frees goes back to macOS about two seconds later:
+the kernel reports free blocks of 2 MiB and more through a virtio-balloon
+and Spark drops what is behind them, so the VM's footprint follows what the
+program uses instead of staying at its peak. `jerboad --memory-reclaim=false`
+leaves the device out. VMs of the C kernel on Spark do not get it.
+
 Volumes (`-v`) hold Burrow, the new kernel's file system. A new volume is
 formatted with it on the first `run` that mounts it writable, with the
 volume's label; a volume that holds Burrow is mounted as it is. A volume of

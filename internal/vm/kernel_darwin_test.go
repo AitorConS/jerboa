@@ -50,6 +50,8 @@ func TestSparkBootsTheKernelTheImageIsFor(t *testing.T) {
 		require.NoError(t, json.Unmarshal(data, &c))
 		require.Equal(t, tc.kernel, c.BootSource.Kernel)
 		require.Equal(t, tc.profile, c.Profile)
+		require.Equal(t, tc.image == imageKernelJerboa, c.Machine.MemoryReclaim,
+			"the Rust kernel gives back the memory it frees")
 		env, err := os.ReadFile(c.Firmware["opt/uni/env"])
 		require.NoError(t, err)
 		require.Equal(t, "A=b", string(env), "the same settings for either kernel")
@@ -117,6 +119,19 @@ func TestSparkGivesTheRustKernelItsVolumes(t *testing.T) {
 	mounts, err := os.ReadFile(c.Firmware["opt/uni/mounts"])
 	require.NoError(t, err)
 	require.Equal(t, "data:/data\nseeds:/seeds", string(mounts))
+}
+
+// With memory reclaim switched off for the daemon, no VM gets the balloon.
+func TestSparkMemoryReclaimFollowsTheDaemon(t *testing.T) {
+	m, _ := sparkWithJerboaKernel(t, sparkV1)
+	SetMemoryReclaim(false)
+	t.Cleanup(func() { SetMemoryReclaim(true) })
+	p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupFCConfig(p) })
+	data, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "memory_reclaim")
 }
 
 func TestSnapshotOfARustKernelVMIsRefused(t *testing.T) {
