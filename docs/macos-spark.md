@@ -133,9 +133,14 @@ where `/dev/kvm` opens and emulation otherwise. Memory reclaim there needs a
 QEMU whose balloon has the `vectors` property (QEMU 10 does; Debian 12's 7.2
 does not, and the daemon logs that the VMs keep the memory they free).
 
+Firecracker boots them on x86_64 Linux (`jerboad --hypervisor firecracker
+--jerboa-kernel PATH`, Firecracker 1.13 or later): the daemon starts it with
+`--enable-pci` and answers the control channel over the VM's vsock device,
+with the same environment, network, volumes, stop and exit status.
+
 Not yet supported for these images, and refused with that reason:
-snapshots, and Firecracker on Linux, which has no device for the control
-channel. An older daemon that does not
+snapshots, and Firecracker on ARM64 Linux, whose machine the kernel does not
+boot on. An older daemon that does not
 know `--kernel` builds for the C kernel; the CLI notices and says to update
 `jerboad`.
 

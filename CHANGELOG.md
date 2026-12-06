@@ -33,8 +33,8 @@ Which versions exist, and where:
   ports and a clean stop. `jerboad` takes the kernel with `--jerboa-kernel`
   and the tool with `--burrow` (default: `burrow` on PATH). Images built
   without `--kernel` are unchanged, and every existing image keeps booting the
-  C kernel. Snapshots and Firecracker refuse these images with a reason
-  for now. Older daemons do not read schema version 2.
+  C kernel. Snapshots refuse these images with a reason for now. Older
+  daemons do not read schema version 2.
 
 - **QEMU boots images of the Rust kernel, on Linux and macOS.** With
   `jerboad --hypervisor qemu --jerboa-kernel PATH` the daemon starts the
@@ -45,6 +45,16 @@ Which versions exist, and where:
   diagnostics reach `jerboa logs` as `guest: <level> ...`. On an ARM64
   Linux host the kernel runs on `qemu-system-aarch64`, found beside the
   x86 QEMU the daemon uses for the C kernel, unless `--qemu` names another.
+
+- **Firecracker boots images of the Rust kernel on x86_64 Linux.** With
+  `jerboad --hypervisor firecracker --jerboa-kernel PATH`, Firecracker
+  (1.13 or later) starts the kernel with its devices on PCI, and the daemon
+  answers the kernel's control channel over the VM's vsock device: the
+  environment (never on the kernel's command line), the network, volumes by
+  label, `stop` as SIGTERM with a grace period, signals, and the program's
+  exit status, which `--restart on-failure` follows. VMs of the C kernel on
+  Firecracker are unchanged. ARM64 Linux hosts still refuse these images on
+  Firecracker: use QEMU there.
 
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a

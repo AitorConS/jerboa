@@ -61,6 +61,12 @@ func TestHelperFakeJerboaQEMU(t *testing.T) {
 			path = p
 		}
 	}
+	actAsJerboaGuest(path, mode)
+}
+
+// actAsJerboaGuest answers the control channel at path as the Rust kernel
+// does, in mode (see fakeJerboaQEMU), and ends the process.
+func actAsJerboaGuest(path, mode string) {
 	conn, err := net.Dial("unix", path)
 	if err != nil {
 		fmt.Println("no control channel:", err)

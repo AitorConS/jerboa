@@ -105,8 +105,8 @@ type FirecrackerManager struct {
 	fcBin        string
 	kernelImage  string
 	// jerboaKernel is the Rust kernel, for images built for it; empty when
-	// the daemon was given none (macOS only).
-	jerboaKernel string //nolint:unused // only the macOS VMM boots the Rust kernel
+	// the daemon was given none.
+	jerboaKernel string
 	fcSecurity   json.RawMessage
 	fcDefaultDNS string
 	// noPeerControl records that the VMM rejected security.unix_control
@@ -280,7 +280,12 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		_ = os.Remove(vmmLog)
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
 	}
-	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", m.cfgPathForProcess(cfgPath), "--log-path", vmmLog)
+	args := []string{"--api-sock", sockPath, "--config-file", m.cfgPathForProcess(cfgPath), "--log-path", vmmLog}
+	if v.Cfg.ImageKernel == imageKernelJerboa {
+		// The Rust kernel finds its devices on PCI only.
+		args = append(args, "--enable-pci")
+	}
+	cmd := m.mkCmd(ctx, m.fcBin, args...)
 	if runtime.GOOS == "darwin" {
 		cmd = m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 	}
@@ -301,7 +306,19 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		cmd.Stderr = &v.logBuf
 	}
 
+	// The guest connects as it boots: the daemon listens first.
+	control, err := m.listenFCControl(v)
+	if err != nil {
+		_ = v.transition(StateStopped)
+		_ = os.Remove(rootfs)
+		_ = os.Remove(vmmLog)
+		return fmt.Errorf(vmmName+" start %s: %w", id, err)
+	}
 	if err := cmd.Start(); err != nil {
+		if control != nil {
+			control.Close()
+			_ = os.Remove(fcControlPath(v.ID))
+		}
 		_ = v.transition(StateStopped)
 		_ = os.Remove(cfgPath)
 		_ = os.Remove(rootfs)
@@ -316,6 +333,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	v.proc = &osProcess{cmd.Process}
 	v.pid = cmd.Process.Pid
 	v.StartedAt = &now
+	v.control = control
 	v.mu.Unlock()
 
 	// Wire per-VM runtime stats from the firecracker process PID + tap device,
@@ -419,8 +437,24 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 
 	v.mu.RLock()
 	proc := v.proc
+	control := v.control
 	v.mu.RUnlock()
 	if proc == nil {
+		return nil
+	}
+
+	// The Rust kernel is asked on its control channel: it signals the
+	// program, waits for it and settles the disks before it powers off.
+	if control != nil && control.Shutdown(fcJerboaGrace(m.shutdownGrace), uint8(syscall.SIGTERM)) {
+		select {
+		case <-v.Done():
+			return nil
+		case <-time.After(m.shutdownGrace):
+		case <-ctx.Done():
+		}
+		if err := proc.kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return fmt.Errorf(vmmName+" stop %s: kill after grace: %w", id, err)
+		}
 		return nil
 	}
 
@@ -489,6 +523,17 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig os.Signal) error {
 	if sig == syscall.SIGKILL {
 		return m.Kill(ctx, id)
+	}
+	// The Rust kernel raises the signal on the program itself.
+	if n, ok := sig.(syscall.Signal); ok && n > 0 && n < 65 {
+		if v, err := m.store.Resolve(id); err == nil {
+			v.mu.RLock()
+			control := v.control
+			v.mu.RUnlock()
+			if control != nil && control.Signal(uint8(n)) {
+				return nil
+			}
+		}
 	}
 	return m.Stop(ctx, id)
 }
@@ -623,6 +668,13 @@ func watchFCExit(cmd *exec.Cmd) *fcExit {
 func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPath, cfgPath, vmmLog, rootfs string) {
 	defer recoverGoroutine(vmmName+" monitor", v.ID)
 	exitErr := waitFCProcess(cmd, exit, sockPath)
+	// Whether the run failed: the VMM's own failure, or the program's status
+	// the Rust kernel says on its channel, where Firecracker ends with 0
+	// whatever it was.
+	failure := exitErr
+	if code, known := closeFCControl(v); known && code != 0 && failure == nil {
+		failure = fmt.Errorf("guest exited with code %d", code)
+	}
 	now := time.Now()
 	v.mu.Lock()
 	explicitStop := v.explicitStop
@@ -640,7 +692,7 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 		if explicitStop {
 			_ = v.logPipeWriter.Close()
 		} else {
-			_ = v.logPipeWriter.CloseWithError(exitErr)
+			_ = v.logPipeWriter.CloseWithError(failure)
 		}
 	}
 	fwd := v.portFwd
@@ -700,7 +752,7 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	// failure. QEMU, wired with isa-debug-exit, gets the precise clean-vs-crash
 	// decision from isFailureExit instead.
 	shouldRestart := v.Cfg.Restart.Policy == RestartAlways ||
-		(v.Cfg.Restart.Policy == RestartOnFailure && exitErr != nil)
+		(v.Cfg.Restart.Policy == RestartOnFailure && failure != nil)
 	if !shouldRestart {
 		return
 	}
@@ -786,11 +838,16 @@ func (m *FirecrackerManager) writeFCConfig(id string, cfg Config, rootfsPath str
 		cpus = 1
 	}
 
-	bootArgs := buildFCBootArgs(cfg)
+	kernel, bootArgs := m.kernelImage, buildFCBootArgs(cfg)
+	if cfg.ImageKernel == imageKernelJerboa {
+		// The Rust kernel takes its configuration on the control channel;
+		// it ignores what Firecracker puts on its command line.
+		kernel, bootArgs = m.jerboaKernel, "jerboa"
+	}
 
 	fcCfg := fcVMConfig{
 		BootSource: fcBootSource{
-			KernelImagePath: m.kernelImage,
+			KernelImagePath: kernel,
 			BootArgs:        bootArgs,
 		},
 		Drives: []fcDrive{
@@ -838,7 +895,8 @@ func (m *FirecrackerManager) writeFCConfig(id string, cfg Config, rootfsPath str
 		}
 	}
 
-	// The vsock device carries jerboa stop's power-down request to the guest.
+	// The vsock device carries jerboa stop's power-down request to the guest,
+	// and the Rust kernel's control channel.
 	// Firecracker binds the socket itself and refuses an existing path, which a
 	// VMM that was killed leaves behind.
 	vsockPath := fcVsockPath(id)

@@ -56,10 +56,9 @@ const imageLayoutCompact = "compact"
 const imageKernelJerboa = "jerboa"
 
 // errKernelNeedsSpark says why an image for the Rust kernel does not run
-// here: the kernel takes its network, environment and mounts only on the
-// control channel, which Firecracker does not offer.
+// on the VMM named vmm.
 func errKernelNeedsSpark(vmm string) error {
-	return fmt.Errorf("the image is for the jerboa kernel, which runs on Spark and QEMU; this daemon runs VMs on %s: start jerboad with --hypervisor qemu --jerboa-kernel PATH", vmm)
+	return fmt.Errorf("the image is for the jerboa kernel, which runs on Spark, QEMU and Firecracker on x86_64; this daemon runs VMs on %s: start jerboad with --hypervisor qemu --jerboa-kernel PATH", vmm)
 }
 
 // ValidateImageKernel accepts the C kernel's images, and the Rust kernel's

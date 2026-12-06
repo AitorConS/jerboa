@@ -1048,7 +1048,7 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--fc-kernel` | Linux: Firecracker-compatible kernel path (auto-downloaded if omitted) |
 | `--spark-bin` | macOS: Spark binary path (only with `--hypervisor=spark`) |
 | `--spark-kernel` | macOS: ARM64 ELF kernel path (default `tools/kernel.img`) |
-| `--jerboa-kernel` | the Rust kernel (an ELF for the host's architecture) that boots images built with `--kernel jerboa`, on Spark (macOS) and on QEMU (macOS and Linux). Firecracker refuses such images. Without it they are refused at `run` with that reason |
+| `--jerboa-kernel` | the Rust kernel (an ELF for the host's architecture) that boots images built with `--kernel jerboa`, on Spark (macOS), on QEMU (macOS and Linux) and on Firecracker 1.13 or later (x86_64 Linux). Firecracker on ARM64 refuses such images. Without it they are refused at `run` with that reason |
 | `--burrow` | The `burrow` tool that builds images for the Rust kernel (default: `burrow` on PATH). Without it `build --kernel jerboa` is refused with that reason |
 | `--spark-security` | macOS: a JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark) |
 | `--snapshot-dir` | The private snapshot store (Firecracker on Linux, Spark on macOS) |

@@ -149,11 +149,9 @@ func newRootCmd() *cobra.Command {
 			}
 			if jerboaKernel != "" {
 				// The Rust kernel takes its configuration on the control
-				// channel: Spark answers it on macOS, the daemon on QEMU.
-				// Firecracker on Linux has no such device.
-				if runtime.GOOS == "darwin" {
-					fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
-				}
+				// channel: Spark answers it on macOS, the daemon on QEMU
+				// and, over vsock, on Firecracker.
+				fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
 				qemuJerboaKernel = jerboaKernel
 			}
 			if fcMetricsDir != "" {
@@ -203,7 +201,7 @@ func newRootCmd() *cobra.Command {
 		"Hypervisor backend: "+hypervisorpkg.Values()+" (overrides ~/.jerboa/config.toml; default auto: "+hypervisorpkg.Label+" where the host can run it, else QEMU)")
 	microVMFlags(root.Flags(), &fcBin, &fcSecurityPath, &fcKernelPath, &fcMetricsDir)
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
-		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (Spark on macOS, and QEMU)")
+		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (Spark on macOS, QEMU, and Firecracker on x86_64 Linux)")
 	root.Flags().StringVar(&burrowPath, "burrow", "",
 		"burrow tool that makes images for the Rust kernel (default: burrow on the PATH)")
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
