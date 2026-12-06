@@ -88,11 +88,16 @@ with `--kernel jerboa`, and the daemon needs the kernel and the `burrow` tool:
   --hypervisor spark \
   --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
   --tools-dir "$PWD/dist/macos-arm64/tools" \
-  --jerboa-kernel /path/to/jkernel \
+  --jerboa-kernel /path/to/jkernel.boot \
   --burrow /path/to/burrow
 ./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --kernel jerboa
 ./dist/macos-arm64/jerboa run hello:latest -p 127.0.0.1:8080:8080 -e KEY=VALUE
 ```
+
+Give the daemon `jkernel.boot`, which the kernel's `cargo xtask build` writes
+beside `jkernel`: the same kernel without its debug sections, 1.5 MB instead
+of 25. Spark keeps the kernel file in memory while the machine runs, so
+`jkernel` costs each machine about 24 MB more on the host.
 
 The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
 schema version 2), and the daemon boots that kernel for it; images without
