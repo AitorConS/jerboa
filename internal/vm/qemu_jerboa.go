@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+
+	"github.com/AitorConS/jerboa/internal/netconst"
 )
 
 // A VM of the Rust kernel on QEMU: the machine of contract/machine.md (the
@@ -220,8 +222,19 @@ func controlInterface(mac, ip, gw, mask string) (controlNet, error) {
 		return n, fmt.Errorf("guest network prefix %q", mask)
 	}
 	n.Prefix = uint8(prefix)
-	n.MTU = 1500
+	n.MTU = jerboaMTU()
 	return n, nil
+}
+
+// jerboaMTU is the MTU of the network a VM's card is on: the Go switch's
+// on macOS, the bridge's on Linux, as the C kernel is told. The kernel
+// takes it up to what its card can receive, 1500 on a card without
+// mergeable receive buffers.
+func jerboaMTU() uint16 {
+	if runtime.GOOS == "darwin" {
+		return netconst.NativeMTU
+	}
+	return netconst.BridgeMTU
 }
 
 // controlExitCode is the program's status the guest sent, if it did.

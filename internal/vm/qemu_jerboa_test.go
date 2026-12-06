@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/stretchr/testify/require"
 )
 
@@ -243,6 +244,9 @@ func TestJerboaControlConfigNetwork(t *testing.T) {
 	require.Len(t, c.Nets, 1)
 	require.Equal(t, [4]byte{172, 20, 0, 5}, c.Nets[0].Addr)
 	require.Equal(t, uint8(16), c.Nets[0].Prefix)
+	// The bridge's MTU, as the C kernel gets it; not the 1500 that left
+	// the Rust kernel with six times the packets.
+	require.Equal(t, uint16(netconst.BridgeMTU), c.Nets[0].MTU)
 	require.Equal(t, []string{"172.20.0.1"}, c.DNS)
 	cfg.SubnetMask = "40"
 	_, err = jerboaControlConfig(cfg)

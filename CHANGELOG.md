@@ -56,6 +56,12 @@ Which versions exist, and where:
   Firecracker are unchanged. ARM64 Linux hosts still refuse these images on
   Firecracker: use QEMU there.
 
+- **VMs of the Rust kernel use the jumbo frames of Jerboa's networks.** On
+  QEMU and Firecracker the daemon now tells the kernel the network's MTU,
+  9000, as the C kernel is told, instead of 1500; on Spark the kernel takes
+  the one Spark passes on. A card without mergeable receive buffers keeps
+  1500. TCP between two VMs moves a sixth of the packets it did.
+
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a
   virtio-balloon about two seconds after they are freed, and Spark returns
