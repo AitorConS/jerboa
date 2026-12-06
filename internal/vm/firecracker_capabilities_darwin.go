@@ -22,6 +22,9 @@ type fcCapabilities struct {
 	// Profiles are the machine profiles of contract/ the VMM boots; "v1"
 	// speaks the control channel the Rust kernel needs.
 	Profiles []string `json:"profiles"`
+	// MemoryReclaim reports that the VMM takes machine-config.memory_reclaim:
+	// one that does not rejects the field, so it is sent only to one that says.
+	MemoryReclaim bool `json:"memory_reclaim"`
 	// declared is false for a VMM too old to say: the bounds are then those
 	// every such build had, and whether it takes a direct VM-to-VM link is
 	// found by asking it about a config (preflightFCConfig).

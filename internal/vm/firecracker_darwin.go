@@ -526,8 +526,9 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	}
 	c.Machine.PowerButton = true
 	// The Rust kernel reports free memory; the C kernel's balloon driver
-	// was never run on Spark, so its VMs keep the machine they had.
-	c.Machine.MemoryReclaim = cfg.ImageKernel == imageKernelJerboa && MemoryReclaim()
+	// was never run on Spark, so its VMs keep the machine they had. A Spark
+	// that does not announce the balloon would refuse the whole config.
+	c.Machine.MemoryReclaim = cfg.ImageKernel == imageKernelJerboa && MemoryReclaim() && m.fcCapabilities().MemoryReclaim
 	c.Drives = []fcDrive{{DriveID: "rootfs", PathOnHost: rootfs, IsRootDevice: true}}
 	for i, vol := range cfg.Volumes {
 		p, err := filepath.Abs(vol.DiskPath)

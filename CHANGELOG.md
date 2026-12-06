@@ -47,8 +47,9 @@ Which versions exist, and where:
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a
   virtio-balloon about two seconds after they are freed, and Spark returns
-  them to macOS; `jerboad --memory-reclaim=false` turns it off. VMs of the
-  C kernel on Spark are unchanged.
+  them to macOS; `jerboad --memory-reclaim=false` turns it off. It needs a
+  Spark that lists `memory_reclaim` in `spark --capabilities`; with an older
+  one the VM boots without it. VMs of the C kernel on Spark are unchanged.
 
 - **Volumes for images of the Rust kernel, and `jerboa volume convert`.**
   `jerboa run -v` formats a new volume with Burrow, the new kernel's file

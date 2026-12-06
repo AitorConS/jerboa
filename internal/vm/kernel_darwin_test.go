@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const sparkV1 = `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles":["v1","legacy"]}`
+const sparkV1 = `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles":["v1","legacy"],"memory_reclaim":true}`
 
 // sparkWithJerboaKernel is a Spark that answers --capabilities, and a
 // daemon given the Rust kernel at a file that exists.
@@ -117,6 +117,19 @@ func TestSparkMemoryReclaimFollowsTheDaemon(t *testing.T) {
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)
 	require.NoError(t, err)
+	require.NotContains(t, string(data), "memory_reclaim")
+}
+
+// A Spark that does not announce the balloon rejects a config that asks for
+// it, so its VMs of the Rust kernel boot without one.
+func TestSparkWithoutTheBalloonIsNotAskedForIt(t *testing.T) {
+	m, _ := sparkWithJerboaKernel(t, `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles":["v1","legacy"]}`)
+	p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupFCConfig(p) })
+	data, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"profile": "v1"`)
 	require.NotContains(t, string(data), "memory_reclaim")
 }
 
