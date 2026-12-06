@@ -246,6 +246,7 @@ Key flags:
 | `--size-report[=text\|json]` | Before assembling, print what the image will contain grouped by program, runtime package, npm module, Python distribution and top-level project path. `json` prints every group to stdout (the build summary then goes to stderr) |
 | `--sbom <file>` | Also write the image's CycloneDX SBOM to `<file>`. Every build stores one with the image; `jerboa images sbom <ref>` prints it |
 | `--layout` | Disk image layout: `compact` (default; no boot code and no boot filesystem copy of the kernel, which the hypervisor loads itself: Firecracker, Spark, native ARM64 QEMU on macOS, and QEMU with KVM through PVH on Linux) or `standard` (BIOS boot code, needed for x86 emulation on macOS and for QEMU without KVM). x86 images built on macOS default to `standard`. An explicit flag overrides `[build] layout` |
+| `--kernel` | The kernel the image is for. Omitted: the C kernel, as before. `jerboa`: the new Rust kernel; the daemon writes the image with `burrow mkfs` (schema version 2 of the manifest, `"kernel": "jerboa"`), and only Spark on macOS boots it for now. `--layout` does not apply to it. See [the Rust kernel on Spark]({% link macos-spark.md %}#the-rust-kernel-preview) |
 | `--smoke` | Boot the image once after building, scan serial output for known failure signatures, then stop and remove the test VM |
 | `--allow-unsandboxed` | Honor `[build] sandbox = false` from `unikernel.toml`. Without it a project that sets it fails to build |
 | `--allow-build-network` | Honor `[build] network = true` from `unikernel.toml`. Without it a project that sets it (and has `[build] run` commands) fails to build |
@@ -1035,6 +1036,8 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--fc-kernel` | Linux: Firecracker-compatible kernel path (auto-downloaded if omitted) |
 | `--spark-bin` | macOS: Spark binary path (only with `--hypervisor=spark`) |
 | `--spark-kernel` | macOS: ARM64 ELF kernel path (default `tools/kernel.img`) |
+| `--jerboa-kernel` | macOS: the Rust kernel (an ARM64 ELF) that boots images built with `--kernel jerboa`. Without it such images are refused at `run` with that reason |
+| `--burrow` | The `burrow` tool that builds images for the Rust kernel (default: `burrow` on PATH). Without it `build --kernel jerboa` is refused with that reason |
 | `--spark-security` | macOS: a JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark) |
 | `--snapshot-dir` | The private snapshot store (Firecracker on Linux, Spark on macOS) |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |

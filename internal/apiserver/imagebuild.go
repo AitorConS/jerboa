@@ -54,6 +54,12 @@ func (s *Server) EnableImageBuildResolver(resolver func(context.Context) (image.
 	s.mkfsMu.Unlock()
 }
 
+// EnableBurrow lets Image.Build make images for the Rust kernel with the
+// burrow tool run by fn.
+func (s *Server) EnableBurrow(fn image.BurrowFunc) {
+	s.burrow = fn
+}
+
 // EnableRecipes records every build as an image recipe in store, its inputs
 // stored by digest, so the image can be pushed to a registry. toolsetFor
 // describes the toolset mkfs builds a platform's images with.
@@ -366,6 +372,7 @@ func imageManifestResult(m image.Manifest) api.ImageManifestResult {
 		DiskSize:   m.DiskSize,
 		Created:    m.Created.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		Layout:     m.Layout,
+		Kernel:     m.Kernel,
 		Recipe:     m.Recipe,
 	}
 }
@@ -431,18 +438,32 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			return
 		}
 	}
-	// Resolve mkfs lazily — the first build may download the kernel toolchain.
-	mkfs, err := s.resolveMkfs(ctx)
-	if err != nil {
-		drain(stream)
-		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "resolve mkfs toolchain: " + err.Error()})
-		return
-	}
-
 	builder := image.NewBuilder(s.imgStore)
-	toolset := s.buildToolset(p.Platform, binaryPath)
-	if toolset != nil {
-		builder.WithRecorder(recipe.Recorder{Store: s.recipes})
+	var mkfs image.MkfsFunc
+	var toolset *image.Toolset
+	switch p.Kernel {
+	case image.KernelC:
+		// Resolve mkfs lazily — the first build may download the kernel toolchain.
+		mkfs, err = s.resolveMkfs(ctx)
+		if err != nil {
+			drain(stream)
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "resolve mkfs toolchain: " + err.Error()})
+			return
+		}
+		toolset = s.buildToolset(p.Platform, binaryPath)
+		if toolset != nil {
+			builder.WithRecorder(recipe.Recorder{Store: s.recipes})
+		}
+	case image.KernelJerboa:
+		if s.burrow == nil {
+			drain(stream)
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "this daemon cannot build images for the jerboa kernel: start jerboad with --burrow PATH, or put burrow on its PATH"})
+			return
+		}
+	default:
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q (want jerboa, or none for the C kernel)", p.Kernel)})
+		return
 	}
 	m, err := builder.Build(ctx, image.BuildConfig{
 		Toolset:  toolset,
@@ -452,6 +473,8 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		BinaryPath:  binaryPath,
 		ProgramPath: p.ProgramPath,
 		MkfsRun:     mkfs,
+		Kernel:      p.Kernel,
+		BurrowRun:   s.burrow,
 		Memory:      p.Memory,
 		CPUs:        p.CPUs,
 		PkgFiles:    pkgFiles,

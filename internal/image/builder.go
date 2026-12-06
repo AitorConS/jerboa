@@ -10,7 +10,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -97,6 +96,11 @@ type BuildConfig struct {
 	// Toolset identifies the kernel toolset MkfsRun uses. When it is set and
 	// the builder has a Recorder, the build is recorded as an image recipe.
 	Toolset *Toolset
+	// Kernel is the kernel the image is for: KernelC (the default), made
+	// with MkfsRun, or KernelJerboa, made with BurrowRun.
+	Kernel string
+	// BurrowRun runs the burrow tool. Required for KernelJerboa.
+	BurrowRun BurrowFunc
 }
 
 // Builder produces unikernel images from ELF binaries and stores them.
@@ -218,12 +222,20 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
 	cfg.UUID = uuid
-	manifest := BuildManifest(cfg)
-	if err := runMkfs(ctx, cfg.MkfsRun, tmpPath, cfg.BinaryPath, manifest, cfg.Output); err != nil {
-		return Manifest{}, fmt.Errorf("build: %w", err)
-	}
-	if err := checkImageLayout(tmpPath, cfg.Layout); err != nil {
-		return Manifest{}, fmt.Errorf("build: %w", err)
+	schema := SchemaVersion
+	if cfg.Kernel == KernelJerboa {
+		schema = SchemaKernel
+		if err := buildBurrow(ctx, cfg, tmpPath, minDisk); err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
+	} else {
+		manifest := BuildManifest(cfg)
+		if err := runMkfs(ctx, cfg.MkfsRun, tmpPath, cfg.BinaryPath, manifest, cfg.Output); err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
+		if err := checkImageLayout(tmpPath, cfg.Layout); err != nil {
+			return Manifest{}, fmt.Errorf("build: %w", err)
+		}
 	}
 
 	stat, err := os.Stat(tmpPath)
@@ -232,7 +244,8 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	}
 
 	m := Manifest{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: schema,
+		Kernel:        cfg.Kernel,
 		Architecture:  architecture,
 		Platform:      platform,
 		Packages:      cfg.Packages,
@@ -255,7 +268,9 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if err != nil {
 		return Manifest{}, fmt.Errorf("build: store: %w", err)
 	}
-	if b.recorder != nil && cfg.Toolset != nil {
+	// A recipe says how mkfs of a C kernel toolset makes the disk: an image
+	// for the Rust kernel has none yet, and so cannot be pushed.
+	if b.recorder != nil && cfg.Toolset != nil && cfg.Kernel == KernelC {
 		m = b.record(ctx, m, cfg)
 	}
 	return m, nil
@@ -331,11 +346,23 @@ func validateBuildConfig(cfg BuildConfig) error {
 	if cfg.BinaryPath == "" {
 		return fmt.Errorf("binary path is required")
 	}
-	if cfg.MkfsRun == nil {
-		return fmt.Errorf("MkfsRun is required")
-	}
-	if cfg.Layout != LayoutStandard && cfg.Layout != LayoutCompact {
-		return fmt.Errorf("invalid image layout %q", cfg.Layout)
+	switch cfg.Kernel {
+	case KernelC:
+		if cfg.MkfsRun == nil {
+			return fmt.Errorf("MkfsRun is required")
+		}
+		if cfg.Layout != LayoutStandard && cfg.Layout != LayoutCompact {
+			return fmt.Errorf("invalid image layout %q", cfg.Layout)
+		}
+	case KernelJerboa:
+		if cfg.BurrowRun == nil {
+			return fmt.Errorf("an image for the %s kernel needs the burrow tool", cfg.Kernel)
+		}
+		if cfg.Layout != LayoutStandard {
+			return fmt.Errorf("an image for the %s kernel has no layout, got %q", cfg.Kernel, cfg.Layout)
+		}
+	default:
+		return fmt.Errorf("unknown kernel %q", cfg.Kernel)
 	}
 	return nil
 }
@@ -441,17 +468,7 @@ func buildManifest(cfg BuildConfig, hostRef func(string) string) string {
 	// lives in the image. Default "program" (→ /program). A ProgramPath override
 	// runs the binary from its real package location so self-locating programs
 	// and $ORIGIN-relative RPATHs resolve.
-	progGuest := "program"
-	if cfg.ProgramPath != "" {
-		// Reject inputs that normalize to the image root (e.g. "/", ".", "bin/..");
-		// an empty guest path would emit program:/ and place the binary at the root
-		// instead of an executable path. Fall back to the flat /program layout.
-		// path.Clean (not filepath.Clean) keeps this OS-independent: the guest path
-		// is always slash-separated, and filepath.Clean would mangle "//" on Windows.
-		if cleaned := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(cfg.ProgramPath)), "/"); cleaned != "" {
-			progGuest = cleaned
-		}
-	}
+	progGuest := programGuestPath(cfg)
 	progRef := "/" + progGuest
 
 	root := newManifestNode()

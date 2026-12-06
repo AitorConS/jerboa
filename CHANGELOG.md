@@ -24,6 +24,18 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **Images for the new Rust kernel, on Spark (preview).** `jerboa build
+  --kernel jerboa` makes an image for Jerboa's new kernel with `burrow mkfs`;
+  its manifest says so (`schemaVersion` 2, `"kernel": "jerboa"`), and on macOS
+  `jerboa run` boots that kernel for it on Spark, with environment, published
+  ports and a clean stop. `jerboad` takes the kernel with `--jerboa-kernel`
+  and the tool with `--burrow` (default: `burrow` on PATH). Images built
+  without `--kernel` are unchanged, and every existing image keeps booting the
+  C kernel. Volumes, snapshots and Linux hypervisors refuse these images with
+  a reason for now. Older daemons do not read schema version 2.
+
 ## [0.64.0] - 2026-12-04
 
 Kernel toolset 0.2.6.

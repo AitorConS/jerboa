@@ -362,6 +362,10 @@ type BuildParams struct {
 	// Layout is "" (standard, BIOS-bootable) or "compact" (root filesystem
 	// only; for Firecracker and QEMU direct kernel boot).
 	Layout string `json:"layout,omitempty"`
+	// Kernel is the kernel the image is for: "" (the C kernel) or "jerboa"
+	// (the Rust kernel, an image made with burrow). A daemon that predates
+	// it builds for the C kernel; the result's Kernel says which it did.
+	Kernel string `json:"kernel,omitempty"`
 	// Created is the image creation time (RFC 3339). Empty means the time of
 	// the build; the CLI sets it from SOURCE_DATE_EPOCH for reproducible builds.
 	Created string `json:"created,omitempty"`
@@ -406,6 +410,8 @@ type ImageManifestResult struct {
 	DiskSize     int64           `json:"disk_size"`
 	Created      string          `json:"created"`
 	Layout       string          `json:"layout,omitempty"`
+	// Kernel is the kernel the image is for: "" for the C kernel.
+	Kernel string `json:"kernel,omitempty"`
 	// Recipe is the digest of the recipe the image was built from; empty for
 	// images built without one, which cannot be pushed.
 	Recipe string `json:"recipe,omitempty"`

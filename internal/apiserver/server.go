@@ -56,6 +56,9 @@ type Server struct {
 	mkfsMu       sync.Mutex
 	mkfsResolver func(context.Context) (image.MkfsFunc, error)
 	mkfsCached   image.MkfsFunc
+	// burrow makes images for the Rust kernel; nil when the daemon has no
+	// burrow tool.
+	burrow image.BurrowFunc
 	// recipes holds build inputs and image recipes; nil disables recording.
 	recipes    *cas.Store
 	toolsetFor func(platform string) (*image.Toolset, error)
@@ -706,6 +709,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	}
 
 	imageLayout := ""
+	imageKernel := image.KernelC
 	var minDiskSize int64
 	if m := resolvedManifest; m != nil {
 		// The image's run defaults may come from a registry, and reach the
@@ -715,7 +719,17 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("image %s: %v: rebuild it, or remove it with jerboa rmi", p.Image, err)}
 		}
 		imageLayout = m.Layout
+		imageKernel = m.Kernel
 		minDiskSize = m.Config.MinDiskSize
+		// A manager that does not say which kernels it boots knows only
+		// the C kernel's.
+		if validator, ok := s.mgr.(interface{ ValidateImageKernel(string) error }); ok {
+			if err := validator.ValidateImageKernel(m.Kernel); err != nil {
+				return nil, &api.RPCError{Code: -32000, Message: err.Error()}
+			}
+		} else if m.Kernel != image.KernelC {
+			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("image %s is for the %s kernel, which this daemon cannot boot", p.Image, m.Kernel)}
+		}
 		if validator, ok := s.mgr.(interface{ ValidateImageLayout(string, bool) error }); ok {
 			if err := validator.ValidateImageLayout(m.Layout, p.EmulateX86); err != nil {
 				return nil, &api.RPCError{Code: -32000, Message: err.Error()}
@@ -856,6 +870,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		ImagePath:      imagePath,
 		ImageDigest:    imageDigest,
 		ImageLayout:    imageLayout,
+		ImageKernel:    imageKernel,
 		MinDiskSize:    minDiskSize,
 		ImageRef:       p.Image,
 		Memory:         memory,

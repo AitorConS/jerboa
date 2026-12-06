@@ -73,6 +73,12 @@ func WithFCTrustedImages(fn TrustedImageFunc) FCOption {
 	return func(m *FirecrackerManager) { m.trustedImage = fn }
 }
 
+// WithFCJerboaKernel names the Rust kernel that boots images built for it
+// (image kernel "jerboa"). Empty: such images are refused.
+func WithFCJerboaKernel(path string) FCOption {
+	return func(m *FirecrackerManager) { m.jerboaKernel = path }
+}
+
 // WithFCDiskDir sets the directory for per-VM private root disks. It should be
 // on the same filesystem as the image store so disks can be cloned instead of
 // copied. Empty uses the system temp dir.
@@ -98,6 +104,9 @@ type FirecrackerManager struct {
 	store        Store
 	fcBin        string
 	kernelImage  string
+	// jerboaKernel is the Rust kernel, for images built for it; empty when
+	// the daemon was given none (macOS only).
+	jerboaKernel string //nolint:unused // only the macOS VMM boots the Rust kernel
 	fcSecurity   json.RawMessage
 	fcDefaultDNS string
 	// noPeerControl records that the VMM rejected security.unix_control

@@ -78,6 +78,34 @@ overrides it. Jerboa does not download the Linux/x86 kernel used on Linux for th
 backend. The executable retains Spark's own code-signing and entitlement
 requirements; Jerboa does not rebuild or re-sign it.
 
+## The Rust kernel (preview)
+
+Jerboa's new kernel, written in Rust, boots on Spark. An image is built for it
+with `--kernel jerboa`, and the daemon needs the kernel and the `burrow` tool:
+
+```sh
+./dist/macos-arm64/jerboad \
+  --hypervisor spark \
+  --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
+  --tools-dir "$PWD/dist/macos-arm64/tools" \
+  --jerboa-kernel /path/to/jkernel \
+  --burrow /path/to/burrow
+./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --kernel jerboa
+./dist/macos-arm64/jerboa run hello:latest -p 127.0.0.1:8080:8080 -e KEY=VALUE
+```
+
+The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
+schema version 2), and the daemon boots that kernel for it; images without
+the field keep booting the C kernel. Spark must offer the `v1` profile
+(`spark --capabilities`), through which the kernel receives the environment,
+network and mounts. `jerboa stop` delivers `SIGTERM` to the program, which the
+kernel then shuts down cleanly.
+
+Not yet supported for these images, and refused with that reason: volumes
+(`-v`), snapshots, Firecracker and QEMU on Linux. An older daemon that does not
+know `--kernel` builds for the C kernel; the CLI notices and says to update
+`jerboad`.
+
 ## Supported behavior
 
 ARM64 ELF guests can use 1-8 vCPUs, 64-8192 MiB of RAM (1-4 and 64-2048 with a

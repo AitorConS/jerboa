@@ -49,6 +49,35 @@ func TestParse_table(t *testing.T) {
 			wantErr: "unsupported schemaVersion",
 		},
 		{
+			name:    "a kernel named under the schema of the C kernel",
+			mutate:  func(m *Manifest) { m.Kernel = KernelJerboa },
+			wantErr: "names no kernel",
+		},
+		{
+			name: "an unknown kernel",
+			mutate: func(m *Manifest) {
+				m.SchemaVersion = SchemaKernel
+				m.Kernel = "linux"
+			},
+			wantErr: `unsupported kernel "linux"`,
+		},
+		{
+			name: "no kernel under the schema that names one",
+			mutate: func(m *Manifest) {
+				m.SchemaVersion = SchemaKernel
+			},
+			wantErr: `unsupported kernel ""`,
+		},
+		{
+			name: "a layout for the Rust kernel",
+			mutate: func(m *Manifest) {
+				m.SchemaVersion = SchemaKernel
+				m.Kernel = KernelJerboa
+				m.Layout = LayoutCompact
+			},
+			wantErr: "has no layout",
+		},
+		{
 			name:    "missing name",
 			mutate:  func(m *Manifest) { m.Name = "" },
 			wantErr: "name is required",
@@ -90,6 +119,25 @@ func TestParse_table(t *testing.T) {
 			require.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+}
+
+// An image for the Rust kernel says so, and what says so reads back.
+func TestParse_kernel(t *testing.T) {
+	m := validManifest()
+	m.SchemaVersion = SchemaKernel
+	m.Kernel = KernelJerboa
+	data, err := Marshal(m)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"kernel": "jerboa"`)
+	back, err := Parse(data)
+	require.NoError(t, err)
+	require.Equal(t, KernelJerboa, back.Kernel)
+	require.Equal(t, SchemaKernel, back.SchemaVersion)
+
+	// An image of the C kernel says nothing, as every image before did.
+	data, err = Marshal(validManifest())
+	require.NoError(t, err)
+	require.NotContains(t, string(data), `"kernel"`)
 }
 
 func TestManifest_Ref(t *testing.T) {

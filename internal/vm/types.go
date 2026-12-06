@@ -141,6 +141,10 @@ type Config struct {
 	// envFile is the 0600 file holding Env for the QEMU fw_cfg (set only on
 	// the launch copy of the config); see writeGuestEnvFile.
 	envFile string
+	// ImageKernel is the kernel the image was built for: "" for the C
+	// kernel, imageKernelJerboa for the Rust kernel, which boots only on a
+	// VMM that speaks the control channel (Spark's v1 profile).
+	ImageKernel string `json:"image_kernel,omitempty"`
 	// ImageLayout is the layout of the image's disk ("" standard, "compact").
 	// QEMU boots a compact image by loading the kernel itself (PVH on x86).
 	ImageLayout string `json:"image_layout,omitempty"`

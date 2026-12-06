@@ -46,3 +46,9 @@ func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 	})
 	return nil
 }
+
+// validateImageKernel refuses the Rust kernel: Firecracker has no control
+// channel.
+func (m *FirecrackerManager) validateImageKernel() error {
+	return errKernelNeedsSpark("Firecracker")
+}

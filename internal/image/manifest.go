@@ -10,7 +10,25 @@ import (
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
+// SchemaVersion is the schema of an image for the C kernel, which every
+// daemon reads.
 const SchemaVersion = 1
+
+// SchemaKernel is the schema of an image that names the kernel it was built
+// for. A daemon that knows only SchemaVersion refuses such an image rather
+// than boot it with a kernel that cannot read its disk.
+const SchemaKernel = 2
+
+// The kernels an image can be built for.
+const (
+	// KernelC is the C kernel, the one every image before SchemaKernel
+	// was built for. Its disk is TFS with a Nanos manifest.
+	KernelC = ""
+	// KernelJerboa is the Rust kernel. Its disk is a Burrow file system
+	// with the manifest of jk-core beside the superblock, and its VMs take
+	// their configuration on the control channel.
+	KernelJerboa = "jerboa"
+)
 
 // Manifest describes a unikernel disk image.
 type Manifest struct {
@@ -18,8 +36,12 @@ type Manifest struct {
 	Packages []pkg.Reference `json:"packages,omitempty"`
 	// Architecture is the guest ISA. Empty legacy manifests are x86_64.
 	Architecture string `json:"architecture,omitempty"`
-	// SchemaVersion must equal SchemaVersion (1).
+	// SchemaVersion is SchemaVersion (1) for the C kernel and SchemaKernel
+	// (2) for an image that names its Kernel.
 	SchemaVersion int `json:"schemaVersion"`
+	// Kernel is the kernel the image was built for and boots with:
+	// KernelC (empty) or KernelJerboa.
+	Kernel string `json:"kernel,omitempty"`
 	// Name is the image name (e.g. "hello").
 	Name string `json:"name"`
 	// Tag is the image tag (e.g. "latest").
@@ -107,8 +129,20 @@ func validate(m Manifest) error {
 		}
 	}
 
-	if m.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("unsupported schemaVersion %d (want %d)", m.SchemaVersion, SchemaVersion)
+	switch {
+	case m.SchemaVersion == SchemaVersion && m.Kernel == KernelC:
+	case m.SchemaVersion == SchemaKernel && m.Kernel == KernelJerboa:
+		// The kernel loads the image's disk as its root file system: there
+		// is no boot code and so no layout to choose.
+		if m.Layout != LayoutStandard {
+			return fmt.Errorf("an image for the %s kernel has no layout, got %q", m.Kernel, m.Layout)
+		}
+	case m.SchemaVersion == SchemaKernel:
+		return fmt.Errorf("unsupported kernel %q", m.Kernel)
+	case m.SchemaVersion == SchemaVersion:
+		return fmt.Errorf("schemaVersion %d names no kernel, got %q", SchemaVersion, m.Kernel)
+	default:
+		return fmt.Errorf("unsupported schemaVersion %d (want %d or %d)", m.SchemaVersion, SchemaVersion, SchemaKernel)
 	}
 	if m.Name == "" {
 		return fmt.Errorf("name is required")

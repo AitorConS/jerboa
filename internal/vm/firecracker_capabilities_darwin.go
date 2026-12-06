@@ -19,6 +19,9 @@ type fcCapabilities struct {
 	// PublicEgress reports that the VMM takes "public_egress" in its security
 	// object; without it a slirp guest has no outbound network by default.
 	PublicEgress bool `json:"public_egress"`
+	// Profiles are the machine profiles of contract/ the VMM boots; "v1"
+	// speaks the control channel the Rust kernel needs.
+	Profiles []string `json:"profiles"`
 	// declared is false for a VMM too old to say: the bounds are then those
 	// every such build had, and whether it takes a direct VM-to-VM link is
 	// found by asking it about a config (preflightFCConfig).

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -357,6 +358,31 @@ func readNativeFCNetStats(socket string) (int64, int64) {
 	return metrics.RX, metrics.TX
 }
 
+// bootKernel is the kernel a VM of cfg boots: the one its image was built
+// for.
+func (m *FirecrackerManager) bootKernel(cfg Config) string {
+	if cfg.ImageKernel == imageKernelJerboa {
+		return m.jerboaKernel
+	}
+	return m.kernelImage
+}
+
+// validateImageKernel accepts the Rust kernel when the daemon was given it
+// and Spark boots the v1 profile, where the kernel takes its configuration
+// on the control channel.
+func (m *FirecrackerManager) validateImageKernel() error {
+	if m.jerboaKernel == "" {
+		return fmt.Errorf("the image is for the jerboa kernel and this daemon has none; start jerboad with --jerboa-kernel PATH")
+	}
+	if info, err := os.Stat(m.jerboaKernel); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the image is for the jerboa kernel, which is not at %s", m.jerboaKernel)
+	}
+	if !slices.Contains(m.fcCapabilities().Profiles, "v1") {
+		return fmt.Errorf("the image is for the jerboa kernel, which needs a Spark that boots the v1 profile; update Spark")
+	}
+	return nil
+}
+
 func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if cfg.EmulateX86 {
 		return errFCX86Emulation()
@@ -364,7 +390,15 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if cfg.VolumeCache == VolumeCacheUnsafe {
 		return fmt.Errorf("Spark always forwards guest flushes to host storage; --volume-cache unsafe is not supported")
 	}
-	if err := validateHostConfig(cfg, m.kernelImage); err != nil {
+	if err := m.ValidateImageKernel(cfg.ImageKernel); err != nil {
+		return err
+	}
+	// The daemon makes volumes with the C kernel's file system, which the
+	// Rust kernel does not mount: a volume of its own comes with B8.
+	if cfg.ImageKernel == imageKernelJerboa && len(cfg.Volumes) > 0 {
+		return fmt.Errorf("volumes are not supported yet for images built for the jerboa kernel")
+	}
+	if err := validateHostConfig(cfg, m.bootKernel(cfg)); err != nil {
 		return err
 	}
 	mem, err := parseMiB(cfg.Memory)
@@ -440,6 +474,9 @@ type nativeFCNetwork struct {
 }
 
 type nativeFCConfig struct {
+	// Profile is Spark's machine profile: "v1" for the Rust kernel, absent
+	// (legacy) for the C kernel.
+	Profile    string `json:"profile,omitempty"`
 	BootSource struct {
 		Kernel   string `json:"kernel_image_path"`
 		Protocol string `json:"boot_protocol"`
@@ -471,7 +508,12 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 		}
 	}()
 	c := nativeFCConfig{Firmware: map[string]string{}}
-	c.BootSource.Kernel, err = filepath.Abs(m.kernelImage)
+	if cfg.ImageKernel == imageKernelJerboa {
+		// Spark turns the firmware files below into the control channel's
+		// CONFIG for a v1 guest: the same settings, another way in.
+		c.Profile = "v1"
+	}
+	c.BootSource.Kernel, err = filepath.Abs(m.bootKernel(cfg))
 	if err != nil {
 		return "", err
 	}
