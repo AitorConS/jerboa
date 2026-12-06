@@ -200,8 +200,11 @@ func jerboaControlConfig(cfg Config) (controlConfig, error) {
 func controlInterface(mac, ip, gw, mask string) (controlNet, error) {
 	var n controlNet
 	hw, err := net.ParseMAC(mac)
-	if err != nil || len(hw) != 6 {
-		return n, fmt.Errorf("guest MAC %q: %v", mac, err)
+	if err != nil {
+		return n, fmt.Errorf("guest MAC %q: %w", mac, err)
+	}
+	if len(hw) != 6 {
+		return n, fmt.Errorf("guest MAC %q: %d bytes, not 6", mac, len(hw))
 	}
 	copy(n.MAC[:], hw)
 	addr := net.ParseIP(ip).To4()

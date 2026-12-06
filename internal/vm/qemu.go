@@ -897,11 +897,12 @@ func (m *QEMUManager) monitor(v *VM, cmd *exec.Cmd) {
 	case RestartOnFailure:
 		// qemuErrBuf holds QEMU's own stderr, used to disambiguate a guest
 		// exit(0) from QEMU's own exit(1) (both surface as process status 1).
-		if ctlKnown {
+		switch {
+		case ctlKnown:
 			shouldRestart = ctlCode != 0
-		} else if runtime.GOOS == "darwin" && !v.Cfg.EmulateX86 {
+		case runtime.GOOS == "darwin" && !v.Cfg.EmulateX86:
 			shouldRestart = exitErr != nil
-		} else {
+		default:
 			shouldRestart = isFailureExit(exitErr, string(v.qemuErrBuf.Bytes()))
 		}
 	}

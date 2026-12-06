@@ -4,6 +4,7 @@ package vm
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -90,7 +91,7 @@ type controlConfig struct {
 func readControlFrame(r io.Reader) (byte, []byte, error) {
 	var head [4]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
-		return 0, nil, err
+		return 0, nil, fmt.Errorf("control frame length: %w", err)
 	}
 	n := binary.LittleEndian.Uint32(head[:])
 	if n == 0 || n > ctlMaxFrame {
@@ -101,7 +102,7 @@ func readControlFrame(r io.Reader) (byte, []byte, error) {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
-		return 0, nil, err
+		return 0, nil, fmt.Errorf("control frame body: %w", err)
 	}
 	return frame[0], frame[1:], nil
 }
@@ -113,8 +114,10 @@ func writeControlFrame(w io.Writer, typ byte, body []byte) error {
 	frame := make([]byte, 5, 5+len(body))
 	binary.LittleEndian.PutUint32(frame, uint32(len(body)+1))
 	frame[4] = typ
-	_, err := w.Write(append(frame, body...))
-	return err
+	if _, err := w.Write(append(frame, body...)); err != nil {
+		return fmt.Errorf("write control frame: %w", err)
+	}
+	return nil
 }
 
 // ctlReader decodes the fields of a body; the first error sticks.
@@ -319,7 +322,8 @@ type controlShutdown struct {
 // listenControl listens at path for the VM's channel. QEMU connects to it
 // when it starts, so it must exist before QEMU does.
 func listenControl(path, vmID string, cfg controlConfig, log io.Writer) (*controlHost, error) {
-	ln, err := net.Listen("unix", path)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("control channel: %w", err)
 	}
@@ -345,7 +349,8 @@ func (h *controlHost) serve() {
 	h.conn = conn
 	h.mu.Unlock()
 	defer h.Close()
-	if err := h.read(bufio.NewReader(conn)); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+	// read returns only when the channel ends, always with why.
+	if err := h.read(bufio.NewReader(conn)); !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		slog.Warn("control channel closed", "vm_id", h.id, "err", err)
 	}
 }
