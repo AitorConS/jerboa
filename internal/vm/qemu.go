@@ -86,6 +86,8 @@ type QEMUManager struct {
 	store        Store
 	qemuBin      string
 	kernelPath   string
+	// jerboaKernel boots images built for the Rust kernel; empty: none.
+	jerboaKernel string
 	mkCmd        CommandFunc
 	hchecker     *HealthChecker
 	metrics      MetricsSink
@@ -144,7 +146,15 @@ func (m *QEMUManager) Start(ctx context.Context, id string) error {
 	v.mu.RLock()
 	cfg := v.Cfg
 	v.mu.RUnlock()
-	if err := validateHostConfig(cfg, m.kernelPath); err != nil {
+	jerboa := cfg.ImageKernel == imageKernelJerboa
+	bootKernel := m.kernelPath
+	if jerboa {
+		if err := m.validateJerboaKernel(); err != nil {
+			return fmt.Errorf("qemu start %s: %w", id, err)
+		}
+		bootKernel = m.jerboaKernel
+	}
+	if err := validateHostConfig(cfg, bootKernel); err != nil {
 		return fmt.Errorf("qemu start %s: %w", id, err)
 	}
 	if err := validatePortNetwork(cfg); err != nil {
@@ -200,7 +210,8 @@ func (m *QEMUManager) Start(ctx context.Context, id string) error {
 	// The guest environment can hold secrets (-e TOKEN=...). On QEMU's command
 	// line any local user could read them with ps, so they reach QEMU through
 	// a 0600 file in the private runtime dir instead, removed when the VM exits.
-	if len(bootCfg.Env) > 0 {
+	// The Rust kernel takes it on the control channel instead.
+	if len(bootCfg.Env) > 0 && !jerboa {
 		envPath := guestEnvFilePath(v.ID)
 		if err := writeGuestEnvFile(envPath, bootCfg.Env); err != nil {
 			_ = v.transition(StateStopped)
@@ -213,7 +224,33 @@ func (m *QEMUManager) Start(ctx context.Context, id string) error {
 		}()
 		bootCfg.envFile = envPath
 	}
-	cmd := m.buildCmd(ctx, bootCfg, qmpAddr)
+	var cmd *exec.Cmd
+	var control *controlHost
+	if jerboa {
+		ctlCfg, err := jerboaControlConfig(bootCfg)
+		if err != nil {
+			_ = v.transition(StateStopped)
+			return fmt.Errorf("qemu start %s: %w", id, err)
+		}
+		ctlPath := controlSocketPath(v.ID)
+		_ = os.Remove(ctlPath)
+		cmd, err = m.buildJerboaCmd(ctx, bootCfg, qmpAddr, ctlPath)
+		if err == nil {
+			control, err = listenControl(ctlPath, v.ID, ctlCfg, &v.logBuf)
+		}
+		if err != nil {
+			_ = v.transition(StateStopped)
+			return fmt.Errorf("qemu start %s: %w", id, err)
+		}
+		defer func() {
+			if !launched {
+				control.Close()
+				_ = os.Remove(ctlPath)
+			}
+		}()
+	} else {
+		cmd = m.buildCmd(ctx, bootCfg, qmpAddr)
+	}
 
 	// Wire the tap into the bridge before launching QEMU. QEMU runs with
 	// script=no,downscript=no, so it will not create or bridge the tap itself;
@@ -259,6 +296,7 @@ func (m *QEMUManager) Start(ctx context.Context, id string) error {
 	v.pid = cmd.Process.Pid
 	v.StartedAt = &now
 	v.qmpAddr = qmpAddr
+	v.control = control
 	v.mu.Unlock()
 	if newStatsCollector != nil {
 		collector := newStatsCollector(cmd.Process.Pid, v)
@@ -347,6 +385,7 @@ func (m *QEMUManager) Stop(ctx context.Context, id string) error {
 	v.mu.RLock()
 	proc := v.proc
 	qmpAddr := v.qmpAddr
+	control := v.control
 	v.mu.RUnlock()
 	if proc == nil {
 		return nil
@@ -354,8 +393,10 @@ func (m *QEMUManager) Stop(ctx context.Context, id string) error {
 
 	// Try graceful guest shutdown via QMP (cross-platform: TCP-based).
 	// Falls back to OS SIGTERM → kill for backwards compat with old VMs / test fakes.
-	qmpOK := false
-	if qmpAddr != "" {
+	// The Rust kernel is asked on its control channel: it signals the
+	// program, waits for it and settles the disks before it powers off.
+	qmpOK := control != nil && control.Shutdown(jerboaStopGrace, uint8(syscall.SIGTERM))
+	if !qmpOK && qmpAddr != "" {
 		if err := qmpDo(qmpAddr, "system_powerdown"); err == nil {
 			qmpOK = true
 		} else {
@@ -423,9 +464,16 @@ func (m *QEMUManager) Signal(_ context.Context, id string, sig os.Signal) error 
 	v.mu.RLock()
 	proc := v.proc
 	qmpAddr := v.qmpAddr
+	control := v.control
 	v.mu.RUnlock()
 	if proc == nil {
 		return fmt.Errorf("qemu signal %s: no process", id)
+	}
+	// The Rust kernel raises the signal on the program itself.
+	if n, ok := sig.(syscall.Signal); ok && control != nil && sig != syscall.SIGKILL && n > 0 && n < 65 {
+		if control.Signal(uint8(n)) {
+			return nil
+		}
 	}
 	// SIGKILL: immediately terminate the QEMU host process.
 	// os.Process.Kill() is cross-platform (TerminateProcess on Windows).
@@ -773,7 +821,20 @@ func (m *QEMUManager) monitor(v *VM, cmd *exec.Cmd) {
 	v.StoppedAt = &now
 	explicitStop := v.explicitStop
 	var terminalErr error
-	if !explicitStop && isFailureExit(exitErr, string(v.qemuErrBuf.Bytes())) {
+	control := v.control
+	v.control = nil
+	if control != nil {
+		control.Close()
+		_ = os.Remove(controlSocketPath(v.ID))
+	}
+	ctlCode, ctlKnown := controlExitCode(control)
+	if code, ok := ctlCode, ctlKnown; ok && !explicitStop {
+		// The Rust kernel says the program's status on its channel, where
+		// QEMU's own status does not carry it (ARM64 powers off with 0).
+		if code != 0 {
+			terminalErr = fmt.Errorf("guest exited with code %d", code)
+		}
+	} else if !explicitStop && isFailureExit(exitErr, string(v.qemuErrBuf.Bytes())) {
 		if code, ok := guestExitCode(exitErr); ok && code != 0 {
 			terminalErr = fmt.Errorf("guest exited with code %d", code)
 		} else {
@@ -836,7 +897,9 @@ func (m *QEMUManager) monitor(v *VM, cmd *exec.Cmd) {
 	case RestartOnFailure:
 		// qemuErrBuf holds QEMU's own stderr, used to disambiguate a guest
 		// exit(0) from QEMU's own exit(1) (both surface as process status 1).
-		if runtime.GOOS == "darwin" && !v.Cfg.EmulateX86 {
+		if ctlKnown {
+			shouldRestart = ctlCode != 0
+		} else if runtime.GOOS == "darwin" && !v.Cfg.EmulateX86 {
 			shouldRestart = exitErr != nil
 		} else {
 			shouldRestart = isFailureExit(exitErr, string(v.qemuErrBuf.Bytes()))

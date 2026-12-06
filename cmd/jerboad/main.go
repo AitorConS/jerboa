@@ -149,11 +149,12 @@ func newRootCmd() *cobra.Command {
 			}
 			if jerboaKernel != "" {
 				// The Rust kernel takes its configuration on the control
-				// channel, which only Spark speaks.
-				if runtime.GOOS != "darwin" {
-					return fmt.Errorf("--jerboa-kernel is only supported on macOS, where VMs run on Spark")
+				// channel: Spark answers it on macOS, the daemon on QEMU.
+				// Firecracker on Linux has no such device.
+				if runtime.GOOS == "darwin" {
+					fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
 				}
-				fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
+				qemuJerboaKernel = jerboaKernel
 			}
 			if fcMetricsDir != "" {
 				if runtime.GOOS != "linux" {
@@ -202,7 +203,7 @@ func newRootCmd() *cobra.Command {
 		"Hypervisor backend: "+hypervisorpkg.Values()+" (overrides ~/.jerboa/config.toml; default auto: "+hypervisorpkg.Label+" where the host can run it, else QEMU)")
 	microVMFlags(root.Flags(), &fcBin, &fcSecurityPath, &fcKernelPath, &fcMetricsDir)
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
-		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (macOS, Spark only)")
+		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (Spark on macOS, and QEMU)")
 	root.Flags().StringVar(&burrowPath, "burrow", "",
 		"burrow tool that makes images for the Rust kernel (default: burrow on the PATH)")
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
@@ -262,6 +263,9 @@ func removedFlagError(err error) error {
 	}
 	return err
 }
+
+// qemuJerboaKernel is --jerboa-kernel, for the QEMU manager serve makes.
+var qemuJerboaKernel string
 
 func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
 	setupLogger(logFormat)
@@ -388,7 +392,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		// JERBOA_GUEST_HOST_ACCESS=1 restores guest access to the host's
 		// loopback and private addresses on macOS (Linux: the guard, below).
 		hostAccess := os.Getenv("JERBOA_GUEST_HOST_ACCESS") == "1"
-		mgr = vm.NewQEMUManager(qemuBin, vm.WithStore(vmStore), vm.WithMetrics(collectors), vm.WithKernel(filepath.Join(toolsDir, "kernel.img")), vm.WithDiskDir(vmDiskDir), vm.WithTrustedImages(trusted), vm.WithGuestHostAccess(hostAccess))
+		mgr = vm.NewQEMUManager(qemuBin, vm.WithStore(vmStore), vm.WithMetrics(collectors), vm.WithKernel(filepath.Join(toolsDir, "kernel.img")), vm.WithDiskDir(vmDiskDir), vm.WithTrustedImages(trusted), vm.WithGuestHostAccess(hostAccess), vm.WithJerboaKernel(qemuJerboaKernel))
 	default:
 		return fmt.Errorf("jerboad: unknown hypervisor %q (valid: %s)", hypervisor, hypervisorpkg.Values())
 	}

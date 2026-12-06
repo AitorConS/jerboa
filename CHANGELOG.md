@@ -33,8 +33,16 @@ Which versions exist, and where:
   ports and a clean stop. `jerboad` takes the kernel with `--jerboa-kernel`
   and the tool with `--burrow` (default: `burrow` on PATH). Images built
   without `--kernel` are unchanged, and every existing image keeps booting the
-  C kernel. Snapshots and Linux hypervisors refuse these images with a
-  reason for now. Older daemons do not read schema version 2.
+  C kernel. Snapshots and Firecracker refuse these images with a reason
+  for now. Older daemons do not read schema version 2.
+
+- **QEMU boots images of the Rust kernel, on Linux and macOS.** With
+  `jerboad --hypervisor qemu --jerboa-kernel PATH` the daemon starts the
+  kernel on the machine its contract describes and answers its control
+  channel: the environment (never on QEMU's command line), the network,
+  volumes by label, `stop` as SIGTERM with a grace period, signals, and the
+  program's exit status, which `--restart on-failure` now follows. Guest
+  diagnostics reach `jerboa logs` as `guest: <level> ...`.
 
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a

@@ -123,8 +123,14 @@ conversion is not in it). A converted volume is not mounted by images of
 the C kernel. An empty volume mounted `:ro` is refused, as it is for the C
 kernel.
 
+QEMU boots these images too (`jerboad --hypervisor qemu --jerboa-kernel
+PATH`, on macOS and on Linux): the daemon answers the kernel's control
+channel itself, with the same environment, network, volumes, stop and exit
+status as on Spark.
+
 Not yet supported for these images, and refused with that reason:
-snapshots, Firecracker and QEMU on Linux. An older daemon that does not
+snapshots, and Firecracker on Linux, which has no device for the control
+channel. An older daemon that does not
 know `--kernel` builds for the C kernel; the CLI notices and says to update
 `jerboad`.
 

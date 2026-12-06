@@ -2,7 +2,6 @@ package vm
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -78,20 +77,7 @@ func TestSparkRefusesTheRustKernelWithAReason(t *testing.T) {
 	gone := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(filepath.Join(t.TempDir(), "missing")))
 	require.ErrorContains(t, gone.ValidateImageKernel(imageKernelJerboa), "not at")
 
-	require.ErrorContains(t, NewQEMUManager("qemu").ValidateImageKernel(imageKernelJerboa), "runs only on Spark")
-}
-
-// arm64ELFHeader is the header of an ARM64 executable: what the daemon
-// checks of a boot kernel before it starts a VM.
-func arm64ELFHeader() []byte {
-	h := make([]byte, 64)
-	copy(h, "\x7fELF")
-	h[4], h[5], h[6] = 2, 1, 1                 // 64-bit, little-endian, version 1
-	binary.LittleEndian.PutUint16(h[16:], 2)   // executable
-	binary.LittleEndian.PutUint16(h[18:], 183) // EM_AARCH64
-	binary.LittleEndian.PutUint32(h[20:], 1)
-	binary.LittleEndian.PutUint16(h[52:], 64) // header size
-	return h
+	require.ErrorContains(t, NewQEMUManager("qemu").ValidateImageKernel(imageKernelJerboa), "--jerboa-kernel")
 }
 
 // A VM of the Rust kernel takes volumes: the daemon has readied them as

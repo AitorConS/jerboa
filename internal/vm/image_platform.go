@@ -57,18 +57,23 @@ const imageKernelJerboa = "jerboa"
 
 // errKernelNeedsSpark says why an image for the Rust kernel does not run
 // here: the kernel takes its network, environment and mounts only on the
-// control channel, which QEMU and Firecracker do not offer.
+// control channel, which Firecracker does not offer.
 func errKernelNeedsSpark(vmm string) error {
-	return fmt.Errorf("the image is for the jerboa kernel, which runs only on Spark; this daemon runs VMs on %s", vmm)
+	return fmt.Errorf("the image is for the jerboa kernel, which runs on Spark and QEMU; this daemon runs VMs on %s: start jerboad with --hypervisor qemu --jerboa-kernel PATH", vmm)
 }
 
-// ValidateImageKernel accepts the C kernel's images only: the Rust kernel
-// needs the control channel.
+// ValidateImageKernel accepts the C kernel's images, and the Rust kernel's
+// when the daemon was given that kernel: the daemon answers its control
+// channel.
 func (m *QEMUManager) ValidateImageKernel(kernel string) error {
-	if kernel == "" {
+	switch kernel {
+	case "":
 		return nil
+	case imageKernelJerboa:
+		return m.validateJerboaKernel()
+	default:
+		return fmt.Errorf("the image is for an unknown kernel %q; update jerboa", kernel)
 	}
-	return errKernelNeedsSpark("QEMU")
 }
 
 // ValidateImageLayout rejects image layouts QEMU cannot boot. A standard image
