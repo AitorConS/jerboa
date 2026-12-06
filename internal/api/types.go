@@ -412,6 +412,9 @@ type ImageManifestResult struct {
 	Layout       string          `json:"layout,omitempty"`
 	// Kernel is the kernel the image is for: "" for the C kernel.
 	Kernel string `json:"kernel,omitempty"`
+	// Warnings are what the build has to tell whoever asked for it; they
+	// do not stop it. Not stored with the image.
+	Warnings []string `json:"warnings,omitempty"`
 	// Recipe is the digest of the recipe the image was built from; empty for
 	// images built without one, which cannot be pushed.
 	Recipe string `json:"recipe,omitempty"`

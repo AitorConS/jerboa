@@ -101,6 +101,11 @@ the field keep booting the C kernel. Spark must offer the `v1` profile
 network and mounts. `jerboa stop` delivers `SIGTERM` to the program, which the
 kernel then shuts down cleanly.
 
+The build warns of the system calls the program makes that the kernel does
+not have (`warning: /program makes system calls this kernel does not have
+...`); `burrow syscalls PROGRAM` lists every call it finds. A program may
+never reach a call it links, so the image is built all the same.
+
 Not yet supported for these images, and refused with that reason: volumes
 (`-v`), snapshots, Firecracker and QEMU on Linux. An older daemon that does not
 know `--kernel` builds for the C kernel; the CLI notices and says to update

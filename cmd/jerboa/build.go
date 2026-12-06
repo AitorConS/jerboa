@@ -424,6 +424,9 @@ project markers (go.mod, package.json, etc.).`,
 			elapsed := time.Since(buildStart)
 			sizeStr := formatSize(res.DiskSize)
 			sp.Done(fmt.Sprintf("%s:%s  ·  %s  ·  built in %s", res.Name, res.Tag, sizeStr, formatDuration(elapsed)))
+			for _, w := range res.Warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+			}
 
 			// With --size-report=json, stdout carries only the JSON report.
 			summaryOut := cmd.OutOrStdout()

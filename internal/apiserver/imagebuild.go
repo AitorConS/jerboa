@@ -465,6 +465,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q (want jerboa, or none for the C kernel)", p.Kernel)})
 		return
 	}
+	var warnings []string
 	m, err := builder.Build(ctx, image.BuildConfig{
 		Toolset:  toolset,
 		Name:     p.Name,
@@ -487,6 +488,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		Layout:      p.Layout,
 		Created:     created,
 		Output:      io.Discard,
+		Warn:        func(w string) { warnings = append(warnings, w) },
 	})
 	if err != nil {
 		drain(stream)
@@ -509,7 +511,9 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	drain(stream)
 
 	resp := api.Response{JSONRPC: "2.0", ID: reqID}
-	raw, mErr := json.Marshal(imageManifestResult(m))
+	result := imageManifestResult(m)
+	result.Warnings = warnings
+	raw, mErr := json.Marshal(result)
 	if mErr != nil {
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "marshal result: " + mErr.Error()})
 		return

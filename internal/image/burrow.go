@@ -173,10 +173,50 @@ func buildBurrow(ctx context.Context, cfg BuildConfig, img string, minDisk int64
 	if out == nil {
 		out = os.Stderr
 	}
-	cmd.Stdout = out
-	cmd.Stderr = out
-	if err := cmd.Run(); err != nil {
+	said := &boundedBuffer{max: burrowSaidMax}
+	// One writer for both: exec then copies them in one goroutine, and the
+	// buffer is never written from two at once.
+	both := io.MultiWriter(out, said)
+	cmd.Stdout = both
+	cmd.Stderr = both
+	err = cmd.Run()
+	// burrow says what went wrong, and what it warns of, in lines that
+	// start with its name.
+	var told []string
+	for _, line := range strings.Split(said.String(), "\n") {
+		if rest, ok := strings.CutPrefix(line, "burrow: "); ok {
+			told = append(told, rest)
+		}
+	}
+	if err != nil {
+		if len(told) > 0 {
+			return fmt.Errorf("burrow mkfs: %s: %w", strings.Join(told, "; "), err)
+		}
 		return fmt.Errorf("burrow mkfs: %w", err)
+	}
+	if cfg.Warn != nil {
+		for _, w := range told {
+			cfg.Warn(w)
+		}
 	}
 	return nil
 }
+
+// burrowSaidMax bounds what is kept of burrow's output: its errors and
+// warnings are a few lines.
+const burrowSaidMax = 64 << 10
+
+// boundedBuffer keeps the first max bytes written to it and drops the rest.
+type boundedBuffer struct {
+	buf strings.Builder
+	max int
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.buf.Len(); room > 0 {
+		b.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string { return b.buf.String() }

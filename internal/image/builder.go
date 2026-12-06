@@ -86,6 +86,10 @@ type BuildConfig struct {
 	Layout string
 	// Output is where mkfs subprocess output is written. Nil defaults to os.Stderr.
 	Output io.Writer
+	// Warn, when set, is told each warning the build has for whoever asked
+	// for it: for an image for the jerboa kernel, the system calls the
+	// program makes that the kernel does not have.
+	Warn func(string)
 	// UUID is the root filesystem UUID (32 hex digits) written to the manifest
 	// for mkfs. Build fills it from the image contents (see ContentUUID), so
 	// identical inputs produce a byte-identical disk.

@@ -14,12 +14,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// okBurrow stands in for the burrow tool: it writes the image mkfs names.
+// burrowWarning is what okBurrow warns of, as burrow does.
+const burrowWarning = "/program makes system calls this kernel does not have (aarch64): mknodat (33)."
+
+// okBurrow stands in for the burrow tool: it writes the image mkfs names
+// and warns of a system call.
 func okBurrow(ctx context.Context, args ...string) *exec.Cmd {
 	if len(args) < 2 || args[0] != "mkfs" || os.WriteFile(args[1], []byte("burrow image"), 0o600) != nil {
 		return exec.CommandContext(ctx, "false")
 	}
-	return exec.CommandContext(ctx, "true")
+	return exec.CommandContext(ctx, "sh", "-c", `echo "burrow: $0" >&2`, burrowWarning)
 }
 
 // buildFor sends one Image.Build of a small program for kernel and returns
@@ -48,6 +52,7 @@ func TestKernel_BuildForTheRustKernel(t *testing.T) {
 	var res api.ImageManifestResult
 	require.NoError(t, json.Unmarshal(resp.Result, &res))
 	require.Equal(t, image.KernelJerboa, res.Kernel, "the client is told which kernel the image is for")
+	require.Equal(t, []string{burrowWarning}, res.Warnings, "and what the build warns of")
 
 	m, _, err := e.imgs.Get("demo:v1")
 	require.NoError(t, err)

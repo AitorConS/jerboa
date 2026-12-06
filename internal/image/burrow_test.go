@@ -3,6 +3,7 @@ package image
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,39 @@ type fakeBurrow struct {
 	tree  map[string]os.FileMode
 	bytes map[string]string
 	fail  bool
+	// say is what the tool prints, as burrow prints its errors and warnings.
+	say string
+}
+
+// TestBurrowHelper is the fake tool's process when the test binary runs as
+// one: it prints JERBOA_TEST_BURROW_SAY and exits with
+// JERBOA_TEST_BURROW_EXIT.
+func TestBurrowHelper(t *testing.T) {
+	say, ok := os.LookupEnv("JERBOA_TEST_BURROW_SAY")
+	if !ok {
+		return
+	}
+	// Both streams, as burrow writes them: its result to standard output
+	// and its errors and warnings to standard error.
+	for i := 0; i < 64; i++ {
+		_, _ = os.Stdout.WriteString("img: 70 MiB, 2 files\n")
+	}
+	_, _ = os.Stderr.WriteString(say)
+	if os.Getenv("JERBOA_TEST_BURROW_EXIT") != "0" {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// saying is a command that prints say and succeeds or fails.
+func saying(say string, fail bool) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBurrowHelper$")
+	exit := "0"
+	if fail {
+		exit = "1"
+	}
+	cmd.Env = append(os.Environ(), "JERBOA_TEST_BURROW_SAY="+say, "JERBOA_TEST_BURROW_EXIT="+exit)
+	return cmd
 }
 
 func (f *fakeBurrow) run(t *testing.T) BurrowFunc {
@@ -49,6 +83,12 @@ func (f *fakeBurrow) run(t *testing.T) BurrowFunc {
 			}
 			return nil
 		}))
+		if f.say != "" {
+			if !f.fail {
+				require.NoError(t, os.WriteFile(args[1], []byte("burrow image"), 0o644))
+			}
+			return saying(f.say, f.fail)
+		}
 		if f.fail {
 			return failureCmd()
 		}
@@ -139,6 +179,36 @@ func TestBuild_ForTheRustKernelFails(t *testing.T) {
 	require.Error(t, err)
 	_, err = os.Stat(f.from)
 	require.True(t, os.IsNotExist(err))
+}
+
+// What burrow warns of reaches whoever asked for the build, and what it
+// says when it fails is the error.
+func TestBuild_ForTheRustKernelTellsWhatBurrowSaid(t *testing.T) {
+	f := &fakeBurrow{say: "img: 70 MiB\nburrow: /program makes system calls this kernel does not have (aarch64): mknodat (33). Where ...\n"}
+	cfg := burrowConfig(t, f)
+	var warned []string
+	cfg.Warn = func(w string) { warned = append(warned, w) }
+	cfg.Output = io.Discard
+	_, err := NewBuilder(makeStore(t)).Build(context.Background(), cfg)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/program makes system calls this kernel does not have (aarch64): mknodat (33). Where ..."}, warned)
+
+	f = &fakeBurrow{say: "burrow: /program: the program may not be executed (mode 644)\n", fail: true}
+	cfg = burrowConfig(t, f)
+	cfg.Output = io.Discard
+	_, err = NewBuilder(makeStore(t)).Build(context.Background(), cfg)
+	require.ErrorContains(t, err, "burrow mkfs: /program: the program may not be executed (mode 644)")
+}
+
+func TestBoundedBufferKeepsTheStart(t *testing.T) {
+	b := &boundedBuffer{max: 4}
+	n, err := b.Write([]byte("abc"))
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	n, err = b.Write([]byte("defg"))
+	require.NoError(t, err)
+	require.Equal(t, 4, n, "what is dropped is still taken, so the tool is not stopped")
+	require.Equal(t, "abcd", b.String())
 }
 
 func TestBuild_ForTheRustKernelRefused(t *testing.T) {

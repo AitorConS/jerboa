@@ -36,6 +36,14 @@ Which versions exist, and where:
   C kernel. Volumes, snapshots and Linux hypervisors refuse these images with
   a reason for now. Older daemons do not read schema version 2.
 
+- **`jerboa build --kernel jerboa` warns of the system calls the program
+  makes that the new kernel does not have.** `burrow` reads them from the
+  program's code (including Go's, stripped or not), and the CLI prints
+  them as `warning:` lines; the image is built all the same. Calls the
+  kernel lacks by design (those Go's `os/exec` links) or that programs do
+  without are not warned of. A failure of `burrow` now says why instead
+  of only its exit status.
+
 ## [0.64.0] - 2026-12-04
 
 Kernel toolset 0.2.6.
