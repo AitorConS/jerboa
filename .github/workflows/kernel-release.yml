@@ -11,6 +11,7 @@ on:
     paths:
       - 'kernel/**'
       - '.github/workflows/kernel-release.yml'
+      - 'scripts/rust-kernel.sh'
   workflow_dispatch:
 
 permissions:
@@ -93,3 +94,26 @@ jobs:
         with:
           name: kernel-artifacts
           path: dist/
+
+  rust-kernel:
+    # The Rust kernel is not built here: AitorConS/jerboa-kernel builds,
+    # tests and releases it. This checks that the release
+    # kernel/rust-kernel.lock pins exists, that every asset Jerboa takes
+    # from it has the pinned digest, and that each was built by that
+    # repository's release workflow.
+    name: Pinned Rust kernel release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch and verify every pinned asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t assets < <(awk '$1 == "asset" { print $2 }' kernel/rust-kernel.lock)
+          scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel" "${assets[@]}"
+          readelf -h "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" | grep -q 'Machine:.*X86-64'
+          readelf -n "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" | grep -qi 'Xen'
+          readelf -h "$RUNNER_TEMP/rust-kernel/jkernel-aarch64.boot" | grep -q 'Machine:.*AArch64'

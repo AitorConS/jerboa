@@ -322,6 +322,72 @@ jobs:
         skip-dirs: examples
         version: v0.75.0
     if: inputs.suite != 'kernel'
+  rust-kernel:
+    # The pinned Rust kernel (kernel/rust-kernel.lock) under the daemon of
+    # main, on both architectures: x86_64 with KVM, ARM64 on GitHub's ARM64
+    # runner (emulated there: it has no KVM). Ten runs each.
+    name: Rust kernel (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    if: inputs.suite != 'kernel'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: x86_64, QEMU, KVM
+          runner: ubuntu-24.04
+          hypervisor: qemu
+          arch: x86_64
+        - name: x86_64, Firecracker, KVM
+          runner: ubuntu-24.04
+          hypervisor: firecracker
+          arch: x86_64
+        - name: aarch64, QEMU
+          runner: ubuntu-24.04-arm
+          hypervisor: qemu
+          arch: aarch64
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.4
+        cache: true
+    - name: KVM, QEMU and nftables
+      run: |
+        if [ -e /dev/kvm ]; then
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+        fi
+        sudo apt-get update -q || true
+        sudo apt-get install -y -q qemu-system-x86 qemu-system-arm nftables
+    - name: Firecracker
+      if: matrix.hypervisor == 'firecracker'
+      run: scripts/rust-kernel-firecracker.sh "$RUNNER_TEMP/fc"
+    - name: The pinned Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+    - name: Daemon, CLI and the test app
+      run: |
+        make build BUILD_DIR="$RUNNER_TEMP/bin"
+        goarch=amd64; [ "${{ matrix.arch }}" = aarch64 ] && goarch=arm64
+        CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath -o "$RUNNER_TEMP/testapp" ./cmd/jerboa-bench/testapp
+    - name: An image of the Rust kernel built, run ten times, stopped and removed
+      run: |
+        fc=()
+        if [ "${{ matrix.hypervisor }}" = firecracker ]; then fc=(--fc-bin "$RUNNER_TEMP/fc/firecracker"); fi
+        sudo -n env "PATH=$PATH" scripts/rust-kernel-e2e.sh --hypervisor ${{ matrix.hypervisor }} --runs 10 \
+          --kernel "$RUNNER_TEMP/rust-kernel/jkernel-${{ matrix.arch }}.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
+          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e" "${fc[@]}"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: failure()
+      with:
+        name: rust-kernel-${{ matrix.hypervisor }}-${{ matrix.arch }}-logs
+        path: ${{ runner.temp }}/rk-e2e/*.log
+        retention-days: 14
   report:
     name: Nightly report
     runs-on: ubuntu-latest
@@ -335,6 +401,7 @@ jobs:
     - image-benchmarks
     - fuzz-extended
     - security-scan
+    - rust-kernel
     steps:
     - name: Write job results
       run: |-

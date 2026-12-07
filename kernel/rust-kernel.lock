@@ -1,0 +1,16 @@
+# The Rust kernel this version of Jerboa runs, from the releases of
+# AitorConS/jerboa-kernel (contract: docs/RELEASES.md there). Every asset
+# Jerboa takes is pinned by its SHA-256; scripts/rust-kernel.sh refuses
+# any other bytes. To move to a new release, copy the digests from its
+# release.json after checking its attestation, and run the CI.
+repo=AitorConS/jerboa-kernel
+version=0.1.0
+commit=870cbde955b6aa2fbabaa5b8245ab9b6c0d2b260
+asset burrow-0.1.0-darwin-aarch64 95ecd769d478bed22741b6e367e350c25d4dc788778e186614585c04b4b61705
+asset burrow-0.1.0-linux-aarch64 b08449c8115370c2cb0cd76e4f031ed2dcdc682a3cf5a5e6742154dfbc6dce32
+asset burrow-0.1.0-linux-x86_64 229b135689f1c16180a71e86a7624529d35e571527e27796c81831654441c72e
+asset burrow-0.1.0-windows-x86_64.exe 8193f560b562da2af0f2c0719c76b7380ae438331d069fb7a08b531fcc7b885d
+asset jerboa-kernel-0.1.0-aarch64.boot 05a4281d388ef014885ed09daca16e87a087f1725300aaf1a6a547698003326c
+asset jerboa-kernel-0.1.0-programs-aarch64.tar.gz 77a6003020ec1cbb179bb07672901d6d8669b5d9c645c971f765074375b0ca56
+asset jerboa-kernel-0.1.0-programs-x86_64.tar.gz 18e523d01cd0445935f5cb17fe3420582e36cdbcc94a8daf16a40b8f26fcd2aa
+asset jerboa-kernel-0.1.0-x86_64.boot e0c352eb6bfc4ca71b0ff5b419af912caad25b9f7c02f3b93aa078ea98c31aa0
