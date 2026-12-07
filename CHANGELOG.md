@@ -56,6 +56,15 @@ Which versions exist, and where:
   Firecracker are unchanged. ARM64 Linux hosts still refuse these images on
   Firecracker: use QEMU there.
 
+- **A pinned release of the Rust kernel.** `kernel/rust-kernel.lock` names
+  the release of `AitorConS/jerboa-kernel` this version runs (0.1.0) and the
+  SHA-256 of every file taken from it; `scripts/rust-kernel.sh DIR` fetches
+  the kernels and `burrow`, refuses any other bytes and, with `gh` and a
+  token, checks that the kernel repository's release workflow built them.
+  CI boots that kernel under `jerboad` on QEMU and Firecracker on every
+  change, and on ARM64 every night. The C kernel and its build are
+  unchanged.
+
 - **VMs of the Rust kernel use the jumbo frames of Jerboa's networks.** On
   QEMU and Firecracker the daemon now tells the kernel the network's MTU,
   9000, as the C kernel is told, instead of 1500; on Spark the kernel takes

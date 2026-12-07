@@ -96,7 +96,10 @@ with `--kernel jerboa`, and the daemon needs the kernel and the `burrow` tool:
 
 Give the daemon `jkernel.boot`, which the kernel's `cargo xtask build` writes
 beside `jkernel`: the same kernel without its debug sections, 1.5 MB instead
-of 25. Spark keeps the kernel file in memory while the machine runs, so
+of 25. The kernel this version of Jerboa is tested with is the release that
+`kernel/rust-kernel.lock` pins; `scripts/rust-kernel.sh DIR` downloads it and
+`burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
+`DIR/jkernel-aarch64.boot` and `DIR/burrow` to pass to the daemon. Spark keeps the kernel file in memory while the machine runs, so
 `jkernel` costs each machine about 24 MB more on the host.
 
 The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
