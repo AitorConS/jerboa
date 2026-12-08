@@ -24,7 +24,7 @@ github.com/cespare/xxhash/v2 v2.3.0
 github.com/cloudflare/circl v1.6.3
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/containers/gvisor-tap-vsock v0.9.0
-    Apache-2.0; jerboad darwin/arm64
+    Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/coreos/go-oidc/v3 v3.21.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/cyberphone/json-canonicalization v0.0.0-20241213102144-19d51d7fe467
@@ -82,13 +82,13 @@ github.com/go-openapi/validate v1.0.1
 github.com/go-viper/mapstructure/v2 v2.5.0
     MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/google/btree v1.1.3
-    Apache-2.0; jerboad darwin/arm64
+    Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/google/certificate-transparency-go v1.4.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/google/go-containerregistry v0.22.1
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/google/gopacket v1.1.19
-    BSD-3-Clause; jerboad darwin/arm64
+    BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/google/uuid v1.6.0
     BSD-3-Clause; all builds
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0
@@ -148,7 +148,7 @@ github.com/sigstore/sigstore-go v1.4.1
 github.com/sigstore/timestamp-authority/v2 v2.2.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 github.com/sirupsen/logrus v1.10.2
-    MIT; jerboad darwin/arm64
+    MIT; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 github.com/spf13/cobra v1.10.2
     Apache-2.0; all builds
 github.com/spf13/pflag v1.1.0
@@ -186,7 +186,7 @@ go.yaml.in/yaml/v3 v3.0.5
 golang.org/x/crypto v0.59.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e
-    BSD-3-Clause; jerboad darwin/arm64
+    BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 golang.org/x/mod v0.43.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 golang.org/x/net v0.63.0
@@ -202,7 +202,7 @@ golang.org/x/term v0.48.0
 golang.org/x/text v0.44.0
     BSD-3-Clause; all builds
 golang.org/x/time v0.16.0
-    BSD-3-Clause; jerboad darwin/arm64
+    BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e
     Apache-2.0; all builds
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b
@@ -214,7 +214,7 @@ google.golang.org/protobuf v1.36.12
 gopkg.in/yaml.v3 v3.0.1
     Apache-2.0 AND MIT; all builds
 gvisor.dev/gvisor v0.0.0-20260413194555-9680d69bf798
-    Apache-2.0 AND MIT AND BSD-3-Clause; jerboad darwin/arm64
+    Apache-2.0 AND MIT AND BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64
 k8s.io/klog/v2 v2.140.0
     Apache-2.0; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 modernc.org/libc v1.80.1

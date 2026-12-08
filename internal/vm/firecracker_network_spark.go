@@ -61,7 +61,7 @@ func (m *FirecrackerManager) sharedPolicy() (fcHostPolicy, error) {
 		d := json.NewDecoder(bytes.NewReader(m.fcSecurity))
 		d.DisallowUnknownFields()
 		if err := d.Decode(&p); err != nil {
-			return p, err
+			return p, fmt.Errorf("decode Spark security policy: %w", err)
 		}
 	}
 	if p.Version != 1 || (p.Mode != "" && p.Mode != "hardened") {
@@ -104,7 +104,7 @@ func (m *FirecrackerManager) prepareFCHost(v *VM) (func(), error) {
 	m.nativeMu.Lock()
 	m.nativeEgress = func(_, address string, port uint16, udp bool) bool { return p.permits(address, port, udp) }
 	m.nativeMu.Unlock()
-	return m.nativeNetworkHost.prepareHostVM(v)
+	return m.prepareHostVM(v)
 }
 
 func WithFCGuestDNS(fn func([]byte, string) ([]byte, error)) FCOption {
@@ -119,7 +119,7 @@ func (m *FirecrackerManager) GuestDNSUpstream() (string, error) {
 	if len(m.fcSecurity) > 0 {
 		p = fcHostPolicy{Version: 1}
 		if err := json.Unmarshal(m.fcSecurity, &p); err != nil {
-			return "", err
+			return "", fmt.Errorf("decode Spark security policy: %w", err)
 		}
 	}
 	if p.DNS == nil {

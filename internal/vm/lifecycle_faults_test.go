@@ -323,8 +323,9 @@ func TestFaults_StopOrKillOfAVMAlreadyStopping(t *testing.T) {
 			require.NoError(t, mgr.Start(context.Background(), v.ID))
 			waitReady(t, v)
 			// What an earlier stop leaves behind once it has released its claim.
-			_, err = mgr.beginStopping(v)
+			progress, err := mgr.beginStopping(v)
 			require.NoError(t, err)
+			require.Equal(t, stopStarted, progress)
 
 			if op == "stop" {
 				err = mgr.Stop(context.Background(), v.ID)
@@ -338,6 +339,25 @@ func TestFaults_StopOrKillOfAVMAlreadyStopping(t *testing.T) {
 			require.NoError(t, mgr.Remove(context.Background(), v.ID))
 		})
 	}
+}
+
+// A stop or kill can find the VM stopped by the time it moves it to
+// stopping: the monitor saw the exit after the caller last read the state.
+// That is the end the caller wanted, not an invalid transition.
+func TestFaults_BeginStoppingAVMThatHasJustStopped(t *testing.T) {
+	mgr := newFakeSparkManager(t, fakeVMM("ignore-term"))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(context.Background(), v.ID))
+	waitReady(t, v)
+	require.NoError(t, mgr.Kill(context.Background(), v.ID))
+	waitDone(t, v)
+
+	progress, err := mgr.beginStopping(v)
+	require.NoError(t, err)
+	assert.Equal(t, stopDone, progress)
+	assert.Equal(t, StateStopped, v.GetState())
+	require.NoError(t, mgr.Remove(context.Background(), v.ID))
 }
 
 func TestFaults_HypervisorThatIgnoresStopIsKilled(t *testing.T) {

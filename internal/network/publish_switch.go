@@ -54,14 +54,14 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 	}
 	ip, port, err := net.SplitHostPort(remote)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse published guest address %q: %w", remote, err)
 	}
 	p := &nativePublication{pool: n.egress, source: ip, tag: key}
 	switch proto {
 	case "tcp":
 		listener, err := net.Listen("tcp4", local)
 		if err != nil {
-			return err
+			return fmt.Errorf("listen on published tcp address %s: %w", local, err)
 		}
 		p.listener = listener
 		go func() {
@@ -96,17 +96,17 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 	case "udp":
 		addr, err := net.ResolveUDPAddr("udp4", local)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve published udp address %s: %w", local, err)
 		}
 		listener, err := net.ListenUDP("udp4", addr)
 		if err != nil {
-			return err
+			return fmt.Errorf("listen on published udp address %s: %w", local, err)
 		}
 		p.listener = listener
 		guestPort, err := strconv.ParseUint(port, 10, 16)
 		if err != nil {
 			listener.Close()
-			return err
+			return fmt.Errorf("parse published guest port %q: %w", port, err)
 		}
 		var mu sync.Mutex
 		clients := map[string]net.Conn{}
@@ -143,7 +143,8 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 						defer func() { mu.Lock(); delete(clients, src.String()); mu.Unlock() }()
 						reply := make([]byte, 65536)
 						for {
-							c.SetReadDeadline(time.Now().Add(30 * time.Second))
+							// A failed deadline surfaces as an error from the read that follows.
+							_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 							size, err := c.Read(reply)
 							if err != nil {
 								return
@@ -154,7 +155,8 @@ func (n *NativeNetwork) exposeOwned(proto, local, remote string) error {
 						}
 					}(guest, src)
 				}
-				guest.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				// Best effort, like the datagram write it bounds.
+				_ = guest.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				_, _ = guest.Write(b[:size])
 			}
 		}()

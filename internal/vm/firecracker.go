@@ -351,9 +351,12 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	if v.GetState() == StateStopped {
 		return nil
 	}
-	alreadyStopping, err := m.beginStopping(v)
+	progress, err := m.beginStopping(v)
 	if err != nil {
 		return fmt.Errorf(vmmName+" stop %s: %w", id, err)
+	}
+	if progress == stopDone {
+		return nil
 	}
 
 	v.mu.RLock()
@@ -362,7 +365,7 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	if proc == nil {
 		return nil
 	}
-	if alreadyStopping {
+	if progress == stopUnderway {
 		// An earlier stop or kill already asked the VMM to exit: wait for
 		// that exit, within the same grace, instead of asking again.
 		select {
@@ -416,8 +419,12 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	if v.GetState() == StateStopped {
 		return nil
 	}
-	if _, err := m.beginStopping(v); err != nil {
+	progress, err := m.beginStopping(v)
+	if err != nil {
 		return fmt.Errorf(vmmName+" kill %s: %w", id, err)
+	}
+	if progress == stopDone {
+		return nil
 	}
 
 	v.mu.RLock()
@@ -431,22 +438,39 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	return nil
 }
 
+// stopProgress is what beginStopping found.
+type stopProgress int
+
+const (
+	// stopStarted: v was running and is stopping now; the caller stops it.
+	stopStarted stopProgress = iota
+	// stopUnderway: an earlier stop or kill is stopping v already.
+	stopUnderway
+	// stopDone: v stopped before the caller got to it.
+	stopDone
+)
+
 // beginStopping moves v to stopping for a stop or kill holding its claim.
 // Stop and Kill release the claim once the VMM has been asked to exit, but
 // v stays stopping until the monitor sees that exit; a stop or kill that
-// claims v in between finds it stopping already, and reports so instead of
-// failing on the transition.
-func (m *FirecrackerManager) beginStopping(v *VM) (alreadyStopping bool, err error) {
+// claims v in between finds it stopping already, and the monitor may also
+// mark it stopped after the caller last looked. Both are reported instead
+// of failing on the transition: a state that has moved past running only
+// moves on to stopped while the caller holds the claim.
+func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
 	if err := v.transition(StateStopping); err != nil {
-		if v.GetState() == StateStopping {
-			return true, nil
+		switch v.GetState() {
+		case StateStopping:
+			return stopUnderway, nil
+		case StateStopped:
+			return stopDone, nil
 		}
-		return false, err
+		return stopStarted, err
 	}
 	_ = m.store.Save(v)
 	m.hchecker.Stop(v.ID)
 	v.SetExplicitStop()
-	return false, nil
+	return stopStarted, nil
 }
 
 // Signal sends sig to the VM. SIGKILL kills the host process immediately;
