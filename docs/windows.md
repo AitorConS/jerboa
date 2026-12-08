@@ -79,6 +79,16 @@ It checks the files against `SHA256SUMS`, copies them to
 `%LOCALAPPDATA%\Programs\Jerboa` and adds that directory to your `PATH`.
 The daemon finds Spark, burrow and the kernel beside itself.
 
+The zip is a preview and is not signed: it is not part of the signed
+release. `SHA256SUMS` travels inside it, so on its own it only catches a
+damaged copy. `package.sh` prints the SHA-256 of `SHA256SUMS`; whoever
+built the zip gives you that digest through a channel you trust, and you
+pass it to the installer, which then refuses files that do not match:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\jerboa\install.ps1 -SumsSha256 <digest>
+```
+
 ## Use
 
 ```powershell

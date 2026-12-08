@@ -7,8 +7,16 @@ the Windows Hypervisor Platform, which this script checks and explains.
 
 .PARAMETER Source
 The unpacked distribution (default: the directory of this script).
+
+.PARAMETER SumsSha256
+The SHA-256 of the distribution's SHA256SUMS, as package.sh printed it for
+whoever built the zip. SHA256SUMS travels inside the zip, so on its own it
+only catches a damaged copy: anyone who can change the zip can change it
+too. Given this digest from a source you trust, the files are checked
+against sums that you trust. The zip is not signed and is not part of the
+signed release.
 #>
-param([string]$Source = $PSScriptRoot)
+param([string]$Source = $PSScriptRoot, [string]$SumsSha256 = '')
 $ErrorActionPreference = 'Stop'
 
 $files = 'jerboa.exe', 'jerboad.exe', 'spark.exe', 'burrow.exe', 'jkernel'
@@ -16,12 +24,23 @@ foreach ($f in $files) {
     if (-not (Test-Path (Join-Path $Source $f))) { throw "missing $f in $Source" }
 }
 $sums = Join-Path $Source 'SHA256SUMS'
-if (Test-Path $sums) {
-    foreach ($line in Get-Content $sums) {
-        $want, $name = $line -split '\s+\*?', 2
-        $got = (Get-FileHash -Algorithm SHA256 (Join-Path $Source $name)).Hash.ToLower()
-        if ($got -ne $want.ToLower()) { throw "$name does not match SHA256SUMS" }
-    }
+if (-not (Test-Path $sums)) { throw "missing SHA256SUMS in ${Source}: this is not a complete distribution" }
+if ($SumsSha256) {
+    $got = (Get-FileHash -Algorithm SHA256 $sums).Hash.ToLower()
+    if ($got -ne $SumsSha256.Trim().ToLower()) { throw "SHA256SUMS does not match the digest given with -SumsSha256" }
+} else {
+    Write-Warning 'No -SumsSha256 given: the files are checked against the SHA256SUMS inside the zip, which catches a damaged copy but not a changed one.'
+}
+# Only the files installed are looked up, by their exact names: no path is
+# ever built from what SHA256SUMS says.
+$want = @{}
+foreach ($line in Get-Content $sums) {
+    if ($line -match '^([0-9a-fA-F]{64}) [ *]?(\S+)$') { $want[$Matches[2]] = $Matches[1].ToLower() }
+}
+foreach ($f in $files) {
+    if (-not $want.ContainsKey($f)) { throw "SHA256SUMS has no sum for $f" }
+    $got = (Get-FileHash -Algorithm SHA256 (Join-Path $Source $f)).Hash.ToLower()
+    if ($got -ne $want[$f]) { throw "$f does not match SHA256SUMS" }
 }
 
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Jerboa'

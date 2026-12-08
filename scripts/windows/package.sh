@@ -39,4 +39,8 @@ cp "$root/scripts/windows/install.ps1" "$dir/install.ps1"
   shasum -a 256 jerboa.exe jerboad.exe spark.exe burrow.exe jkernel install.ps1 > SHA256SUMS)
 rm -f "$out"
 (cd "$stage" && zip -qr - jerboa) > "$out"
+sums_sha256=$( (sha256sum "$dir/SHA256SUMS" 2>/dev/null || shasum -a 256 "$dir/SHA256SUMS") | cut -d' ' -f1)
 echo "$out: jerboa $version for windows/amd64"
+# The zip is not signed: whoever installs it checks it with this digest,
+# passed to them by a channel they trust (install.ps1 -SumsSha256).
+echo "SHA256SUMS sha256: $sums_sha256"
