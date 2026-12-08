@@ -40,7 +40,7 @@ func defaultApplyLimits(v *VM, pid int) error {
 		v.AddWarning(fmt.Sprintf("macOS maps CPU weight %d to nice %d; scheduler priority is not a proportional cgroup guarantee", v.Cfg.CPUShares, nice))
 	}
 	if v.Cfg.MemoryMax > 0 {
-		initial, err := readDarwinUsage(pid)
+		initial, err := readHostUsage(pid)
 		if err != nil {
 			return fmt.Errorf("native memory watchdog unavailable: %w", err)
 		}
@@ -57,7 +57,7 @@ func defaultApplyLimits(v *VM, pid int) error {
 				case <-cg.done:
 					return
 				case <-ticker.C:
-					u, err := readDarwinUsage(pid)
+					u, err := readHostUsage(pid)
 					if err != nil || u.start != initial.start {
 						return
 					}

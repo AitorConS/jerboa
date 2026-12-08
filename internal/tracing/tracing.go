@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 // Package tracing provides OpenTelemetry tracing for the unikernel engine daemon.
 package tracing

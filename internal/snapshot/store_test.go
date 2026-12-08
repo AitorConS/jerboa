@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,7 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestOpenCreatesPrivateLayout(t *testing.T) {
+	skipWithoutModeBits(t)
 	s := openStore(t, Limits{})
 	for _, dir := range []string{s.Root(), filepath.Join(s.Root(), stagingDir), filepath.Join(s.Root(), operationsDir)} {
 		info, err := os.Stat(dir)
@@ -82,7 +84,7 @@ func TestOpenCreatesPrivateLayout(t *testing.T) {
 func TestOpenRejectsSymlinkRoot(t *testing.T) {
 	base := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(base, "real"), 0o700))
-	require.NoError(t, os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "link")))
+	symlinkOrSkip(t, filepath.Join(base, "real"), filepath.Join(base, "link"))
 	_, err := Open(filepath.Join(base, "link"), Limits{})
 	require.ErrorIs(t, err, ErrIntegrity)
 }
@@ -102,7 +104,9 @@ func TestPublishVerifyListRemove(t *testing.T) {
 
 	sidecar, err := os.Stat(filepath.Join(s.Root(), "snap1", SidecarName))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), sidecar.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), sidecar.Mode().Perm())
+	}
 
 	list, err := s.List()
 	require.NoError(t, err)
@@ -173,7 +177,7 @@ func TestVerifyRejectsTampering(t *testing.T) {
 			target := filepath.Join(dir, "..", "outside")
 			require.NoError(t, os.WriteFile(target, make([]byte, 512), 0o600))
 			require.NoError(t, os.Remove(filepath.Join(artifact, "disk-0.bin")))
-			require.NoError(t, os.Symlink(target, filepath.Join(artifact, "disk-0.bin")))
+			symlinkOrSkip(t, target, filepath.Join(artifact, "disk-0.bin"))
 		},
 		"hard link": func(t *testing.T, dir, artifact string) {
 			require.NoError(t, os.Link(filepath.Join(artifact, "ram.bin"), filepath.Join(dir, "..", "alias")))
@@ -182,9 +186,11 @@ func TestVerifyRejectsTampering(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(artifact, "extra"), nil, 0o600))
 		},
 		"group readable dir": func(t *testing.T, dir, _ string) {
+			skipWithoutModeBits(t)
 			require.NoError(t, os.Chmod(dir, 0o750))
 		},
 		"world readable component": func(t *testing.T, _, artifact string) {
+			skipWithoutModeBits(t)
 			require.NoError(t, os.Chmod(filepath.Join(artifact, "ram.bin"), 0o644))
 		},
 		"sidecar unknown field": func(t *testing.T, dir, _ string) {
@@ -197,7 +203,7 @@ func TestVerifyRejectsTampering(t *testing.T) {
 		"sidecar symlink": func(t *testing.T, dir, _ string) {
 			path := filepath.Join(dir, SidecarName)
 			require.NoError(t, os.Rename(path, filepath.Join(dir, "..", "sidecar")))
-			require.NoError(t, os.Symlink(filepath.Join(dir, "..", "sidecar"), path))
+			symlinkOrSkip(t, filepath.Join(dir, "..", "sidecar"), path)
 		},
 	}
 	for name, tamper := range cases {

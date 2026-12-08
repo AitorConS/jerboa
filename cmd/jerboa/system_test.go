@@ -212,9 +212,19 @@ func TestClientFindings_Virtualization(t *testing.T) {
 	env.goarch = "amd64"
 	assert.Equal(t, api.SeverityWarning, find(t, clientFindings(env), "virtualization").Severity)
 
+	// The WSL2 backend's own bring-up reports what is missing there.
 	env.goos = "windows"
-	_, has := severities(clientFindings(env))["virtualization"]
-	assert.False(t, has, "on Windows the daemon's own bring-up reports what is missing")
+	assert.Equal(t, api.SeverityInfo, find(t, clientFindings(env), "virtualization").Severity)
+
+	// Natively, the Windows Hypervisor Platform is what VMs need.
+	env.windowsNative = true
+	env.hostProblem = func() string { return "" }
+	assert.Equal(t, api.SeverityOK, find(t, clientFindings(env), "virtualization").Severity)
+	env.hostProblem = func() string { return "the Windows Hypervisor Platform feature is not installed" }
+	f = find(t, clientFindings(env), "virtualization")
+	assert.Equal(t, api.SeverityError, f.Severity)
+	assert.Contains(t, f.Message, "Windows Hypervisor Platform")
+	assert.Contains(t, f.Hint, "HypervisorPlatform")
 }
 
 type fakeDaemon struct {
@@ -232,7 +242,7 @@ func (f *fakeDaemon) SystemCheck(_ context.Context, p api.SystemCheckParams) (ap
 }
 
 func TestDaemonFindings_Unreachable(t *testing.T) {
-	for goos, want := range map[string]string{"linux": "systemctl", "darwin": "jerboa daemon start", "windows": "WSL2"} {
+	for goos, want := range map[string]string{"linux": "systemctl", "darwin": "jerboa daemon start", "windows": "jerboa daemon logs"} {
 		env := healthyEnv()
 		env.goos = goos
 		got := daemonFindings(context.Background(), env, nil, errors.New("dial unix /run/jerboad.sock: connect: no such file or directory"), false)

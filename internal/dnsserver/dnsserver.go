@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 // Package dnsserver implements a small UDP DNS server that lets guest VMs
 // resolve each other by name. Guests send queries to a fixed address the daemon

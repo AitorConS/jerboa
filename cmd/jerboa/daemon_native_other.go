@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package main
 
@@ -9,5 +9,5 @@ import (
 )
 
 func nativeDaemonCommand(*cobra.Command, string, daemonOpts) error {
-	return fmt.Errorf("native macOS lifecycle requires Darwin")
+	return fmt.Errorf("the native daemon lifecycle runs on macOS and Windows; on Linux run jerboad directly")
 }

@@ -43,7 +43,15 @@ var deadlinePast = time.Unix(1, 0)
 // handshake allows.
 func dialDaemon(network, address string) (net.Conn, error) {
 	d := net.Dialer{Timeout: handshakeTimeout}
-	return d.Dial(network, address) //nolint:noctx,wrapcheck // bounded by the dialer timeout; callers name the connection
+	conn, err := d.Dial(network, address) //nolint:noctx // bounded by the dialer timeout
+	if err != nil && network == "unix" && !errors.Is(err, os.ErrNotExist) {
+		// Windows refuses the connection where Unix reports a missing
+		// file: say the same thing everywhere when there is no socket.
+		if _, serr := os.Lstat(address); errors.Is(serr, os.ErrNotExist) {
+			return nil, fmt.Errorf("no socket at %s (%w): %w", address, os.ErrNotExist, err)
+		}
+	}
+	return conn, err //nolint:wrapcheck // callers name the connection
 }
 
 // authenticate runs sendAuth under the handshake deadline, so a silent

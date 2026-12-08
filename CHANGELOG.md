@@ -26,6 +26,19 @@ Which versions exist, and where:
 
 ### Added
 
+- **Jerboa on Windows without WSL2 (preview).** `jerboad.exe` runs as a
+  process of the user and starts each VM with Spark on the Windows
+  Hypervisor Platform; no administrator is needed once that Windows feature
+  is on. `jerboa daemon start|stop|restart|status|logs` manage it, and the
+  first command that needs it starts it. It runs images of the Rust kernel
+  (`jerboa build` defaults to `--kernel jerboa` there; an image of the C
+  kernel is refused with the command that rebuilds it) with environment,
+  published ports, volumes, logs and `stop` as SIGTERM. Jerboa networks go
+  through Spark's relay to the daemon's switch. `jerboa
+  doctor` says when the Windows feature is missing and how to turn it on.
+  The WSL2 distro stays available with `jerboa config set daemon.backend
+  wsl`. See `docs/windows.md`.
+
 - **Images for the new Rust kernel, on Spark (preview).** `jerboa build
   --kernel jerboa` makes an image for Jerboa's new kernel with `burrow mkfs`;
   its manifest says so (`schemaVersion` 2, `"kernel": "jerboa"`), and on macOS
@@ -94,6 +107,13 @@ Which versions exist, and where:
   kernel lacks by design (those Go's `os/exec` links) or that programs do
   without are not warned of. A failure of `burrow` now says why instead
   of only its exit status.
+
+### Fixed
+
+- **A VM of the Rust kernel on a Jerboa network on macOS can resolve names.**
+  Spark tells that kernel to ask the network's gateway for names, and the
+  daemon answered only at its own resolver address, so lookups of other VMs
+  and of public hosts timed out. The daemon now answers at the gateway too.
 
 ## [0.64.0] - 2026-12-04
 

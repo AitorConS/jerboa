@@ -156,15 +156,35 @@ reports.
 
 Paths:
 
-- `internal/wslboot/`
-- `internal/wsldistro/`
-- `cmd/jerboa/daemon.go`
+- `cmd/jerboa/daemon_windows.go`, `cmd/jerboa/daemon.go`
+- `internal/hypervisor/host_windows.go`
+- `internal/vm/*_spark.go`, `internal/vm/*_windows.go`
+- `internal/network/*_switch.go`
+- `internal/wslboot/`, `internal/wsldistro/` (the WSL2 backend)
 
-Windows support is not a native daemon port. Instead:
+By default the daemon runs natively, on the model of macOS rather than Linux:
 
-- the CLI provisions a dedicated WSL2 distro
-- the daemon runs there as Linux
-- the client persists the rendezvous token and endpoint in `~/.jerboa/daemon.json`
+- `jerboad.exe` is a process of the user, started detached by the CLI, on a
+  Unix socket in `%USERPROFILE%\.jerboa`; the CLI keeps the rendezvous token
+  in `daemon.json` as on macOS;
+- the microVM backend is Spark on the Windows Hypervisor Platform, the same
+  `FirecrackerManager` code path as Spark on macOS (`sparkHost`): an API
+  supervisor per VM, published ports and outbound traffic through Spark's
+  user-mode network, volumes as disk files, no TAP, bridge or nftables;
+- only the Rust kernel boots there (`cKernelBoots` is false), so C kernel
+  images are refused with a rebuild hint and builds default to it;
+- Jerboa networks use the same user switch as macOS; Spark reaches its
+  AF_UNIX socket through `spark netrelay`, since its confined VMM opens no
+  sockets on Windows;
+- the data directory and the socket get an owner-only ACL
+  (`api.RestrictToOwner`), since file modes mean nothing there;
+- what is macOS-only (QEMU on HVF, launchd, `ps`/libproc, codesign) stays in
+  `_darwin` files; process identity, stats and termination have `_windows`
+  counterparts (command line through `NtQueryInformationProcess`, Toolhelp,
+  `TerminateProcess` where Unix sends SIGTERM to a supervisor).
+
+With `daemon.backend = wsl` the CLI provisions a dedicated WSL2 distro instead,
+runs the Linux daemon there, and dials it over loopback TCP.
 
 ## Config Resolution
 

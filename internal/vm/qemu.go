@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -667,7 +667,9 @@ func kvmAccelArgs() []string {
 // dial target. Failing here surfaces the misconfiguration at Start instead
 // of booting a VM whose published ports silently never listen.
 func validatePortNetwork(cfg Config) error {
-	if runtime.GOOS == "darwin" {
+	if sparkHost {
+		// Spark's user-mode network publishes the ports of a VM outside a
+		// Jerboa network.
 		return nil
 	}
 	if len(cfg.PortMaps) == 0 {
@@ -1010,13 +1012,6 @@ type osProcess struct{ p *os.Process }
 func (o *osProcess) kill() error {
 	if err := o.p.Kill(); err != nil {
 		return fmt.Errorf("kill process %d: %w", o.p.Pid, err)
-	}
-	return nil
-}
-
-func (o *osProcess) signal(sig os.Signal) error {
-	if err := o.p.Signal(sig); err != nil {
-		return fmt.Errorf("signal process %d (%v): %w", o.p.Pid, sig, err)
 	}
 	return nil
 }

@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,8 +40,8 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
-// fakeDaemon accepts connections where jerboad would (a Unix socket; TCP on
-// loopback where Unix sockets are not available) and gives each to handle. It
+// fakeDaemon accepts connections where jerboad would, on a Unix socket (Windows
+// has them too), and gives each to handle. It
 // returns the endpoint and the listener, which tests close to take the daemon
 // away. Connections still open are closed when the test ends.
 func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener) {
@@ -52,16 +51,10 @@ func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener)
 		endpoint string
 		err      error
 	)
-	if runtime.GOOS == "windows" {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		endpoint = "tcp://" + ln.Addr().String()
-	} else {
-		path := filepath.Join(socketDir(t), "d.sock")
-		ln, err = net.Listen("unix", path)
-		require.NoError(t, err)
-		endpoint = "unix://" + path
-	}
+	path := filepath.Join(socketDir(t), "d.sock")
+	ln, err = net.Listen("unix", path)
+	require.NoError(t, err)
+	endpoint = "unix://" + path
 	var (
 		mu    sync.Mutex
 		conns []net.Conn
@@ -561,9 +554,6 @@ func TestClientFaults_ConcurrentCallersAllFailWhenTheDaemonDies(t *testing.T) {
 }
 
 func TestDialFaults_NothingUsableAtTheEndpoint(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket paths")
-	}
 	dir := socketDir(t)
 
 	// The daemon is not running.

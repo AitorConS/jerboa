@@ -93,7 +93,7 @@ func Listen(endpoint string) (net.Listener, error) {
 			_ = l.Close()
 			return nil, fmt.Errorf("api server: %s is not the socket just created", address)
 		}
-		if err := os.Chmod(address, 0o600); err != nil {
+		if err := restrictSocket(address); err != nil {
 			_ = l.Close()
 			return nil, fmt.Errorf("api server chmod socket %s: %w", address, err)
 		}

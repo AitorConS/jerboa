@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 // Package vmdns resolves the names of this daemon's VMs (ID, name, aliases)
 // to their addresses on jerboa networks, from the VM manager's in-memory

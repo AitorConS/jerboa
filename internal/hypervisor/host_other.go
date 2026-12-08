@@ -1,6 +1,6 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package hypervisor
 
-// unsupported: the daemon runs VMs on Linux and macOS only.
-func unsupported() string { return "Firecracker runs on Linux and macOS" }
+// unsupported: the daemon runs VMs on Linux, macOS and Windows only.
+func unsupported() string { return "the daemon runs VMs on Linux, macOS and Windows" }

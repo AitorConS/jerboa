@@ -1,3 +1,5 @@
+//go:build darwin && arm64
+
 package network
 
 import (
@@ -269,16 +271,6 @@ func TestNativeFaults_InvalidSubnetOrGateway(t *testing.T) {
 		require.Error(t, err, "%q / %q", tc[0], tc[1])
 		require.Nil(t, n)
 	}
-}
-
-func shortDir(t *testing.T) string {
-	t.Helper()
-	// Unix socket paths are limited to 104 bytes on macOS, less than a
-	// test's own temporary directory often is.
-	dir, err := os.MkdirTemp("/tmp", "jnat")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
 }
 
 func TestNativeFaults_ListenVMFailuresLeaveNothingBehind(t *testing.T) {

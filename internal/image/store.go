@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -89,6 +90,10 @@ func (s *Store) put(name, tag string, m Manifest, diskPath string, move bool) (M
 			_ = os.Remove(diskPath)
 		}
 	} else {
+		// What is there is damaged or another disk, and is replaced. It was
+		// stored read-only, and Windows renames nothing over a read-only
+		// file. An error here (most often: no disk yet) shows at the rename.
+		_ = os.Chmod(dst, 0o644)
 		renamed := move && os.Rename(diskPath, dst) == nil
 		if !renamed {
 			if err := copyFile(diskPath, dst); err != nil {
@@ -191,6 +196,9 @@ type diskIdentity struct {
 	Size     int64  `json:"size"`
 	ModNs    int64  `json:"mod_ns"`
 	ChangeNs int64  `json:"change_ns"`
+	// Usn is the file's last update sequence number on Windows, which plays
+	// the part of the status-change time there. Zero elsewhere.
+	Usn int64 `json:"usn,omitempty"`
 }
 
 // verifiedRecord is <digest dir>/verified.json: the disk file that was last
@@ -520,7 +528,20 @@ func (s *Store) SBOM(ref string) ([]byte, error) {
 
 // tagManifestPath is where the manifest of ref is kept inside an image dir.
 func tagManifestPath(imgDir, ref string) string {
-	return filepath.Join(imgDir, "tags", url.PathEscape(ref)+".json")
+	return filepath.Join(imgDir, "tags", tagFileName(ref)+".json")
+}
+
+// tagFileName is ref escaped for a file name. PathEscape keeps the colon
+// between name and tag, which Windows refuses in a file name (it names an
+// alternate data stream there), so on Windows the colon is escaped too.
+// Elsewhere the name stays as earlier releases wrote it; both forms read
+// back through url.PathUnescape.
+func tagFileName(ref string) string {
+	name := url.PathEscape(ref)
+	if runtime.GOOS == "windows" {
+		name = strings.ReplaceAll(name, ":", "%3A")
+	}
+	return name
 }
 
 // readRefManifest reads the manifest stored for ref on disk sha, falling back

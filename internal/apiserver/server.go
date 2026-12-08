@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package apiserver
 
@@ -6,7 +6,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -765,7 +767,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	noNetwork := p.NetworkName == netconst.NoNetwork
 	if noNetwork {
 		if !portsJoinDefaultNetwork {
-			return nil, &api.RPCError{Code: -32602, Message: "--network none is not supported on macOS: every VM there has its own userspace network"}
+			return nil, &api.RPCError{Code: -32602, Message: "--network none is not supported on macOS and Windows: every VM there has its own userspace network"}
 		}
 		if len(p.PortMaps) > 0 {
 			return nil, &api.RPCError{Code: -32602, Message: "--network none publishes no ports: drop -p, or name a network"}
@@ -1549,9 +1551,15 @@ func (s *Server) ensureBurrowVolumes(ctx context.Context, specs []api.VolumeMoun
 	return nil
 }
 
-// burrowMkfs writes an empty Burrow file system with the burrow tool.
+// burrowMkfs writes an empty Burrow file system with the burrow tool. The
+// file system's UUID is chosen here: burrow draws its default from
+// /dev/urandom, which Windows does not have.
 func (s *Server) burrowMkfs(ctx context.Context, img string, size int64, label string) error {
-	return runBurrow(s.burrow(ctx, "mkfs", img, "--size", strconv.FormatInt(size, 10), "--label", label))
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return fmt.Errorf("volume uuid: %w", err)
+	}
+	return runBurrow(s.burrow(ctx, "mkfs", img, "--size", strconv.FormatInt(size, 10), "--label", label, "--uuid", hex.EncodeToString(id[:])))
 }
 
 // runBurrowSaidMax bounds what runBurrow keeps of the tool's output for an
@@ -1643,8 +1651,8 @@ func parseSig(s string) (syscall.Signal, error) {
 		"SIGKILL": syscall.SIGKILL,
 		"SIGHUP":  syscall.SIGHUP,
 		"SIGQUIT": syscall.SIGQUIT,
-		"SIGUSR1": syscall.SIGUSR1,
-		"SIGUSR2": syscall.SIGUSR2,
+		"SIGUSR1": sigUSR1,
+		"SIGUSR2": sigUSR2,
 	}
 	if sig, ok := sigMap[s]; ok {
 		return sig, nil
@@ -1722,9 +1730,10 @@ func (s *Server) handleAttach(ctx context.Context, params json.RawMessage, conn 
 }
 
 // portsJoinDefaultNetwork is whether a VM that publishes ports without naming
-// a network joins netconst.DefaultNetwork. macOS needs no network to publish
-// ports. A variable so tests on macOS can exercise the Linux behavior.
-var portsJoinDefaultNetwork = runtime.GOOS != "darwin"
+// a network joins netconst.DefaultNetwork. On macOS and Windows every VM has
+// Spark's userspace network, which publishes ports by itself. A variable so
+// tests elsewhere can exercise the Linux behavior.
+var portsJoinDefaultNetwork = runtime.GOOS == "linux"
 
 // ensureDefaultNetwork creates the default network when it does not exist,
 // and reports whether it did. It is created like any other network (jerboa
@@ -1842,7 +1851,8 @@ func (s *Server) handleNetworkRemove(params json.RawMessage) (any, *api.RPCError
 
 func networkToInfo(n *network.Network) api.NetworkInfo {
 	driver := n.Driver
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		// The daemon's own switch, not a host bridge.
 		driver = "userspace"
 	}
 	return api.NetworkInfo{

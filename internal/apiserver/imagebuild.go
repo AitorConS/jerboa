@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package apiserver
 
@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -403,6 +404,10 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 
 	files, err := extractBuildContext(stream, tmpDir)
 	if err != nil {
+		// The client is still sending: closing with its data unread would
+		// reset the connection, and Windows then discards this error before
+		// the client reads it.
+		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "extract build context: " + err.Error()})
 		return
 	}
@@ -443,6 +448,11 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 	var toolset *image.Toolset
 	switch p.Kernel {
 	case image.KernelC:
+		if runtime.GOOS == "windows" {
+			drain(stream)
+			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "this daemon runs on Windows, where the C kernel does not boot and its toolchain does not run: build the image with --kernel jerboa"})
+			return
+		}
 		// Resolve mkfs lazily — the first build may download the kernel toolchain.
 		mkfs, err = s.resolveMkfs(ctx)
 		if err != nil {

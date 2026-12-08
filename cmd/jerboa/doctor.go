@@ -11,6 +11,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
+	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/registry/credentials"
 	"github.com/spf13/cobra"
 )
@@ -23,6 +24,10 @@ type doctorEnv struct {
 	loadConfig   func(path string) error
 	credentials  func() (path string, mode os.FileMode, exists bool, err error)
 	kvmPresent   func() bool
+	// windowsNative is whether the Windows daemon runs natively, and
+	// hostProblem why this machine cannot run Spark ("" when it can).
+	windowsNative bool
+	hostProblem   func() string
 }
 
 func defaultDoctorEnv() doctorEnv {
@@ -49,6 +54,8 @@ func defaultDoctorEnv() doctorEnv {
 			_, err := os.Stat("/dev/kvm")
 			return err == nil
 		},
+		windowsNative: windowsNativeDaemon(),
+		hostProblem:   hypervisorpkg.HostProblem,
 	}
 }
 
@@ -94,6 +101,19 @@ func clientFindings(env doctorEnv) []api.SystemFinding {
 		} else {
 			out = append(out, finding("virtualization", api.SeverityWarning, "", "Intel Macs are not supported by the native daemon"))
 		}
+	case "windows":
+		if !env.windowsNative {
+			out = append(out, finding("virtualization", api.SeverityInfo, "jerboa config unset daemon.backend runs the daemon natively",
+				"the daemon runs in the WSL2 distro (daemon.backend = wsl)"))
+			break
+		}
+		if problem := env.hostProblem(); problem != "" {
+			out = append(out, finding("virtualization", api.SeverityError,
+				"Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All (as administrator), then restart Windows",
+				"%s", problem))
+		} else {
+			out = append(out, finding("virtualization", api.SeverityOK, "", "Windows Hypervisor Platform is running"))
+		}
 	}
 	return out
 }
@@ -102,7 +122,7 @@ func clientFindings(env doctorEnv) []api.SystemFinding {
 func daemonHint(goos string) string {
 	switch goos {
 	case "windows":
-		return "jerboa daemon status shows the WSL2 distro; jerboa daemon install sets it up"
+		return "jerboa daemon status, then jerboa daemon start (jerboa daemon logs shows why it stopped); with daemon.backend = wsl, jerboa daemon install sets up the distro"
 	case "darwin":
 		return "jerboa daemon status, then jerboa daemon start (or open Jerboa Desktop)"
 	default:
@@ -215,7 +235,11 @@ exits non-zero when it finds a problem.
 			// The doctor must be able to report a daemon that is not there, so
 			// it brings the Windows daemon up itself instead of failing early.
 			if env.goos == "windows" && dial == config.DefaultEndpoint() {
-				dial, dialErr = ensureDaemon(cmd.Context(), "")
+				if env.windowsNative {
+					dialErr = ensureNativeDaemon(cmd.Context(), dial)
+				} else {
+					dial, dialErr = ensureDaemon(cmd.Context(), "")
+				}
 			}
 			var client *api.Client
 			if dialErr == nil {

@@ -20,11 +20,11 @@ func setHome(t *testing.T) string {
 }
 
 func TestDefaultEndpoint(t *testing.T) {
+	setHome(t)
+	t.Setenv("JERBOA_DAEMON_BACKEND", "")
 	ep := DefaultEndpoint()
 	switch runtime.GOOS {
-	case "windows":
-		require.Equal(t, "tcp://127.0.0.1:7890", ep)
-	case "darwin":
+	case "windows", "darwin":
 		home, err := os.UserHomeDir()
 		require.NoError(t, err)
 		require.Equal(t, "unix://"+filepath.Join(home, ".jerboa", "jerboad.sock"), ep)

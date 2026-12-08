@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -81,8 +83,36 @@ func rewriteManifest(t *testing.T, dir string, edit func(m map[string]any)) {
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
+// skipWithoutModeBits skips a test that sets or reads POSIX permission
+// bits. Windows synthesizes them from the read-only attribute: a chmod does
+// not deny access there, and what protects the store is the ACL of the
+// profile directory it lives in.
+func skipWithoutModeBits(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX permission bits")
+	}
+}
+
+// errPrivilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, what Windows returns when
+// a standard user without Developer Mode asks for a symlink.
+const errPrivilegeNotHeld = syscall.Errno(1314)
+
+// symlinkOrSkip makes the link a test needs, or skips the test where the
+// account cannot make links at all: a user who cannot create a symlink
+// cannot plant one in the store either, so there is nothing to check.
+func symlinkOrSkip(t *testing.T, oldname, newname string) {
+	t.Helper()
+	err := os.Symlink(oldname, newname)
+	if runtime.GOOS == "windows" && errors.Is(err, errPrivilegeNotHeld) {
+		t.Skip("this account cannot create symlinks")
+	}
+	require.NoError(t, err)
+}
+
 func skipIfRoot(t *testing.T) {
 	t.Helper()
+	skipWithoutModeBits(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -506,7 +536,7 @@ func TestFaults_RecoverStagingRemovesWhateverIsThere(t *testing.T) {
 	staging := filepath.Join(s.Root(), stagingDir)
 	require.NoError(t, os.WriteFile(filepath.Join(staging, "stray-file"), []byte("x"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(staging, "deep", "a", "b"), 0o700))
-	require.NoError(t, os.Symlink(filepath.Join(s.Root(), "keep"), filepath.Join(staging, "link-to-keep")))
+	symlinkOrSkip(t, filepath.Join(s.Root(), "keep"), filepath.Join(staging, "link-to-keep"))
 
 	removed, err := s.RecoverStaging()
 	require.NoError(t, err)
@@ -638,7 +668,10 @@ func TestFaults_DamagedSidecarCostsOnlyThatSnapshot(t *testing.T) {
 			require.NoError(t, os.Remove(p))
 			require.NoError(t, os.Mkdir(p, 0o700))
 		},
-		"readable by others": func(t *testing.T, p string) { require.NoError(t, os.Chmod(p, 0o644)) },
+		"readable by others": func(t *testing.T, p string) {
+			skipWithoutModeBits(t)
+			require.NoError(t, os.Chmod(p, 0o644))
+		},
 	}
 	for name, fn := range damage {
 		t.Run(name, func(t *testing.T) {
@@ -723,7 +756,7 @@ func TestFaults_EntryThatIsNotAPrivateDirectory(t *testing.T) {
 	publish(t, s, "fine")
 	outside := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "victim"), []byte("precious"), 0o600))
-	require.NoError(t, os.Symlink(outside, filepath.Join(s.Root(), "link")))
+	symlinkOrSkip(t, outside, filepath.Join(s.Root(), "link"))
 	require.NoError(t, os.WriteFile(filepath.Join(s.Root(), "file"), []byte("x"), 0o600))
 
 	for _, name := range []string{"link", "file"} {
@@ -880,6 +913,7 @@ func TestFaults_DamagedJournalIsNeverIgnored(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, record), []byte(`{"version":1,"kind":"restore","vm_id":"`+faultVMID+`","extra":1}`), 0o600))
 		},
 		"readable by others": func(t *testing.T, dir string) {
+			skipWithoutModeBits(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, record), []byte(`{"version":1,"kind":"restore","vm_id":"`+faultVMID+`"}`), 0o600))
 			require.NoError(t, os.Chmod(filepath.Join(dir, record), 0o644))
 		},
@@ -1312,7 +1346,7 @@ func TestFaults_OpenRefusesALayoutItCannotTrust(t *testing.T) {
 			elsewhere := filepath.Join(base, "elsewhere")
 			require.NoError(t, os.Mkdir(root, 0o700))
 			require.NoError(t, os.Mkdir(elsewhere, 0o700))
-			require.NoError(t, os.Symlink(elsewhere, filepath.Join(root, sub)))
+			symlinkOrSkip(t, elsewhere, filepath.Join(root, sub))
 			_, err := Open(root, Limits{})
 			require.ErrorIs(t, err, ErrIntegrity)
 		})
@@ -1333,6 +1367,7 @@ func TestFaults_OpenRefusesALayoutItCannotTrust(t *testing.T) {
 }
 
 func TestFaults_OpenRepairsLoosePermissions(t *testing.T) {
+	skipWithoutModeBits(t)
 	s := openStore(t, Limits{})
 	publish(t, s, "snap")
 	// A restore from backup or a careless chmod opened the layout up.
