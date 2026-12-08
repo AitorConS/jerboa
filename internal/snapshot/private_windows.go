@@ -10,8 +10,8 @@ import (
 )
 
 // owner reports nothing on Windows: there is no uid to compare, and the
-// store's privacy comes from the per-user data directory (under
-// %LOCALAPPDATA%), whose ACL grants only the user and SYSTEM.
+// store's privacy comes from the data directory (~/.jerboa), which the CLI
+// closes to the user, SYSTEM and Administrators (api.RestrictToOwner).
 func owner(os.FileInfo) (uint32, uint64, bool) { return 0, 0, false }
 
 // privateDir requires a real directory: not a symbolic link or junction,

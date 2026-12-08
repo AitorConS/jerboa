@@ -100,13 +100,15 @@ jobs:
     # adds code to, tested for what they do without one (process identity,
     # the Windows Hypervisor Platform diagnosis, the daemon backend choice,
     # the snapshot and image stores, the API over a Unix socket, the network
-    # switch the daemon runs for Jerboa networks).
+    # switch the daemon runs for Jerboa networks). Of cmd/jerboa, whose other
+    # tests assume Unix, only the lock that starts and stops the daemon.
     - name: Run the native Windows daemon's unit tests
       # bash stops at the first failing command; pwsh would report only the
       # last one's status.
       shell: bash
       run: |-
         go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
+        go test -count=1 -run 'TestDaemonLifecycleLock' ./cmd/jerboa
   lint:
     name: Lint
     runs-on: ubuntu-latest

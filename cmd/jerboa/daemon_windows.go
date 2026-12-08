@@ -20,6 +20,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
+	"github.com/AitorConS/jerboa/internal/durable"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/wslboot"
 )
@@ -137,6 +138,17 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 	if err := api.RestrictToOwner(dir, true); err != nil {
 		return err
 	}
+	// Two commands may find no daemon at once (two `jerboa run` in a
+	// script): one starts it, the other waits and then finds it running.
+	unlock, err := lockDaemonLifecycle(ctx, dir, lifecycleLockWait)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if wslboot.Healthy(ctx, endpoint, token) {
+		fmt.Fprintf(out, "daemon already running at %s\n", endpoint)
+		return nil
+	}
 	cfg, err := config.Load(config.DefaultPath())
 	if err != nil {
 		return err
@@ -217,7 +229,11 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 	pid := daemon.Process.Pid
 	exited := make(chan error, 1)
 	go func() { exited <- daemon.Wait() }()
-	if err := os.WriteFile(nativePIDPath(), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+	// stop finds the daemon by this file: a daemon it does not name would
+	// run on untracked, so it does not outlive a failed write.
+	if err := durable.WriteFile(nativePIDPath(), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		_ = daemon.Process.Kill()
+		<-exited
 		return fmt.Errorf("record daemon pid: %w", err)
 	}
 	deadline := time.NewTimer(nativeStartTimeout)
@@ -271,6 +287,11 @@ func observabilityArgs(cfg *config.Config, opts daemonOpts) ([]string, bool) {
 // its process to end; a daemon that does not is ended. It reports whether a
 // daemon was running.
 func stopNativeDaemon(ctx context.Context, endpoint, token string) (bool, error) {
+	unlock, err := lockDaemonLifecycle(ctx, filepath.Dir(nativePIDPath()), lifecycleLockWait)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	pid := recordedDaemonPID()
 	running := pid != 0
 	if client, err := api.DialWithToken(endpoint, token); err == nil {
@@ -333,6 +354,52 @@ func isJerboad(h windows.Handle) bool {
 		return false
 	}
 	return strings.EqualFold(filepath.Base(windows.UTF16ToString(buf[:n])), "jerboad.exe")
+}
+
+// lifecycleLockWait bounds how long a start or a stop waits for another
+// jerboa command that is starting or stopping the daemon.
+const lifecycleLockWait = nativeStartTimeout + nativeStopTimeout
+
+// lockDaemonLifecycle makes starting and stopping the native daemon one at a
+// time across jerboa processes, with an exclusive lock on dir\daemon.lock.
+// Windows releases the lock when its holder exits, so a killed command
+// leaves nothing to clean up. Without dir there is no daemon to race for,
+// and nothing is locked.
+func lockDaemonLifecycle(ctx context.Context, dir string, wait time.Duration) (func(), error) {
+	path := filepath.Join(dir, "daemon.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the user's own data directory
+	if errors.Is(err, os.ErrNotExist) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("daemon lock: %w", err)
+	}
+	h := windows.Handle(f.Fd())
+	ol := new(windows.Overlapped)
+	deadline := time.Now().Add(wait)
+	for {
+		err := windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ol)
+		if err == nil {
+			return func() {
+				_ = windows.UnlockFileEx(h, 0, 1, 0, ol)
+				_ = f.Close()
+			}, nil
+		}
+		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			_ = f.Close()
+			return nil, fmt.Errorf("daemon lock %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			_ = f.Close()
+			return nil, fmt.Errorf("another jerboa command has been starting or stopping the daemon for %s; try again when it is done", wait)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, fmt.Errorf("waiting for another jerboa command to start or stop the daemon: %w", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func nativePIDPath() string {
