@@ -112,12 +112,12 @@ func stageTree(cfg BuildConfig, dir string) (int64, error) {
 func stageFile(src, dst string, mode os.FileMode) (int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("open %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
 	info, err := in.Stat()
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("stat %s: %w", src, err)
 	}
 	if !info.Mode().IsRegular() {
 		return 0, fmt.Errorf("%s is not a regular file", src)
@@ -127,22 +127,22 @@ func stageFile(src, dst string, mode os.FileMode) (int64, error) {
 	}
 	// A program file packaged twice is replaced, not appended to.
 	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-		return 0, err
+		return 0, fmt.Errorf("replace %s: %w", dst, err)
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("create %s: %w", dst, err)
 	}
 	n, err := io.Copy(out, in)
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("copy %s to %s: %w", src, dst, err)
 	}
 	// The umask may have taken bits the file must keep.
 	if err := os.Chmod(dst, mode); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("chmod %s: %w", dst, err)
 	}
 	return n, nil
 }

@@ -222,19 +222,15 @@ func controlInterface(mac, ip, gw, mask string) (controlNet, error) {
 		return n, fmt.Errorf("guest network prefix %q", mask)
 	}
 	n.Prefix = uint8(prefix)
-	n.MTU = jerboaMTU()
-	return n, nil
-}
-
-// jerboaMTU is the MTU of the network a VM's card is on: the Go switch's
-// on macOS, the bridge's on Linux, as the C kernel is told. The kernel
-// takes it up to what its card can receive, 1500 on a card without
-// mergeable receive buffers.
-func jerboaMTU() uint16 {
+	// The MTU of the network the card is on: the bridge's on Linux, the Go
+	// switch's on macOS, as the C kernel is told. The kernel takes it up
+	// to what its card can receive, 1500 on a card without mergeable
+	// receive buffers.
+	n.MTU = netconst.BridgeMTU
 	if runtime.GOOS == "darwin" {
-		return netconst.NativeMTU
+		n.MTU = netconst.NativeMTU
 	}
-	return netconst.BridgeMTU
+	return n, nil
 }
 
 // controlExitCode is the program's status the guest sent, if it did.
