@@ -356,14 +356,14 @@ jobs:
         path: jerboa
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        repository: AitorConS/Spark
+        repository: JerboaVM/Spark
         ref: ${{ needs.inputs.outputs.runtime_sha }}
         persist-credentials: false
         path: Spark
     - name: Checkout JerboaDesktop
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        repository: AitorConS/JerboaDesktop
+        repository: JerboaVM/JerboaDesktop
         token: ${{ secrets.DESKTOP_REPO_TOKEN }}
         path: desktop
         persist-credentials: false
@@ -565,7 +565,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        repository: AitorConS/JerboaDesktop
+        repository: JerboaVM/JerboaDesktop
         ref: ${{ needs.inputs.outputs.desktop_sha }}
         token: ${{ secrets.DESKTOP_REPO_TOKEN }}
         persist-credentials: false

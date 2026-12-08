@@ -15,7 +15,7 @@ concurrency:
 jobs:
   e2e:
     name: Push, pull and delete on registry.jerboa.dev
-    if: github.repository == 'AitorConS/jerboa' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1214983725' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -78,7 +78,7 @@ REBUILD = ('rebuild the candidate: dispatch "Build release candidate" again on m
 # and every release build sets it with this linker flag.
 FLOOR_SOURCE = Path('internal/release/freshness.go')
 FLOOR_FLAG = '-X github.com/AitorConS/jerboa/internal/release.MinStableGenerated='
-RUNTIME_REPOSITORY = 'AitorConS/Spark'
+RUNTIME_REPOSITORY = 'JerboaVM/Spark'
 CHANGELOG_SCRIPT = Path(__file__).with_name('changelog.py')
 
 REQUIRED = {'cli': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
@@ -917,7 +917,7 @@ def publish_installer(root, inventory):
 def website():
     inv=json.loads(Path('candidate/inventory.json').read_text())
     body={'ref':'main','inputs':{'version':inv['version']}}
-    run('gh','api','--method','POST','repos/AitorConS/Jerboa_Docs/actions/workflows/release-sync.yml/dispatches','--input','-',input=json.dumps(body).encode())
+    run('gh','api','--method','POST','repos/JerboaVM/Jerboa_Docs/actions/workflows/release-sync.yml/dispatches','--input','-',input=json.dumps(body).encode())
 
 
 def summary():
