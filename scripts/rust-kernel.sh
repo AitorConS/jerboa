@@ -45,7 +45,11 @@ for name in "${assets[@]}"; do
         mv "$out.part" "$out"
     fi
     if command -v gh >/dev/null && [ -n "${GH_TOKEN:-}" ]; then
-        gh attestation verify "$out" --repo "$repo" \
+        # By owner, not --repo: GitHub keeps an attestation under the owner
+        # that made it, so a release signed before the repository moved is
+        # not found by its new name. --signer-workflow still pins the
+        # repository and workflow the certificate names.
+        gh attestation verify "$out" --owner "${repo%%/*}" \
             --signer-workflow "$repo/.github/workflows/release.yml" >/dev/null
         echo "rust-kernel.sh: $name: digest pinned, provenance verified"
     else

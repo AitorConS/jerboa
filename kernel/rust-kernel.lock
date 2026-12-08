@@ -3,6 +3,9 @@
 # Jerboa takes is pinned by its SHA-256; scripts/rust-kernel.sh refuses
 # any other bytes. To move to a new release, copy the digests from its
 # release.json after checking its attestation, and run the CI.
+# repo is the name the release was signed under: 0.1.0 predates the
+# repository's move to JerboaVM/jerboa-kernel, whose releases are signed
+# as JerboaVM/jerboa-kernel. Downloads follow GitHub's redirect.
 repo=AitorConS/jerboa-kernel
 version=0.1.0
 commit=870cbde955b6aa2fbabaa5b8245ab9b6c0d2b260
