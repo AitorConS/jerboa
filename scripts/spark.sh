@@ -21,7 +21,11 @@ Darwin) name=spark-$arch-apple-darwin.tar.gz ;;
 *) name=spark-$arch-pc-windows-msvc.tar.gz ;;
 esac
 expected=$(awk -v n="$name" '$1 == "asset" && $2 == n { print $3 }' "$lock")
-[ -n "$expected" ] || { echo "spark.sh: $name is not in $lock" >&2; exit 1; }
+if [ -z "$expected" ]; then
+    [ "$name" != spark-x86_64-apple-darwin.tar.gz ] || { echo "spark.sh: Spark runs on Apple Silicon Macs only" >&2; exit 1; }
+    echo "spark.sh: $name is not in $lock" >&2
+    exit 1
+fi
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 mkdir -p "$dir"
@@ -41,6 +45,10 @@ if command -v gh >/dev/null && [ -n "${GH_TOKEN:-}" ]; then
         --signer-workflow "$repo/.github/workflows/release.yml" \
         --source-ref "refs/tags/v$version" >/dev/null
     echo "spark.sh: $name: digest pinned, provenance verified"
+elif [ -n "${CI:-}" ]; then
+    # CI always has both: a runner without them must not skip the check.
+    echo "spark.sh: $name: cannot check provenance in CI without gh and GH_TOKEN" >&2
+    exit 1
 else
     echo "spark.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"
 fi

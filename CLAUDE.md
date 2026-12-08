@@ -76,6 +76,7 @@ Jerboa must survive a crash, a full disk and a killed daemon at any instant.
 - State files are written with `internal/durable`, never with a hand-made rename: `WriteFile` for state, `WriteFileNoSync` for a cache that can be rebuilt. `os.WriteFile` is for files nobody reads back after a crash.
 - After any interruption the state on disk is the old one or the new one, never a mix, and the daemon recovers on start without the user repairing anything. Temporary and staging files are cleaned up on recovery.
 - A format that is written to disk is read back by the next version and by the previous one: the upgrade and downgrade path is part of the change (`internal/upgradetest`).
+  Releases before 0.1.0 (the C kernel on QEMU and Firecracker) are not an upgrade source: the project restarted at 0.1.0 without backward compatibility, so there is no installer-level upgrade test.
 - Cleanup runs on every exit path, including the error ones. A resource acquired before a failure (process, tap device, lock, mount, temp directory) is released.
 
 ### 4. Design: clean and able to grow
