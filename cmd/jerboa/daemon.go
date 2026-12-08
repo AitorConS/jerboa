@@ -29,8 +29,14 @@ import (
 // because the distro is isolated and contains nothing but jerboa.
 const daemonLaunchUser = "root"
 
+// nativeLifecycle reports whether `jerboa daemon` manages a jerboad running
+// directly on this machine: launchd's on macOS, a process of the user's on
+// Windows with the native backend.
+func nativeLifecycle() bool { return runtime.GOOS == "darwin" || windowsNativeDaemon() }
+
 // newDaemonCmd builds the `jerboa daemon` command group, which manages the
-// jerboad daemon hosted in the dedicated jerboa WSL2 distro.
+// native daemon on macOS and Windows, or the jerboad daemon hosted in the
+// dedicated jerboa WSL2 distro on Windows with the wsl backend.
 func newDaemonCmd() *cobra.Command {
 	if runtime.GOOS == "darwin" {
 		c := &cobra.Command{Use: "daemon", Short: "Manage the native macOS ARM64 daemon"}
@@ -39,8 +45,13 @@ func newDaemonCmd() *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use:   "daemon",
-		Short: "Manage the jerboad daemon running in the dedicated WSL2 distro",
-		Long: "Manage the jerboad daemon hosted inside the dedicated jerboa WSL2 distro.\n\n" +
+		Short: "Manage the jerboad daemon (native, or in the dedicated WSL2 distro)",
+		Long: "Manage the jerboad daemon.\n\n" +
+			"By default it runs natively: jerboad.exe as a process of yours, with VMs on\n" +
+			"Spark over the Windows Hypervisor Platform. start/stop/restart/status/logs\n" +
+			"manage it; no administrator is needed once the Windows feature is on.\n\n" +
+			"With `jerboa config set daemon.backend wsl` it is hosted inside the dedicated\n" +
+			"jerboa WSL2 distro instead: for that backend,\n" +
 			"`install` provisions a self-contained Linux environment (jerboad + qemu +\n" +
 			"firecracker + kernel toolchain) via `wsl --import`, the way Docker Desktop\n" +
 			"ships its own distro — so nothing depends on your WSL setup, jerboad being on\n" +
@@ -422,7 +433,7 @@ func newDaemonStartCmd() *cobra.Command {
 		Short: "Start the managed jerboad daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "darwin" {
+			if nativeLifecycle() {
 				return nativeDaemonCommand(cmd, "start", o)
 			}
 			if runtime.GOOS != "windows" {
@@ -453,7 +464,7 @@ func newDaemonRestartCmd() *cobra.Command {
 		Short: "Restart the managed jerboad daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "darwin" {
+			if nativeLifecycle() {
 				return nativeDaemonCommand(cmd, "restart", o)
 			}
 			if runtime.GOOS != "windows" {
@@ -483,7 +494,7 @@ func newDaemonStopCmd() *cobra.Command {
 		Short: "Stop the managed jerboad daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS == "darwin" {
+			if nativeLifecycle() {
 				return nativeDaemonCommand(cmd, "stop", daemonOpts{})
 			}
 			if runtime.GOOS != "windows" {
@@ -511,7 +522,7 @@ func newDaemonStatusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			endpoint := config.ResolveEndpoint("")
-			if runtime.GOOS == "windows" {
+			if runtime.GOOS == "windows" && !windowsNativeDaemon() {
 				installed, err := wsldistro.Exists()
 				if err != nil {
 					return err
@@ -748,7 +759,7 @@ func daemonLogPath() string {
 }
 
 func daemonLogName() string {
-	if runtime.GOOS == "darwin" {
+	if nativeLifecycle() {
 		return "jerboad.log"
 	}
 	return "jerboad-wsl.log"

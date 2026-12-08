@@ -40,13 +40,13 @@ import (
 	"unsafe"
 )
 
-func readDarwinUsage(pid int) (darwinUsage, error) {
+func readHostUsage(pid int) (hostUsage, error) {
 	var u C.struct_rusage_info_v2
 	var b C.struct_proc_bsdinfo
 	if C.jerboa_usage(C.int(pid), &u, &b) != 0 {
-		return darwinUsage{}, fmt.Errorf("proc_pid_rusage(%d) failed", pid)
+		return hostUsage{}, fmt.Errorf("proc_pid_rusage(%d) failed", pid)
 	}
-	return darwinUsage{
+	return hostUsage{
 		pid:   int(b.pbi_pid),
 		ppid:  int(b.pbi_ppid),
 		start: uint64(b.pbi_start_tvsec)*1_000_000 + uint64(b.pbi_start_tvusec),
@@ -56,7 +56,7 @@ func readDarwinUsage(pid int) (darwinUsage, error) {
 	}, nil
 }
 
-func listDarwinChildren(pid int) ([]int, error) {
+func listHostChildren(pid int) ([]int, error) {
 	for capacity := 16; capacity <= 4096; capacity *= 2 {
 		pids := make([]C.int, capacity)
 		count := int(C.jerboa_children(C.int(pid), (*C.int)(unsafe.Pointer(&pids[0])), C.int(capacity)))
@@ -76,4 +76,4 @@ func listDarwinChildren(pid int) ([]int, error) {
 	return nil, fmt.Errorf("process tree rooted at %d exceeds 4096 children", pid)
 }
 
-const darwinStatsSource = "darwin-libproc"
+const hostStatsSource = "darwin-libproc"

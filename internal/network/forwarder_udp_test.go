@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -300,6 +301,12 @@ func TestForwarderUDPCloseReleasesEverything(t *testing.T) {
 }
 
 func TestForwarderUDPCloseWhileClientsSend(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Seen on Windows Server 2025 under this load: closing a flow's
+		// socket waits for its pending read, which Go never wakes, so
+		// Close hangs. The forwarder publishes ports only on Linux.
+		t.Skip("Go's Close of a UDP socket can hang on a pending read on Windows; the forwarder is Linux-only")
+	}
 	g := startUDPGuest(t)
 	f, addr := startUDPForwarder(t, g)
 

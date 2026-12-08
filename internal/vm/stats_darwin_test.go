@@ -11,14 +11,14 @@ import (
 )
 
 func TestDarwinStatsTreeTracksIdentitiesWithoutDoubleCounting(t *testing.T) {
-	originalUsage, originalChildren := darwinUsageReader, darwinChildrenReader
-	t.Cleanup(func() { darwinUsageReader, darwinChildrenReader = originalUsage, originalChildren })
+	originalUsage, originalChildren := hostUsageReader, hostChildrenReader
+	t.Cleanup(func() { hostUsageReader, hostChildrenReader = originalUsage, originalChildren })
 
 	baseStart := uint64(time.Now().Add(-time.Hour).UnixMicro())
 	replacementStart := uint64(time.Now().Add(-500 * time.Millisecond).UnixMicro())
 	sample := 0
-	darwinUsageReader = func(pid int) (darwinUsage, error) {
-		values := []map[int]darwinUsage{
+	hostUsageReader = func(pid int) (hostUsage, error) {
+		values := []map[int]hostUsage{
 			{
 				10: {pid: 10, ppid: 1, start: baseStart, cpuNS: 100_000_000, rss: 10, disk: 1},
 				20: {pid: 20, ppid: 10, start: baseStart + 1, cpuNS: 50_000_000, rss: 20, disk: 2},
@@ -36,11 +36,11 @@ func TestDarwinStatsTreeTracksIdentitiesWithoutDoubleCounting(t *testing.T) {
 		}
 		u, ok := values[sample][pid]
 		if !ok {
-			return darwinUsage{}, errors.New("exited")
+			return hostUsage{}, errors.New("exited")
 		}
 		return u, nil
 	}
-	darwinChildrenReader = func(pid int) ([]int, error) {
+	hostChildrenReader = func(pid int) ([]int, error) {
 		switch pid {
 		case 10:
 			return []int{20, 20}, nil // a duplicate must not double count
@@ -52,9 +52,9 @@ func TestDarwinStatsTreeTracksIdentitiesWithoutDoubleCounting(t *testing.T) {
 		return nil, nil
 	}
 
-	s := &darwinStats{
+	s := &treeStats{
 		pid: 10, rootStart: baseStart, tree: true, vm: &VM{ID: "tree", State: StateRunning},
-		lastCPU: make(map[darwinProcessIdentity]uint64),
+		lastCPU: make(map[hostProcessIdentity]uint64),
 	}
 	first := s.Collect()
 	require.Equal(t, int64(60), first.MemBytes)
@@ -76,19 +76,19 @@ func TestDarwinStatsTreeTracksIdentitiesWithoutDoubleCounting(t *testing.T) {
 	require.Equal(t, int64(56), third.MemBytes)
 	require.InDelta(t, 1.7, third.CPUPct, 0.5)
 	require.Len(t, s.lastCPU, 2)
-	require.Contains(t, s.lastCPU, darwinProcessIdentity{pid: 20, start: replacementStart})
-	require.NotContains(t, s.lastCPU, darwinProcessIdentity{pid: 20, start: baseStart + 1})
+	require.Contains(t, s.lastCPU, hostProcessIdentity{pid: 20, start: replacementStart})
+	require.NotContains(t, s.lastCPU, hostProcessIdentity{pid: 20, start: baseStart + 1})
 }
 
 func TestDarwinStatsRejectsReusedRootPID(t *testing.T) {
-	originalUsage := darwinUsageReader
-	t.Cleanup(func() { darwinUsageReader = originalUsage })
-	darwinUsageReader = func(pid int) (darwinUsage, error) {
-		return darwinUsage{pid: pid, start: 999, cpuNS: 1_000, rss: 1_000}, nil
+	originalUsage := hostUsageReader
+	t.Cleanup(func() { hostUsageReader = originalUsage })
+	hostUsageReader = func(pid int) (hostUsage, error) {
+		return hostUsage{pid: pid, start: 999, cpuNS: 1_000, rss: 1_000}, nil
 	}
-	s := &darwinStats{
+	s := &treeStats{
 		pid: 42, rootStart: 100, vm: &VM{ID: "reused", State: StateRunning},
-		lastCPU: make(map[darwinProcessIdentity]uint64),
+		lastCPU: make(map[hostProcessIdentity]uint64),
 	}
 	stats := s.Collect()
 	require.Equal(t, "fallback", stats.Source)
@@ -98,15 +98,15 @@ func TestDarwinStatsRejectsReusedRootPID(t *testing.T) {
 }
 
 func TestDarwinStatsAdoptionStartsWithBaseline(t *testing.T) {
-	originalUsage := darwinUsageReader
-	t.Cleanup(func() { darwinUsageReader = originalUsage })
+	originalUsage := hostUsageReader
+	t.Cleanup(func() { hostUsageReader = originalUsage })
 	cpu := uint64(500)
-	darwinUsageReader = func(pid int) (darwinUsage, error) {
-		return darwinUsage{pid: pid, ppid: 1, start: 123, cpuNS: cpu, rss: 4096}, nil
+	hostUsageReader = func(pid int) (hostUsage, error) {
+		return hostUsage{pid: pid, ppid: 1, start: 123, cpuNS: cpu, rss: 4096}, nil
 	}
-	s := &darwinStats{
+	s := &treeStats{
 		pid: 77, rootStart: 123, vm: &VM{ID: "adopted", State: StateRunning},
-		lastCPU: make(map[darwinProcessIdentity]uint64),
+		lastCPU: make(map[hostProcessIdentity]uint64),
 	}
 	require.Zero(t, s.Collect().CPUPct)
 	cpu += 25_000_000
@@ -115,30 +115,30 @@ func TestDarwinStatsAdoptionStartsWithBaseline(t *testing.T) {
 }
 
 func TestDarwinStatsReappearingOldChildGetsSafeBaseline(t *testing.T) {
-	originalUsage, originalChildren := darwinUsageReader, darwinChildrenReader
-	t.Cleanup(func() { darwinUsageReader, darwinChildrenReader = originalUsage, originalChildren })
+	originalUsage, originalChildren := hostUsageReader, hostChildrenReader
+	t.Cleanup(func() { hostUsageReader, hostChildrenReader = originalUsage, originalChildren })
 
 	now := time.Now()
 	oldStart := uint64(now.Add(-time.Hour).UnixMicro())
 	sample := 0
-	darwinUsageReader = func(pid int) (darwinUsage, error) {
+	hostUsageReader = func(pid int) (hostUsage, error) {
 		if pid == 10 {
-			return darwinUsage{pid: 10, ppid: 1, start: oldStart, cpuNS: uint64(100+sample*10) * 1_000_000}, nil
+			return hostUsage{pid: 10, ppid: 1, start: oldStart, cpuNS: uint64(100+sample*10) * 1_000_000}, nil
 		}
 		if pid == 20 && sample == 1 {
-			return darwinUsage{}, errors.New("transient proc_pid_rusage failure")
+			return hostUsage{}, errors.New("transient proc_pid_rusage failure")
 		}
-		return darwinUsage{pid: 20, ppid: 10, start: oldStart + 1, cpuNS: uint64(500+sample*100) * 1_000_000}, nil
+		return hostUsage{pid: 20, ppid: 10, start: oldStart + 1, cpuNS: uint64(500+sample*100) * 1_000_000}, nil
 	}
-	darwinChildrenReader = func(pid int) ([]int, error) {
+	hostChildrenReader = func(pid int) ([]int, error) {
 		if pid == 10 {
 			return []int{20}, nil
 		}
 		return nil, nil
 	}
-	s := &darwinStats{
+	s := &treeStats{
 		pid: 10, rootStart: oldStart, tree: true, vm: &VM{ID: "transient", State: StateRunning},
-		lastCPU: make(map[darwinProcessIdentity]uint64),
+		lastCPU: make(map[hostProcessIdentity]uint64),
 	}
 	require.Zero(t, s.Collect().CPUPct)
 
@@ -158,9 +158,9 @@ func TestDarwinStatsReappearingOldChildGetsSafeBaseline(t *testing.T) {
 
 func TestDarwinStatsNewReusedPIDCountsOnlyNewLifetime(t *testing.T) {
 	intervalStart := time.Now().Add(-time.Second)
-	s := &darwinStats{
+	s := &treeStats{
 		lastTime: intervalStart,
-		lastCPU: map[darwinProcessIdentity]uint64{
+		lastCPU: map[hostProcessIdentity]uint64{
 			{pid: 20, start: uint64(intervalStart.Add(-time.Hour).UnixMicro())}: 900_000_000,
 		},
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,18 +42,24 @@ func socketDir(t *testing.T) string {
 	return dir
 }
 
-// fakeDaemon accepts connections where jerboad would (a Unix socket; TCP on
-// loopback where Unix sockets are not available) and gives each to handle. It
+// fakeDaemon accepts connections where jerboad would, on a Unix socket (Windows
+// has them too), and gives each to handle. It
 // returns the endpoint and the listener, which tests close to take the daemon
 // away. Connections still open are closed when the test ends.
 func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener) {
+	t.Helper()
+	return fakeDaemonOn(t, "unix", handle)
+}
+
+// fakeDaemonOn is fakeDaemon on network "unix" or "tcp" (loopback).
+func fakeDaemonOn(t *testing.T, network string, handle func(conn net.Conn)) (string, net.Listener) {
 	t.Helper()
 	var (
 		ln       net.Listener
 		endpoint string
 		err      error
 	)
-	if runtime.GOOS == "windows" {
+	if network == "tcp" {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		endpoint = "tcp://" + ln.Addr().String()
@@ -136,6 +143,9 @@ func returns(t *testing.T, what string, fn func() error) error {
 	case err := <-done:
 		return err
 	case <-time.After(patience):
+		// Where every goroutine is stuck is what tells a hang in the client
+		// from one in the operating system.
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 		t.Fatalf("%s did not return", what)
 		return nil
 	}
@@ -159,9 +169,19 @@ func TestClientFaults_DaemonDropsTheConnection(t *testing.T) {
 		"inside a string escape":  func(conn net.Conn) { _, _ = conn.Write([]byte(`{"jsonrpc":"2.0","error":{"message":"a\`)) },
 		"after the result's name": func(conn net.Conn) { _, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":`)) },
 	}
+	// On Windows an AF_UNIX close does not always wake the peer's pending
+	// read: on windows-latest a daemon that wrote part of a reply and closed
+	// left the client's Read waiting in about 1 run of 240, with or without
+	// a shutdown before the close. That is the operating system's delivery,
+	// not the client's handling of a cut reply, which these cases test; on
+	// Windows they run over loopback TCP, where the close always arrives.
+	network := "unix"
+	if runtime.GOOS == "windows" {
+		network = "tcp"
+	}
 	for name, misbehave := range cases {
 		t.Run(name, func(t *testing.T) {
-			endpoint, _ := fakeDaemon(t, afterRequest(misbehave))
+			endpoint, _ := fakeDaemonOn(t, network, afterRequest(misbehave))
 			c := dialFake(t, endpoint)
 			var info api.VMInfo
 			err := returns(t, "Get", func() error {
@@ -561,9 +581,6 @@ func TestClientFaults_ConcurrentCallersAllFailWhenTheDaemonDies(t *testing.T) {
 }
 
 func TestDialFaults_NothingUsableAtTheEndpoint(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket paths")
-	}
 	dir := socketDir(t)
 
 	// The daemon is not running.

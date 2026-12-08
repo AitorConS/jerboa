@@ -4,6 +4,7 @@ package apiserver
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -106,18 +107,25 @@ func TestKernel_RunRefusedWhereItCannotBoot(t *testing.T) {
 	require.Empty(t, e.mgr.List())
 }
 
-// mkfsBurrow stands in for `burrow mkfs IMG --size N --label L`: it writes
-// the magic and the label it was given, or fails with what burrow says.
+// mkfsBurrow stands in for `burrow mkfs IMG --size N --label L --uuid U`: it
+// writes the magic and the label it was given, or fails with what burrow
+// says. The UUID must be given: burrow's default reads /dev/urandom, which
+// Windows does not have.
 func mkfsBurrow(fail bool) func(ctx context.Context, args ...string) *exec.Cmd {
 	return func(ctx context.Context, args ...string) *exec.Cmd {
 		if fail {
 			return exec.CommandContext(ctx, "sh", "-c", `echo "burrow: no space left" >&2; exit 1`)
 		}
-		if len(args) != 6 || args[0] != "mkfs" || args[2] != "--size" || args[4] != "--label" {
+		if len(args) != 8 || args[0] != "mkfs" || args[2] != "--size" || args[4] != "--label" || args[6] != "--uuid" || !isHex32(args[7]) {
 			return exec.CommandContext(ctx, "false")
 		}
 		return exec.CommandContext(ctx, "sh", "-c", `printf 'BURROWFS%s' "$1" > "$0"`, args[1], args[5])
 	}
+}
+
+func isHex32(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == 16
 }
 
 func volumeDisk(t *testing.T, data []byte) string {

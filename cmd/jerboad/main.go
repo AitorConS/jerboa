@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package main
 
@@ -126,8 +126,8 @@ func newRootCmd() *cobra.Command {
 			vm.SetMemoryReclaim(memoryReclaim)
 			var fcOpts []vm.FCOption
 			if fcSecurityPath != "" {
-				if runtime.GOOS != "darwin" {
-					return fmt.Errorf("--fc-security is only supported on macOS")
+				if !hypervisorpkg.SparkHost {
+					return fmt.Errorf("--fc-security is only supported with Spark (macOS and Windows)")
 				}
 				data, err := os.ReadFile(fcSecurityPath)
 				if err != nil {
@@ -138,7 +138,7 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCSecurity(data))
 			}
-			if runtime.GOOS == "darwin" {
+			if hypervisorpkg.SparkHost {
 				// Without --spark-security, Spark guests resolve names where
 				// QEMU guests do.
 				dns := "1.1.1.1:53"
@@ -146,6 +146,9 @@ func newRootCmd() *cobra.Command {
 					dns = upstream
 				}
 				fcOpts = append(fcOpts, vm.WithFCDefaultDNS(dns))
+			}
+			if jerboaKernel == "" {
+				jerboaKernel = besideDaemon(jerboaKernelName)
 			}
 			if jerboaKernel != "" {
 				// The Rust kernel takes its configuration on the control
@@ -160,7 +163,11 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
-			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+			if err := restrictDataDirs(jerboaHome(), storePath, volumeStorePath(storePath), composeStorePath(storePath),
+				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
+				return fmt.Errorf("jerboad: %w", err)
+			}
+			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 				fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			}
 			switch nativePeering {
@@ -355,7 +362,16 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 	}
 	if hypervisor == hypervisorpkg.Firecracker {
 		var kerr error
-		if runtime.GOOS == "darwin" && fcKernelPath == "" {
+		if runtime.GOOS == "windows" {
+			// Spark on the Windows Hypervisor Platform boots the Rust
+			// kernel only: it is the one kernel there is, and images of
+			// the C kernel are refused with a reason when they are run.
+			if qemuJerboaKernel == "" {
+				kerr = fmt.Errorf("spark on Windows boots the jerboa kernel only: put %s beside jerboad.exe or pass --jerboa-kernel PATH", jerboaKernelName)
+			}
+			fcKernelPath = qemuJerboaKernel
+			kernelDir = ""
+		} else if runtime.GOOS == "darwin" && fcKernelPath == "" {
 			fcKernelPath = filepath.Join(toolsDir, "kernel.img")
 			if _, err := os.Stat(fcKernelPath); err != nil {
 				kerr = fmt.Errorf("spark needs the ARM64 ELF kernel: build kernel PLATFORM=virt and pass --spark-kernel or --tools-dir: %w", err)
@@ -380,6 +396,11 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		case kerr != nil:
 			return kerr
 		}
+	}
+	if runtime.GOOS == "windows" && hypervisor != hypervisorpkg.Firecracker {
+		// There is no QEMU on Windows: a daemon that cannot run Spark has
+		// nothing to run VMs with.
+		return fmt.Errorf("jerboad: Spark cannot run VMs on this Windows: %s", hypervisorReason)
 	}
 	switch hypervisor {
 	case hypervisorpkg.Firecracker:
@@ -442,7 +463,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		}
 		vm.WithGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), dnsUpstream).Answer)(qm)
 	}
-	if fm, ok := mgr.(*vm.FirecrackerManager); ok && runtime.GOOS == "darwin" {
+	if fm, ok := mgr.(*vm.FirecrackerManager); ok && hypervisorpkg.SparkHost {
 		upstream, err := fm.GuestDNSUpstream()
 		if err != nil {
 			return fmt.Errorf("spark DNS policy: %w", err)
@@ -816,8 +837,12 @@ func resolveSecret(flagValue, file, envVar string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("jerboad: %w", err)
 		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return "", fmt.Errorf("jerboad: %s is readable by other users (mode %04o); run chmod 600 %s", file, info.Mode().Perm(), file)
+		why, err := secretExposed(file, info)
+		if err != nil {
+			return "", fmt.Errorf("jerboad: %w", err)
+		}
+		if why != "" {
+			return "", fmt.Errorf("jerboad: %s is readable by other users: %s", file, why)
 		}
 		data, err := os.ReadFile(file) //nolint:gosec // operator-chosen secret file
 		if err != nil {
@@ -893,9 +918,47 @@ func resolveBurrow(named string) string {
 		}
 		return named
 	}
+	if beside := besideDaemon("burrow" + exeSuffix); beside != "" {
+		return beside
+	}
 	path, err := exec.LookPath("burrow")
 	if err != nil {
 		return ""
 	}
 	return path
+}
+
+// exeSuffix ends the name of an executable on this host.
+var exeSuffix = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
+
+// jerboaKernelName is the Rust kernel's file in a Windows installation,
+// beside jerboad.exe.
+const jerboaKernelName = "jkernel"
+
+// besideDaemon returns the path of name in the daemon's own directory when a
+// regular file is there, as a Windows installation lays them out; empty
+// otherwise, and always off Windows, where the kernel and tools are named.
+func besideDaemon(name string) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(filepath.Dir(exe), name)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
+}
+
+// jerboaHome is ~/.jerboa, whose files are all jerboa's, or "" without a
+// home directory.
+func jerboaHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".jerboa")
 }

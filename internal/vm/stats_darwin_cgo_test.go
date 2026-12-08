@@ -22,15 +22,15 @@ func TestDarwinStatsReadsLiveProcessTree(t *testing.T) {
 		_ = cmd.Wait()
 	})
 
-	root, err := readDarwinUsage(cmd.Process.Pid)
+	root, err := readHostUsage(cmd.Process.Pid)
 	require.NoError(t, err)
-	s := &darwinStats{
+	s := &treeStats{
 		pid: cmd.Process.Pid, rootStart: root.start, tree: true,
 		vm:      &VM{ID: "live-tree", State: StateRunning},
-		lastCPU: make(map[darwinProcessIdentity]uint64),
+		lastCPU: make(map[hostProcessIdentity]uint64),
 	}
 	require.Eventually(t, func() bool {
 		stats := s.Collect()
-		return stats.Source == darwinStatsSource+"-tree" && len(s.lastCPU) >= 2 && stats.MemBytes > root.rss
+		return stats.Source == hostStatsSource+"-tree" && len(s.lastCPU) >= 2 && stats.MemBytes > root.rss
 	}, 3*time.Second, 20*time.Millisecond)
 }

@@ -223,6 +223,16 @@ func (r *Reservation) Abort() {
 	_ = os.RemoveAll(r.dir)
 }
 
+// removeAbandoned removes what an Abort that raced VerifyArtifact left of
+// the staging directory: Windows does not delete a file another handle still
+// has open, so that Abort's RemoveAll can fail halfway. The directory's name
+// is this reservation's alone, so removing it again is always safe.
+func (r *Reservation) removeAbandoned() {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	_ = os.RemoveAll(r.dir)
+}
+
 // Publish verifies the staged artifact, enforces the quota with its real
 // size, writes the sidecar atomically and exposes the entry under its name.
 // info supplies the VM identity; integrity fields are filled here. check, when
@@ -235,6 +245,7 @@ func (r *Reservation) Publish(info Info, check func(Artifact) error) (Info, erro
 	}
 	if err != nil {
 		r.Abort()
+		r.removeAbandoned()
 		return Info{}, err
 	}
 	info.Version = SidecarVersion
@@ -248,6 +259,9 @@ func (r *Reservation) Publish(info Info, check func(Artifact) error) (Info, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.done {
+		// See removeAbandoned: the Abort that released this reservation ran
+		// while VerifyArtifact above held files open.
+		_ = os.RemoveAll(r.dir)
 		return Info{}, fmt.Errorf("snapshot %s: reservation already released", r.name)
 	}
 	fail := func(err error) error {

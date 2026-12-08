@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 )
 
 const (
@@ -24,7 +25,8 @@ type Choice struct {
 	Reason string
 }
 
-// Default picks the microVM backend (Firecracker on Linux, Spark on macOS)
+// Default picks the microVM backend (Firecracker on Linux, Spark on macOS
+// and Windows)
 // whenever this host can run it, and QEMU otherwise. fcBin is the microVM
 // executable to look for, by name or path;
 // binDir, when not empty, is also searched (the directory of the daemon in a
@@ -48,8 +50,8 @@ func choose(fcBin, binDir string, p probe) Choice {
 	bin := ""
 	if path, err := p.lookPath(fcBin); err == nil {
 		bin = path
-	} else if binDir != "" && p.isExecutable(filepath.Join(binDir, filepath.Base(fcBin))) {
-		bin = filepath.Join(binDir, filepath.Base(fcBin))
+	} else if beside := filepath.Join(binDir, exeName(filepath.Base(fcBin))); binDir != "" && p.isExecutable(beside) {
+		bin = beside
 	}
 	if bin == "" {
 		return Choice{Name: QEMU, Reason: "no " + fcBin + " binary was found"}
@@ -63,7 +65,25 @@ func hostProbe() probe {
 		lookPath:    exec.LookPath,
 		isExecutable: func(path string) bool {
 			info, err := os.Stat(path)
-			return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+			// Windows keeps no execute bit: an .exe is executable.
+			return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0)
 		},
 	}
 }
+
+// exeName is the file name of executable name on this host: name.exe on
+// Windows unless it already has an extension.
+func exeName(name string) string {
+	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// SparkHost reports whether this host's microVM backend is Spark: macOS on
+// the Hypervisor framework and Windows on the Windows Hypervisor Platform.
+const SparkHost = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// HostProblem is why this host cannot run its microVM backend, or "" when it
+// can: what `jerboa doctor` reports and the daemon logs.
+func HostProblem() string { return unsupported() }

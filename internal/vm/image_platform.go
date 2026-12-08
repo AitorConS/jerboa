@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -114,6 +114,9 @@ func (m *FirecrackerManager) ValidateImageLayout(_ string, _ bool) error {
 func (m *FirecrackerManager) ValidateImageKernel(kernel string) error {
 	switch kernel {
 	case "":
+		if !cKernelBoots {
+			return errCKernelUnsupported()
+		}
 		return nil
 	case imageKernelJerboa:
 		return m.validateImageKernel()

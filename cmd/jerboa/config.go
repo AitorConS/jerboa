@@ -68,8 +68,23 @@ var configKeys = []configKey{
 		launch: true,
 	},
 	{
+		name:  "daemon.backend",
+		help:  "Windows: where the daemon runs: native (default; jerboad.exe with VMs on Spark over the Windows Hypervisor Platform) or wsl (the dedicated WSL2 distro)",
+		field: func(c *config.Config) *string { return &c.Daemon.Backend },
+		parse: func(v string) (string, error) {
+			switch strings.ToLower(v) {
+			case config.BackendNative:
+				return "", nil // the default is stored as no choice
+			case config.BackendWSL:
+				return config.BackendWSL, nil
+			}
+			return "", fmt.Errorf("daemon.backend must be native or wsl, got %q", v)
+		},
+		launch: true,
+	},
+	{
 		name:  "daemon.jerboad_path",
-		help:  "macOS: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
+		help:  "macOS and native Windows: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
 		field: func(c *config.Config) *string { return &c.Daemon.JerboadPath },
 		parse: func(v string) (string, error) {
 			if !filepath.IsAbs(v) {
@@ -141,6 +156,8 @@ func (k configKey) display(v string) string {
 	switch {
 	case k.name == "hypervisor" && v == "":
 		return "auto"
+	case k.name == "daemon.backend" && v == "":
+		return config.BackendNative
 	case k.secret && v != "":
 		return maskSecret(v)
 	}

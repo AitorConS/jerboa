@@ -2,6 +2,8 @@ package hypervisor
 
 import (
 	"errors"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,7 +12,8 @@ import (
 func TestChoosePrefersFirecrackerWhereverItCanRun(t *testing.T) {
 	onPath := func(name string) (string, error) { return "/usr/bin/" + name, nil }
 	notOnPath := func(string) (string, error) { return "", errors.New("not found") }
-	beside := func(path string) bool { return path == "/bundle/bin/firecracker" }
+	bundled := filepath.Join("/bundle/bin", exeName("firecracker"))
+	beside := func(path string) bool { return path == bundled }
 	never := func(string) bool { return false }
 
 	got := choose("firecracker", "", probe{lookPath: onPath, isExecutable: never})
@@ -19,7 +22,7 @@ func TestChoosePrefersFirecrackerWhereverItCanRun(t *testing.T) {
 	// A bundle keeps the VMM beside the daemon, off PATH.
 	got = choose("firecracker", "/bundle/bin", probe{lookPath: notOnPath, isExecutable: beside})
 	require.Equal(t, Firecracker, got.Name)
-	require.Equal(t, "/bundle/bin/firecracker", got.FCBin)
+	require.Equal(t, bundled, got.FCBin)
 
 	got = choose("firecracker", "/bundle/bin", probe{lookPath: notOnPath, isExecutable: never})
 	require.Equal(t, QEMU, got.Name)
@@ -50,4 +53,14 @@ func TestParseAcceptsThePlatformNameAndTheLegacyOne(t *testing.T) {
 	require.ErrorContains(t, err, Values())
 	require.Equal(t, MicroVM, Public(Firecracker))
 	require.Equal(t, QEMU, Public(QEMU))
+}
+
+func TestExeNameAddsTheWindowsSuffixOnlyThere(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		require.Equal(t, "spark.exe", exeName("spark"))
+		require.Equal(t, "spark.exe", exeName("spark.exe"))
+	} else {
+		require.Equal(t, "spark", exeName("spark"))
+	}
+	require.Equal(t, runtime.GOOS == "darwin" || runtime.GOOS == "windows", SparkHost)
 }

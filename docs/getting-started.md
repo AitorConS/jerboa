@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Getting Started
-description: "Install jerboa on Linux, Windows (WSL2) or macOS, start the daemon, build an image, run a VM and use networks, DNS, volumes and compose."
+description: "Install jerboa on Linux, Windows or macOS, start the daemon, build an image, run a VM and use networks, DNS, volumes and compose."
 nav_order: 2
 ---
 
@@ -21,13 +21,13 @@ nav_order: 2
 Jerboa currently runs in three ways:
 
 - **Linux host**: `jerboa` talks to a native `jerboad` process over a Unix socket.
-- **Windows host**: `jerboa.exe` talks to `jerboad` running inside a dedicated WSL2 distro managed by `jerboa daemon`.
+- **Windows host** (preview): `jerboa.exe` and `jerboad.exe` run natively, and VMs run on Spark over the Windows Hypervisor Platform. See [Windows]({% link windows.md %}). The dedicated WSL2 distro of earlier releases remains available with `jerboa config set daemon.backend wsl`.
 - **macOS on Apple Silicon** (development preview): `jerboa` and `jerboad` run natively on the Mac, and VMs use Apple's Hypervisor.framework. See [Using Jerboa on macOS]({% link macos-guide.md %}).
 
 Notes:
 
 - Linux VM execution uses KVM; macOS runs ARM64 images with Spark (bundled; Jerboa's Hypervisor.framework fork of Firecracker) or QEMU.
-- Windows support is built around WSL2, not native Windows virtualization.
+- Native Windows runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the WSL2 backend runs both kernels.
 
 ## Prerequisites
 
@@ -47,14 +47,16 @@ Optional:
 
 ### Windows
 
-Required:
+Required for the native daemon (the default):
 
-- WSL2
-- a Linux distro available to host the dedicated Jerboa distro import
-- Go `1.25+` only if you build the CLI from source
+- Windows 10 1809 or later, Windows 11 or Windows Server 2022/2025, x86_64
+- virtualization turned on in the firmware (nested virtualization in a VM)
+- the **Windows Hypervisor Platform** feature, turned on once as administrator:
+  `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`,
+  then a restart
 
-The actual daemon and hypervisors run inside the imported `jerboa` WSL2 distro.
-Firecracker still requires KVM.
+For the WSL2 backend instead: WSL2, with nested virtualization for
+Firecracker. See [Windows]({% link windows.md %}).
 
 ### macOS
 
@@ -153,9 +155,23 @@ smaller.
 
 ### Windows
 
-On Windows the `jerboa` CLI ships with the **Jerboa Desktop app**, whose
-installer puts `jerboa` on your PATH. Install the app, then import the dedicated
-WSL2 distro that hosts the daemon:
+Unpack the native distribution and run its installer as yourself (no
+administrator): it copies `jerboa.exe`, `jerboad.exe`, `spark.exe`,
+`burrow.exe` and the Rust kernel to `%LOCALAPPDATA%\Programs\Jerboa` and puts
+them on your PATH.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\jerboa\install.ps1
+jerboa doctor
+```
+
+The **Jerboa Desktop app** also installs the CLI. To use the WSL2 backend,
+select it and import the dedicated distro that hosts the daemon:
+
+```powershell
+jerboa config set daemon.backend wsl
+```
+
 
 ```powershell
 jerboa daemon install
@@ -202,14 +218,18 @@ contents of the file. Prometheus sends it as `Authorization: Bearer <token>`.
 
 ### Windows daemon
 
-The daemon lives inside WSL2 and is usually started through the CLI:
+The native daemon runs as your user, detached from the terminal, and logs to
+`%USERPROFILE%\.jerboa\jerboad.log`:
 
 ```powershell
 jerboa daemon start
+jerboa daemon status
 jerboa daemon logs -f
 ```
 
-The Windows client auto-starts the daemon for daemon-backed commands when needed.
+The Windows client starts the daemon for daemon-backed commands when needed,
+with either backend. With `daemon.backend = wsl` the same commands manage the
+daemon inside the WSL2 distro.
 
 ### macOS daemon
 

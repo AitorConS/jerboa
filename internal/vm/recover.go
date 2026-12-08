@@ -1,15 +1,12 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
 import (
 	"bytes"
-	"errors"
 	"log/slog"
 	"os"
-	"runtime"
 	"runtime/debug"
-	"syscall"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/network"
@@ -28,16 +25,6 @@ func recoverGoroutine(what, vmID string) {
 
 // adoptPollInterval is how often a re-adopted VM's process is polled for exit.
 const adoptPollInterval = 2 * time.Second
-
-// processAlive reports whether a process with the given PID currently exists.
-// Signal 0 performs an existence/permission check without delivering a signal.
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
 
 // processOwnsVM verifies that the live process pid really is the QEMU instance
 // for vmID, guarding against PID reuse after the original process died. The
@@ -105,7 +92,7 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 // state behind. Best-effort: failures are logged at debug level.
 func reconcileNetwork(vmID string, cfg Config) {
 	defer recoverGoroutine("reconcile network", vmID)
-	if runtime.GOOS == "darwin" || cfg.NetworkName == "" {
+	if sparkHost || cfg.NetworkName == "" {
 		return
 	}
 	// The TAP name is assigned per VM at start and may not have been persisted;

@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -209,14 +209,14 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// Give this VM its own uniquely named TAP device. Several VMs can share a
 	// network (and its bridge), but a TAP can be enslaved to only one VM, so the
 	// device name must be per-VM rather than per-network.
-	if runtime.GOOS != "darwin" && v.Cfg.NetworkName != "" && v.Cfg.TapName == "" {
+	if !sparkHost && v.Cfg.NetworkName != "" && v.Cfg.TapName == "" {
 		v.Cfg.TapName = tapDeviceName(v.ID)
 	}
 
 	// Firecracker, unlike QEMU, does not create the tap or wire the bridge: it
 	// opens an existing tap by name. Set up the persistent tap + bridge here,
 	// before launching, so the guest is reachable on the host network.
-	if runtime.GOOS != "darwin" && v.Cfg.NetworkName != "" {
+	if !sparkHost && v.Cfg.NetworkName != "" {
 		if err := setupTAPNetwork(v.Cfg); err != nil {
 			slog.Warn(vmmName+" start: network setup failed", "vm_id", id, "err", err)
 		}
@@ -266,7 +266,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// Firecracker opens --log-path without O_CREAT and aborts if the file is
 	// missing ("Could not initialize logger: ... No such file or directory"),
 	// so create it before launching on Linux. The macOS adapter does not use it.
-	if runtime.GOOS != "darwin" {
+	if !sparkHost {
 		if err := ensureFile(vmmLog); err != nil {
 			_ = v.transition(StateStopped)
 			_ = os.Remove(cfgPath)
@@ -286,7 +286,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		args = append(args, "--enable-pci")
 	}
 	cmd := m.mkCmd(ctx, m.fcBin, args...)
-	if runtime.GOOS == "darwin" {
+	if sparkHost {
 		cmd = m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 	}
 
@@ -302,7 +302,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	}
 	cmd.Stdout = stdout
 	cmd.Stderr = io.Discard
-	if runtime.GOOS == "darwin" {
+	if sparkHost {
 		cmd.Stderr = &v.logBuf
 	}
 
@@ -722,7 +722,7 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 		cleanup()
 	}
 	_ = os.Remove(sockPath)
-	if runtime.GOOS != "darwin" {
+	if !sparkHost {
 		_ = os.Remove(fcVsockPath(v.ID))
 	}
 	cleanupFCConfig(cfgPath)
@@ -826,7 +826,7 @@ func (m *FirecrackerManager) restartVM(old *VM) {
 // writeFCConfig generates and writes the Firecracker JSON config file for v.
 // Returns the path to the written file.
 func (m *FirecrackerManager) writeFCConfig(id string, cfg Config, rootfsPath string) (string, error) {
-	if runtime.GOOS == "darwin" {
+	if sparkHost {
 		return m.writeNativeFCConfig(id, cfg, rootfsPath)
 	}
 	memMiB, err := parseMiB(cfg.Memory)
@@ -1107,7 +1107,7 @@ func ensureFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create dir for %s: %w", path, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // daemon-owned runtime log path
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|openNoFollow, 0o600) //nolint:gosec // daemon-owned runtime log path
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}

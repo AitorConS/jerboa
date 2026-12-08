@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package apiserver
 
@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
@@ -46,15 +45,6 @@ func (s *Server) SetSystemPaths(p SystemPaths) {
 // leftoverGrace keeps prune away from temporary files and staging directories
 // that an operation still running (a pull, an import) may be writing.
 const leftoverGrace = time.Hour
-
-// allocated returns the space a file really occupies. Volumes and VM disks
-// are sparse: their length says how big they may grow, not what they hold.
-func allocated(info fs.FileInfo) int64 {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return int64(st.Blocks) * 512 //nolint:unconvert // Blocks is int64 on some platforms and not others
-	}
-	return info.Size()
-}
 
 // treeUsage returns the number of regular files under root and the space they
 // occupy. A missing root is empty, not an error.
@@ -247,20 +237,6 @@ func (s *Server) systemDF() api.SystemDF {
 
 // filesystemSpace is statfsSpace, replaceable so tests can report a full disk.
 var filesystemSpace = statfsSpace
-
-// statfsSpace returns the size and the space available to the daemon on the
-// filesystem holding dir, or zeros when it cannot tell.
-func statfsSpace(dir string) (total, free int64) {
-	if dir == "" {
-		return 0, 0
-	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0, 0
-	}
-	bs := int64(st.Bsize)                               //nolint:unconvert // Bsize differs in type across platforms
-	return int64(st.Blocks) * bs, int64(st.Bavail) * bs //nolint:gosec,unconvert // block counts fit in int64
-}
 
 func (s *Server) handleSystemPrune(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
 	var p api.SystemPruneParams

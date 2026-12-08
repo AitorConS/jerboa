@@ -2,8 +2,10 @@ package image
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -622,4 +624,19 @@ func TestStore_SBOM(t *testing.T) {
 	}
 	_, err = s.SBOM("missing:latest")
 	require.ErrorContains(t, err, "not found")
+}
+
+func TestTagFileNameIsAValidFileNameThatReadsBack(t *testing.T) {
+	for _, ref := range []string{"probe:latest", "registry.example:5000/team/app:v1.2"} {
+		name := tagFileName(ref)
+		require.NotContains(t, name, "/")
+		if runtime.GOOS == "windows" {
+			require.NotContains(t, name, ":", "Windows refuses a colon in a file name")
+		} else {
+			require.Equal(t, url.PathEscape(ref), name, "the name earlier releases wrote")
+		}
+		back, err := url.PathUnescape(name)
+		require.NoError(t, err)
+		require.Equal(t, ref, back)
+	}
 }

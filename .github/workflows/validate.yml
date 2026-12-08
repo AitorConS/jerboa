@@ -60,6 +60,55 @@ jobs:
         go build -o /dev/null ./cmd/jerboa
         go build -o /dev/null ./cmd/jerboad
         go vet ./cmd/jerboa ./cmd/jerboad ./internal/network ./internal/vm
+  windows-build:
+    name: Windows cross-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.4
+        cache: true
+    # The native Windows daemon runs VMs on Spark over the Windows
+    # Hypervisor Platform; this catches windows-only files that stop
+    # compiling.
+    - name: Build jerboa and jerboad for windows/amd64
+      env:
+        GOOS: windows
+        GOARCH: amd64
+        CGO_ENABLED: '0'
+      run: |-
+        go build -o /dev/null ./cmd/jerboa
+        go build -o /dev/null ./cmd/jerboad
+        go vet ./cmd/jerboa ./cmd/jerboad ./internal/api ./internal/apiserver ./internal/hypervisor ./internal/network ./internal/snapshot ./internal/vm
+  windows-unit-tests:
+    name: Windows unit tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.4
+        cache: true
+    # No hypervisor here: these are the packages the native Windows daemon
+    # adds code to, tested for what they do without one (process identity,
+    # the Windows Hypervisor Platform diagnosis, the daemon backend choice,
+    # the snapshot and image stores, the API over a Unix socket, the network
+    # switch the daemon runs for Jerboa networks). Of cmd/jerboa, whose other
+    # tests assume Unix, only the lock that starts and stops the daemon.
+    - name: Run the native Windows daemon's unit tests
+      # bash stops at the first failing command; pwsh would report only the
+      # last one's status.
+      shell: bash
+      run: |-
+        go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
+        go test -count=1 -run 'TestDaemonLifecycleLock|TestDaemonStop|TestWaitForAnswer|TestAwaitDaemonExit|TestHungDaemonHelper' ./cmd/jerboa
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -462,6 +511,8 @@ jobs:
     needs:
     - tidy-check
     - darwin-build
+    - windows-build
+    - windows-unit-tests
     - lint
     - unit-tests
     - vuln-check

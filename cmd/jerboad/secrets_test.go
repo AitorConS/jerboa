@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,9 @@ func TestResolveSecret(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "from-file", got)
 
+	if runtime.GOOS == "windows" {
+		return // no permission bits; secrets_windows_test.go checks the ACL
+	}
 	require.NoError(t, os.Chmod(file, 0o644))
 	_, err = resolveSecret("", file, "JERBOA_TEST_SECRET")
 	require.ErrorContains(t, err, "readable by other users")

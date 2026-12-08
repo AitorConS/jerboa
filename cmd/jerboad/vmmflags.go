@@ -1,8 +1,6 @@
 package main
 
 import (
-	"runtime"
-
 	"github.com/spf13/pflag"
 
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
@@ -13,10 +11,10 @@ import (
 // is Firecracker. On macOS the --fc-* names that earlier releases wrote into
 // launchd services still work, hidden.
 func microVMFlags(fs *pflag.FlagSet, bin, security, kernel, metricsDir *string) {
-	if runtime.GOOS == "darwin" {
+	if hypervisorpkg.SparkHost {
 		fs.StringVar(bin, "spark-bin", hypervisorpkg.DefaultBin, "Spark executable to use (only with --hypervisor=spark)")
 		fs.StringVar(security, "spark-security", "", "Spark security policy JSON: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
-		fs.StringVar(kernel, "spark-kernel", "", "kernel Spark boots (default: tools-dir/kernel.img)")
+		fs.StringVar(kernel, "spark-kernel", "", "C kernel Spark boots on macOS (default: tools-dir/kernel.img); Windows boots only --jerboa-kernel")
 		for _, legacy := range []struct {
 			name, value string
 			target      *string

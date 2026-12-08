@@ -1,4 +1,4 @@
-//go:build linux || (darwin && arm64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -18,7 +18,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/snapshot"
@@ -368,7 +367,7 @@ func (m *FirecrackerManager) persistRestoreRunning(v *VM) error {
 func (m *FirecrackerManager) rollbackRestore(v *VM, cmd *exec.Cmd, socket string, cleanup func(), workDir string) error {
 	if cmd != nil && cmd.Process != nil {
 		m.stopRestoringGuest(socket)
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = terminateProcess(cmd.Process)
 		done := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(done) }()
 		select {
@@ -547,16 +546,16 @@ func (m *FirecrackerManager) recoverCreate(ctx context.Context, op snapshot.Oper
 // SIGTERM, then SIGKILL after snapshotTermGrace. Callers must have verified
 // ownership by PID and VM-specific socket.
 func terminateSupervisorPID(pid int, socket string) {
-	_ = syscall.Kill(pid, syscall.SIGTERM)
+	terminatePID(pid)
 	deadline := time.Now().Add(snapshotTermGrace)
 	for processAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if processAlive(pid) {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		killPID(pid)
 	}
 	_ = os.Remove(socket)
-	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+	if !processAlive(pid) {
 		slog.Info("snapshot recovery: terminated orphan restore supervisor", "pid", pid)
 	}
 }

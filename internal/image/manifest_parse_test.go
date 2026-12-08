@@ -1,6 +1,7 @@
 package image
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,9 @@ func TestParseManifestReadsBuiltManifests(t *testing.T) {
 	}, func(h string) string { return h })
 	hosts, err := ManifestHosts(m)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"/pkg/x (1).txt", "/bin/app"}, hosts)
+	// Host paths are made absolute the host's way, with forward slashes
+	// (C:/pkg/... on Windows).
+	require.ElementsMatch(t, []string{absPath(t, "/pkg/x (1).txt"), absPath(t, "/bin/app")}, hosts)
 }
 
 func TestVolumeManifestKeepsQuotesInFileNames(t *testing.T) {
@@ -69,8 +72,15 @@ func TestVolumeManifestKeepsQuotesInFileNames(t *testing.T) {
 	m := BuildVolumeManifest([]pkg.File{{GuestPath: name, HostPath: "/ctx/" + name}})
 	hosts, err := ManifestHosts(m)
 	require.NoError(t, err)
-	require.Equal(t, []string{"/ctx/" + name}, hosts)
+	require.Equal(t, []string{absPath(t, "/ctx/"+name)}, hosts)
 	root, err := ParseManifest(m)
 	require.NoError(t, err)
 	require.Equal(t, name, root.Tuple[0].Value.Tuple[0].Name)
+}
+
+func absPath(t *testing.T, p string) string {
+	t.Helper()
+	abs, err := filepath.Abs(p)
+	require.NoError(t, err)
+	return filepath.ToSlash(abs)
 }

@@ -69,11 +69,11 @@ func TestNativeX86CompatibilityIsExplicit(t *testing.T) {
 }
 
 func TestNativeStatsReadActualProcess(t *testing.T) {
-	if darwinStatsSource != "darwin-libproc" {
+	if hostStatsSource != "darwin-libproc" {
 		t.Skip("live Darwin resource accounting requires cgo/libproc")
 	}
 	v := &VM{ID: "test", State: StateRunning}
-	stats := newDarwinStatsCollector(os.Getpid(), v).Collect()
-	require.Equal(t, darwinStatsSource, stats.Source)
+	stats := newTreeStatsCollector(os.Getpid(), v).Collect()
+	require.Equal(t, hostStatsSource, stats.Source)
 	require.Greater(t, stats.MemBytes, int64(0))
 }

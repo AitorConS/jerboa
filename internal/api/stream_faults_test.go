@@ -340,9 +340,6 @@ func TestUpload_AuthenticatesItsOwnConnection(t *testing.T) {
 			got := make(chan received, 1)
 			oldEndpoint, oldLn := uploadDaemon(t, "old-token", acceptUpload(got, up.result))
 			c := dialUpload(t, oldEndpoint, "old-token")
-			if runtime.GOOS == "windows" {
-				t.Skip("needs a second daemon on the same Unix socket path")
-			}
 			path := oldEndpoint[len("unix://"):]
 			require.NoError(t, oldLn.Close())
 			newLn, err := net.Listen("unix", path)
@@ -542,9 +539,6 @@ func TestAttachFaults_GuestFailureIsReportedAfterAllOutput(t *testing.T) {
 }
 
 func TestListenFaults(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix socket paths")
-	}
 	dir := socketDir(t)
 
 	t.Run("stale socket of a killed daemon is replaced", func(t *testing.T) {
@@ -560,7 +554,9 @@ func TestListenFaults(t *testing.T) {
 		defer ln.Close()
 		info, err := os.Lstat(path)
 		require.NoError(t, err)
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		if runtime.GOOS != "windows" { // there the ACL decides; see endpoint_windows_test.go
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
 		conn, err := net.Dial("unix", path)
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
@@ -594,7 +590,11 @@ func TestListenFaults(t *testing.T) {
 		require.NoError(t, err)
 		defer held.Close()
 		_, err = api.Listen("tcp://" + held.Addr().String())
-		require.ErrorIs(t, err, syscall.EADDRINUSE)
+		inUse := syscall.EADDRINUSE
+		if runtime.GOOS == "windows" {
+			inUse = syscall.Errno(10048) // WSAEADDRINUSE
+		}
+		require.ErrorIs(t, err, inUse)
 		// The port's holder is not disturbed.
 		conn, err := net.Dial("tcp", held.Addr().String())
 		require.NoError(t, err)
@@ -628,6 +628,13 @@ func TestListenFaults(t *testing.T) {
 // reading the stream. The caller must see the daemon's reason, not the
 // broken pipe its own writes run into.
 func TestStreamFaults_RefusalReachesTheCallerOfACutStream(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Closing a socket with unread data resets the connection there,
+		// which discards the answer before the client reads it. jerboad
+		// drains the stream before it refuses for that reason (see
+		// TestImageBuild_BadArchiveIsRefusedWithItsReason in apiserver).
+		t.Skip("Windows discards the answer of a daemon that closes without reading")
+	}
 	refuse := func(conn net.Conn) {
 		var req api.Request
 		if json.NewDecoder(conn).Decode(&req) != nil {

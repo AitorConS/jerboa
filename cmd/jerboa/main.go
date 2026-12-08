@@ -65,7 +65,7 @@ func newRootCmd() *cobra.Command {
 			if tok := config.ResolveToken(); tok != "" {
 				config.SetSessionToken(tok)
 			}
-			if runtime.GOOS == "darwin" && config.ResolveToken() == "" && endpoint == config.DefaultEndpoint() {
+			if nativeLifecycle() && config.ResolveToken() == "" && endpoint == config.DefaultEndpoint() {
 				if tok, _, err := wslboot.LoadDaemonFile(daemonJSONPath()); err == nil && tok != "" {
 					config.SetSessionToken(tok)
 				}
@@ -73,6 +73,13 @@ func newRootCmd() *cobra.Command {
 			// On Windows the daemon lives in the dedicated WSL2 distro: auto-start
 			// it for any daemon-backed command, like Docker Desktop, and dial the
 			// distro's VM IP (loopback does not reach a secondary distro).
+			if windowsNativeDaemon() && needsDaemon(cmd) {
+				// The native daemon starts on first use, as the WSL2 one does.
+				if err := ensureNativeDaemon(cmd.Context(), endpoint); err != nil {
+					return err
+				}
+				return nil
+			}
 			if runtime.GOOS == "windows" && strings.HasPrefix(endpoint, "tcp://") && needsDaemon(cmd) {
 				dial, err := ensureDaemon(cmd.Context(), override)
 				if err != nil {
