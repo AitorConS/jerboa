@@ -69,11 +69,16 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # Runs before this change ran their tests under sudo and could leave
-    # root's daemons behind; the full-disk scenario still mounts under sudo.
+    # The full-disk scenario mounts a filesystem with sudo, and older runs
+    # on this persistent runner ran daemons as root: neither is stopped by
+    # the runner when a job is cancelled.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
-    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+    # This runner has no gh, so only the SHA-256 that spark.lock and
+    # kernel/rust-kernel.lock pin is checked here. That is enough: the lock
+    # files come from the reviewed checkout, and the GitHub-hosted rust-kernel
+    # job verifies the attestation of the same pinned bytes on every change.
+    - name: The pinned Spark, Rust kernel and burrow, digests checked
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
@@ -142,11 +147,15 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # Runs before this change ran their daemons under sudo and could leave
-    # them behind.
+    # Older runs on this persistent runner ran daemons as root, which the
+    # runner does not stop when a job is cancelled.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
-    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+    # This runner has no gh, so only the SHA-256 that spark.lock and
+    # kernel/rust-kernel.lock pin is checked here. That is enough: the lock
+    # files come from the reviewed checkout, and the GitHub-hosted rust-kernel
+    # job verifies the attestation of the same pinned bytes on every change.
+    - name: The pinned Spark, Rust kernel and burrow, digests checked
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
