@@ -234,6 +234,7 @@ jobs:
     - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
       env:
         GH_TOKEN: ${{ github.token }}
+        SPARK_REQUIRE_PROVENANCE: '1'
       run: |
         scripts/spark.sh "$RUNNER_TEMP/spark"
         scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
