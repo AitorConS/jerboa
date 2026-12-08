@@ -26,7 +26,11 @@ func TestParseRuntimeSpec(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, d.Opts)
 
-	for _, bad := range []string{"docker", "=jerboa", "x=podman", "d=docker,layout=compact", "q=jerboa,host"} {
+	k, err := parseRuntimeSpec("rust=jerboa,kernel=jerboa")
+	require.NoError(t, err)
+	require.Equal(t, "jerboa", k.Opts["kernel"])
+
+	for _, bad := range []string{"docker", "=jerboa", "x=podman", "d=docker,layout=compact", "d=docker,kernel=jerboa", "q=jerboa,host"} {
 		_, err := parseRuntimeSpec(bad)
 		require.Error(t, err, bad)
 	}

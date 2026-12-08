@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 )
 
 // Linux uses the upstream Firecracker command, config and process lifecycle.
@@ -44,5 +45,23 @@ func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 	restoreAdopted(ctx, m.store.List(), m.hchecker, func(id string) []string {
 		return []string{m.vmSockPath(id), fcVsockPath(id), fcConfigPath(id), m.vmmLogPath(id), m.rootfsPath(id)}
 	})
+	return nil
+}
+
+// validateImageKernel accepts the Rust kernel on x86_64 when the daemon was
+// given it: the kernel finds its devices on Firecracker's PCI bus and
+// reaches the daemon's control channel over vsock. Firecracker's ARM64
+// machine loads a Linux Image, takes message-signaled interrupts through
+// an ITS and has a 16550 for a console, none of which the kernel has.
+func (m *FirecrackerManager) validateImageKernel() error {
+	if runtime.GOARCH != "amd64" {
+		return errKernelNeedsSpark("Firecracker on ARM64")
+	}
+	if m.jerboaKernel == "" {
+		return fmt.Errorf("the image is for the jerboa kernel and this daemon has none; start jerboad with --jerboa-kernel PATH")
+	}
+	if info, err := os.Stat(m.jerboaKernel); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the image is for the jerboa kernel, which is not at %s", m.jerboaKernel)
+	}
 	return nil
 }

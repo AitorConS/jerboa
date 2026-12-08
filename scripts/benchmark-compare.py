@@ -74,7 +74,11 @@ def compare(base, new, threshold_scale=1.0):
 def run(script, build, args, work):
     command = [sys.executable, str(script), "--bin", str(build["bin"]), "--tools", str(build["tools"]),
                "--firecracker", str(build["firecracker"]), "--packages", str(args.packages), "--work", str(work),
-               "--cases", args.cases, "--network-seconds", str(args.network_seconds)]
+               "--cases", args.cases, "--network-seconds", str(args.network_seconds), "--fio-engine", args.fio_engine]
+    if build["jerboa_kernel"]:
+        command += ["--jerboa-kernel", str(build["jerboa_kernel"])]
+    if build["burrow"]:
+        command += ["--burrow", str(build["burrow"])]
     with open(str(work) + ".log", "w") as log:
         done = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
     if done.returncode:
@@ -90,7 +94,11 @@ def main():
         parser.add_argument(f"--{side}-bin", type=Path)
         parser.add_argument(f"--{side}-tools", type=Path, help="default: BIN/tools")
         parser.add_argument(f"--{side}-firecracker", type=Path)
+        parser.add_argument(f"--{side}-jerboa-kernel", type=Path, help="build the images for the Rust kernel, booted on this kernel")
+        parser.add_argument(f"--{side}-burrow", type=Path, help="burrow tool for the Rust kernel's images (default: BIN/burrow)")
     parser.add_argument("--packages", type=Path)
+    parser.add_argument("--fio-engine", default="libaio", choices=("libaio", "psync"),
+                        help="fio I/O engine of both builds; psync when one runs the Rust kernel, which has no Linux AIO")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--cases", default="startup,network,disk")
     parser.add_argument("--network-seconds", type=int, default=10)
@@ -108,7 +116,8 @@ def main():
             binary, vmm = getattr(a, side + "_bin"), getattr(a, side + "_firecracker")
             if not binary or not vmm or not a.packages:
                 parser.error("give --base and --new results, or both builds and --packages")
-            builds[side] = {"bin": binary, "tools": getattr(a, side + "_tools") or binary / "tools", "firecracker": vmm}
+            builds[side] = {"bin": binary, "tools": getattr(a, side + "_tools") or binary / "tools", "firecracker": vmm,
+                            "jerboa_kernel": getattr(a, side + "_jerboa_kernel"), "burrow": getattr(a, side + "_burrow")}
         if a.rounds < 1:
             parser.error("rounds must be at least one")
         work = a.work or Path(tempfile.mkdtemp(prefix="jbc-", dir="/tmp"))

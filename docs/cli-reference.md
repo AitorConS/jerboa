@@ -246,6 +246,7 @@ Key flags:
 | `--size-report[=text\|json]` | Before assembling, print what the image will contain grouped by program, runtime package, npm module, Python distribution and top-level project path. `json` prints every group to stdout (the build summary then goes to stderr) |
 | `--sbom <file>` | Also write the image's CycloneDX SBOM to `<file>`. Every build stores one with the image; `jerboa images sbom <ref>` prints it |
 | `--layout` | Disk image layout: `compact` (default; no boot code and no boot filesystem copy of the kernel, which the hypervisor loads itself: Firecracker, Spark, native ARM64 QEMU on macOS, and QEMU with KVM through PVH on Linux) or `standard` (BIOS boot code, needed for x86 emulation on macOS and for QEMU without KVM). x86 images built on macOS default to `standard`. An explicit flag overrides `[build] layout` |
+| `--kernel` | The kernel the image is for. Omitted: the C kernel, as before. `jerboa`: the new Rust kernel; the daemon writes the image with `burrow mkfs` (schema version 2 of the manifest, `"kernel": "jerboa"`), and only Spark on macOS boots it for now. `--layout` does not apply to it. See [the Rust kernel on Spark]({% link macos-spark.md %}#the-rust-kernel-preview) |
 | `--smoke` | Boot the image once after building, scan serial output for known failure signatures, then stop and remove the test VM |
 | `--allow-unsandboxed` | Honor `[build] sandbox = false` from `unikernel.toml`. Without it a project that sets it fails to build |
 | `--allow-build-network` | Honor `[build] network = true` from `unikernel.toml`. Without it a project that sets it (and has `[build] run` commands) fails to build |
@@ -758,6 +759,18 @@ Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
 
+### `jerboa volume convert <name>`
+
+Convert a volume of the C kernel's file system (TFS) to the Rust kernel's
+(Burrow), for images built with `--kernel jerboa`, which do not mount TFS.
+The daemon runs `burrow convert`, which copies files, directories, symbolic
+and hard links, holes, times, the label and the UUID, and then compares the
+copy with the source. The TFS disk is kept beside the volume as
+`disk-tfs.img` until the volume is removed; what is written after the
+conversion is not in it. A volume that holds Burrow already is left as it
+is. Rejected while any VM references the volume, and on a daemon without
+`--burrow`. A conversion cut short leaves the volume as it was.
+
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
 ### `jerboa volume rm <name>`
@@ -1035,6 +1048,8 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--fc-kernel` | Linux: Firecracker-compatible kernel path (auto-downloaded if omitted) |
 | `--spark-bin` | macOS: Spark binary path (only with `--hypervisor=spark`) |
 | `--spark-kernel` | macOS: ARM64 ELF kernel path (default `tools/kernel.img`) |
+| `--jerboa-kernel` | the Rust kernel (an ELF for the host's architecture, `jkernel.boot` from its build) that boots images built with `--kernel jerboa`, on Spark (macOS), on QEMU (macOS and Linux) and on Firecracker 1.13 or later (x86_64 Linux). Firecracker on ARM64 refuses such images. Without it they are refused at `run` with that reason |
+| `--burrow` | The `burrow` tool that builds images for the Rust kernel (default: `burrow` on PATH). Without it `build --kernel jerboa` is refused with that reason |
 | `--spark-security` | macOS: a JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark) |
 | `--snapshot-dir` | The private snapshot store (Firecracker on Linux, Spark on macOS) |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
@@ -1047,7 +1062,7 @@ The daemon runs as `root` inside the dedicated distro. The client persists rende
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
-| `--memory-reclaim` | Linux, Firecracker and QEMU: give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and the hypervisor releases their host memory. The balloon never takes memory a guest is using. QEMU needs version 5.1 or later; the daemon checks once and leaves the device out otherwise. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
+| `--memory-reclaim` | Linux, Firecracker and QEMU, and macOS Spark for images built with `--kernel jerboa`: give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and the hypervisor releases their host memory. The balloon never takes memory a guest is using. QEMU needs version 5.1 or later; the daemon checks once and leaves the device out otherwise. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
 | `--log-format` | Log format: `text` (default) or `json` |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |

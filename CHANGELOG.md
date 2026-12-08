@@ -24,6 +24,77 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Added
+
+- **Images for the new Rust kernel, on Spark (preview).** `jerboa build
+  --kernel jerboa` makes an image for Jerboa's new kernel with `burrow mkfs`;
+  its manifest says so (`schemaVersion` 2, `"kernel": "jerboa"`), and on macOS
+  `jerboa run` boots that kernel for it on Spark, with environment, published
+  ports and a clean stop. `jerboad` takes the kernel with `--jerboa-kernel`
+  and the tool with `--burrow` (default: `burrow` on PATH). Images built
+  without `--kernel` are unchanged, and every existing image keeps booting the
+  C kernel. Snapshots refuse these images with a reason for now. Older
+  daemons do not read schema version 2.
+
+- **QEMU boots images of the Rust kernel, on Linux and macOS.** With
+  `jerboad --hypervisor qemu --jerboa-kernel PATH` the daemon starts the
+  kernel on the machine its contract describes and answers its control
+  channel: the environment (never on QEMU's command line), the network,
+  volumes by label, `stop` as SIGTERM with a grace period, signals, and the
+  program's exit status, which `--restart on-failure` now follows. Guest
+  diagnostics reach `jerboa logs` as `guest: <level> ...`. On an ARM64
+  Linux host the kernel runs on `qemu-system-aarch64`, found beside the
+  x86 QEMU the daemon uses for the C kernel, unless `--qemu` names another.
+
+- **Firecracker boots images of the Rust kernel on x86_64 Linux.** With
+  `jerboad --hypervisor firecracker --jerboa-kernel PATH`, Firecracker
+  (1.13 or later) starts the kernel with its devices on PCI, and the daemon
+  answers the kernel's control channel over the VM's vsock device: the
+  environment (never on the kernel's command line), the network, volumes by
+  label, `stop` as SIGTERM with a grace period, signals, and the program's
+  exit status, which `--restart on-failure` follows. VMs of the C kernel on
+  Firecracker are unchanged. ARM64 Linux hosts still refuse these images on
+  Firecracker: use QEMU there.
+
+- **A pinned release of the Rust kernel.** `kernel/rust-kernel.lock` names
+  the release of `AitorConS/jerboa-kernel` this version runs (0.1.0) and the
+  SHA-256 of every file taken from it; `scripts/rust-kernel.sh DIR` fetches
+  the kernels and `burrow`, refuses any other bytes and, with `gh` and a
+  token, checks that the kernel repository's release workflow built them.
+  CI boots that kernel under `jerboad` on QEMU and Firecracker on every
+  change, and on ARM64 every night. The C kernel and its build are
+  unchanged.
+
+- **VMs of the Rust kernel use the jumbo frames of Jerboa's networks.** On
+  QEMU and Firecracker the daemon now tells the kernel the network's MTU,
+  9000, as the C kernel is told, instead of 1500; on Spark the kernel takes
+  the one Spark passes on. A card without mergeable receive buffers keeps
+  1500. TCP between two VMs moves a sixth of the packets it did.
+
+- **VMs of the Rust kernel give back the memory they free, on macOS too.**
+  The kernel reports free blocks of 2 MiB and more to Spark through a
+  virtio-balloon about two seconds after they are freed, and Spark returns
+  them to macOS; `jerboad --memory-reclaim=false` turns it off. It needs a
+  Spark that lists `memory_reclaim` in `spark --capabilities`; with an older
+  one the VM boots without it. VMs of the C kernel on Spark are unchanged.
+
+- **Volumes for images of the Rust kernel, and `jerboa volume convert`.**
+  `jerboa run -v` formats a new volume with Burrow, the new kernel's file
+  system, the first time an image built with `--kernel jerboa` mounts it,
+  and mounts a Burrow volume as it is. A volume of the C kernel's file
+  system is refused for these images with the way across: `jerboa volume
+  convert NAME` copies it into Burrow, verifies the copy and keeps the TFS
+  disk beside it (`disk-tfs.img`) until the volume is removed. Volumes of
+  images for the C kernel are unchanged.
+
+- **`jerboa build --kernel jerboa` warns of the system calls the program
+  makes that the new kernel does not have.** `burrow` reads them from the
+  program's code (including Go's, stripped or not), and the CLI prints
+  them as `warning:` lines; the image is built all the same. Calls the
+  kernel lacks by design (those Go's `os/exec` links) or that programs do
+  without are not warned of. A failure of `burrow` now says why instead
+  of only its exit status.
+
 ## [0.64.0] - 2026-12-04
 
 Kernel toolset 0.2.6.

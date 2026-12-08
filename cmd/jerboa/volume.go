@@ -27,6 +27,7 @@ func newVolumeCmd(endpoint *string, storePath *string, outputFmt *string, verbos
 		newVolumeInspectCmd(endpoint),
 		newVolumeSeedCmd(endpoint, verbose),
 		newVolumeMigrateCmd(endpoint, storePath),
+		newVolumeConvertCmd(endpoint),
 	)
 	return cmd
 }
@@ -322,6 +323,37 @@ func newVolumeRmCmd(endpoint *string) *cobra.Command {
 				return fmt.Errorf("volume rm: %w", err)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), args[0])
+			return nil
+		},
+	}
+}
+
+func newVolumeConvertCmd(endpoint *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "convert <name>",
+		Short: "Convert a volume to the jerboa kernel's file system",
+		Long: `Convert copies a volume of the C kernel's file system (TFS) into the
+jerboa kernel's (Burrow) and verifies the copy: files, links, holes, times,
+the label and the UUID. The TFS disk is kept beside the volume, as
+disk-tfs.img, until the volume is removed. A VM must not have the volume
+attached. What a VM of the jerboa kernel writes after the conversion is not
+in the kept disk.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := api.Dial(*endpoint)
+			if err != nil {
+				return fmt.Errorf("volume convert: %w", err)
+			}
+			defer func() { _ = client.Close() }()
+			res, err := client.VolumeConvert(cmd.Context(), args[0])
+			if err != nil {
+				return fmt.Errorf("volume convert: %w", err)
+			}
+			if !res.Converted {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s holds Burrow already\n", res.Name)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s converted; the TFS disk is kept at %s\n", res.Name, res.Kept)
 			return nil
 		},
 	}

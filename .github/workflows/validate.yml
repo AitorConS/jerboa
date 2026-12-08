@@ -161,6 +161,63 @@ jobs:
         if-no-files-found: error
         retention-days: 30
     if: inputs.full
+  rust-kernel:
+    # The Rust kernel that kernel/rust-kernel.lock pins, from its release
+    # in AitorConS/jerboa-kernel, under this change's daemon. The C kernel
+    # jobs above stay until the Rust kernel replaces it; this one runs
+    # beside them on GitHub's runners, which have KVM.
+    name: Rust kernel (${{ matrix.hypervisor }}, KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        hypervisor:
+        - qemu
+        - firecracker
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.4
+        cache: true
+    - name: KVM, QEMU and nftables
+      run: |
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        sudo apt-get update -q || true
+        sudo apt-get install -y -q qemu-system-x86 nftables
+    - name: Firecracker
+      if: matrix.hypervisor == 'firecracker'
+      run: scripts/rust-kernel-firecracker.sh "$RUNNER_TEMP/fc"
+    - name: The pinned Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+    - name: Daemon, CLI and the test app
+      run: |
+        make build BUILD_DIR="$RUNNER_TEMP/bin"
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/testapp" ./cmd/jerboa-bench/testapp
+    # Guest networking on Linux is a bridge and a tap per VM: the daemon
+    # needs CAP_NET_ADMIN, which this runner gives through sudo. Only the
+    # script runs as root; the builds above did not.
+    - name: An image of the Rust kernel built, run, reached, stopped and removed
+      run: |
+        fc=()
+        if [ "${{ matrix.hypervisor }}" = firecracker ]; then fc=(--fc-bin "$RUNNER_TEMP/fc/firecracker"); fi
+        sudo -n env "PATH=$PATH" scripts/rust-kernel-e2e.sh --hypervisor ${{ matrix.hypervisor }} \
+          --kernel "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
+          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e" "${fc[@]}"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: failure()
+      with:
+        name: rust-kernel-${{ matrix.hypervisor }}-logs
+        path: ${{ runner.temp }}/rk-e2e/*.log
+        retention-days: 14
   integration-tests:
     name: Integration Tests
     environment: kvm
@@ -409,6 +466,7 @@ jobs:
     - unit-tests
     - vuln-check
     - kernel-build
+    - rust-kernel
     - integration-tests
     - guest-tests
     - e2e-tests

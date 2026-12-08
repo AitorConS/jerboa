@@ -57,6 +57,7 @@ func newBuildCmd(endpoint *string, verbose *bool) *cobra.Command {
 		noPreflight bool
 		smoke       bool
 		layout      string
+		kernel      string
 		sizeReportF string
 		sbomOut     string
 		allow       buildAllow
@@ -316,7 +317,7 @@ project markers (go.mod, package.json, etc.).`,
 				}
 			}
 
-			imageLayout, err := image.ParseLayout(resolveLayout(layout, packageArchFor(cmd.Context())))
+			imageLayout, err := buildLayout(kernel, layout, cmd.Flags().Changed("layout"), packageArchFor(cmd.Context()))
 			if err != nil {
 				return fmt.Errorf("build: %w", err)
 			}
@@ -406,6 +407,7 @@ project markers (go.mod, package.json, etc.).`,
 				Ports:       runPorts,
 				DiskSize:    diskSize,
 				Layout:      imageLayout,
+				Kernel:      kernel,
 				Created:     sourceDateEpoch(),
 				SBOM:        bom,
 			}, pr)
@@ -414,9 +416,17 @@ project markers (go.mod, package.json, etc.).`,
 				return fmt.Errorf("build: %w", err)
 			}
 
+			if res.Kernel != kernel {
+				sp.Fail("Image assembly failed")
+				return fmt.Errorf("build: the daemon built %s:%s for the C kernel: it predates the jerboa kernel; update jerboad and build again", res.Name, res.Tag)
+			}
+
 			elapsed := time.Since(buildStart)
 			sizeStr := formatSize(res.DiskSize)
 			sp.Done(fmt.Sprintf("%s:%s  ·  %s  ·  built in %s", res.Name, res.Tag, sizeStr, formatDuration(elapsed)))
+			for _, w := range res.Warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+			}
 
 			// With --size-report=json, stdout carries only the JSON report.
 			summaryOut := cmd.OutOrStdout()
@@ -448,6 +458,7 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, package, npm module, Python distribution and top-level path: text or json")
 	cmd.Flags().Lookup("size-report").NoOptDefVal = "text"
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file (it is always stored with the image: see jerboa images sbom)")
+	cmd.Flags().StringVar(&kernel, "kernel", "", "the kernel the image is for: jerboa, the Rust kernel (an image made with burrow, run on Spark), or none for the C kernel")
 	cmd.Flags().StringVar(&layout, "layout", "", "disk image layout: compact (no boot code; the hypervisor loads the kernel) or standard (BIOS boot code, for x86 emulation and QEMU without KVM); default compact, standard for x86 images built on macOS")
 	cmd.Flags().IntVar(&port, "port", 0, "declared service port; enables network in the image manifest (required for HTTP servers)")
 	cmd.Flags().StringVarP(&configFile, "file", "f", "", "path to the unikernel.toml to use (default: <path>/unikernel.toml)")
@@ -945,6 +956,23 @@ func sourceDateEpoch() string {
 		return ""
 	}
 	return time.Unix(secs, 0).UTC().Format(time.RFC3339)
+}
+
+// buildLayout is the layout to build an image for kernel with. An image for
+// the Rust kernel has none: the kernel is loaded by the VMM and the disk is
+// its root file system.
+func buildLayout(kernel, layout string, layoutChosen bool, arch string) (string, error) {
+	switch kernel {
+	case image.KernelC:
+		return image.ParseLayout(resolveLayout(layout, arch))
+	case image.KernelJerboa:
+		if layoutChosen && layout != "" {
+			return "", fmt.Errorf("--layout does not apply to an image for the jerboa kernel")
+		}
+		return image.LayoutStandard, nil
+	default:
+		return "", fmt.Errorf("--kernel %q: want jerboa, or none for the C kernel", kernel)
+	}
 }
 
 // resolveLayout returns the image layout to build when neither --layout nor

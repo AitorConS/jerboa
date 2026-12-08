@@ -840,6 +840,14 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) (
 	return nil
 }
 
+// VolumeConvert converts the TFS volume name to Burrow, the file system of
+// the jerboa kernel.
+func (c *Client) VolumeConvert(ctx context.Context, name string) (VolumeConvertResult, error) {
+	var out VolumeConvertResult
+	err := c.call(ctx, "Volume.Convert", VolumeConvertParams{Name: name}, &out)
+	return out, err
+}
+
 func (c *Client) VolumeRemove(ctx context.Context, name, disk string) error {
 	return c.call(ctx, "Volume.Remove", VolumeRemoveParams{Name: name, DiskPath: disk}, nil)
 }

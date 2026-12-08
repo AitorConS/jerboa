@@ -78,6 +78,80 @@ overrides it. Jerboa does not download the Linux/x86 kernel used on Linux for th
 backend. The executable retains Spark's own code-signing and entitlement
 requirements; Jerboa does not rebuild or re-sign it.
 
+## The Rust kernel (preview)
+
+Jerboa's new kernel, written in Rust, boots on Spark. An image is built for it
+with `--kernel jerboa`, and the daemon needs the kernel and the `burrow` tool:
+
+```sh
+./dist/macos-arm64/jerboad \
+  --hypervisor spark \
+  --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
+  --tools-dir "$PWD/dist/macos-arm64/tools" \
+  --jerboa-kernel /path/to/jkernel.boot \
+  --burrow /path/to/burrow
+./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --kernel jerboa
+./dist/macos-arm64/jerboa run hello:latest -p 127.0.0.1:8080:8080 -e KEY=VALUE
+```
+
+Give the daemon `jkernel.boot`, which the kernel's `cargo xtask build` writes
+beside `jkernel`: the same kernel without its debug sections, 1.5 MB instead
+of 25. The kernel this version of Jerboa is tested with is the release that
+`kernel/rust-kernel.lock` pins; `scripts/rust-kernel.sh DIR` downloads it and
+`burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
+`DIR/jkernel-aarch64.boot` and `DIR/burrow` to pass to the daemon. Spark keeps the kernel file in memory while the machine runs, so
+`jkernel` costs each machine about 24 MB more on the host.
+
+The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
+schema version 2), and the daemon boots that kernel for it; images without
+the field keep booting the C kernel. Spark must offer the `v1` profile
+(`spark --capabilities`), through which the kernel receives the environment,
+network and mounts. `jerboa stop` delivers `SIGTERM` to the program, which the
+kernel then shuts down cleanly.
+
+The build warns of the system calls the program makes that the kernel does
+not have (`warning: /program makes system calls this kernel does not have
+...`); `burrow syscalls PROGRAM` lists every call it finds. A program may
+never reach a call it links, so the image is built all the same.
+
+The memory the program frees goes back to macOS about two seconds later:
+the kernel reports free blocks of 2 MiB and more through a virtio-balloon
+and Spark drops what is behind them, so the VM's footprint follows what the
+program uses instead of staying at its peak. `jerboad --memory-reclaim=false`
+leaves the device out. VMs of the C kernel on Spark do not get it, nor do
+VMs on a Spark whose `spark --capabilities` does not list `memory_reclaim`.
+
+Volumes (`-v`) hold Burrow, the new kernel's file system. A new volume is
+formatted with it on the first `run` that mounts it writable, with the
+volume's label; a volume that holds Burrow is mounted as it is. A volume of
+the C kernel's file system (TFS) is refused with the way across:
+`jerboa volume convert NAME` copies it into Burrow, verifies the copy and
+keeps the TFS disk beside it as `disk-tfs.img`, the way back to the C
+kernel until the volume is removed (what the program writes after the
+conversion is not in it). A converted volume is not mounted by images of
+the C kernel. An empty volume mounted `:ro` is refused, as it is for the C
+kernel.
+
+QEMU boots these images too (`jerboad --hypervisor qemu --jerboa-kernel
+PATH`, on macOS and on Linux): the daemon answers the kernel's control
+channel itself, with the same environment, network, volumes, stop and exit
+status as on Spark. On an ARM64 Linux host it uses `qemu-system-aarch64`
+(from the same directory as the default `qemu-system-x86_64`), with KVM
+where `/dev/kvm` opens and emulation otherwise. Memory reclaim there needs a
+QEMU whose balloon has the `vectors` property (QEMU 10 does; Debian 12's 7.2
+does not, and the daemon logs that the VMs keep the memory they free).
+
+Firecracker boots them on x86_64 Linux (`jerboad --hypervisor firecracker
+--jerboa-kernel PATH`, Firecracker 1.13 or later): the daemon starts it with
+`--enable-pci` and answers the control channel over the VM's vsock device,
+with the same environment, network, volumes, stop and exit status.
+
+Not yet supported for these images, and refused with that reason:
+snapshots, and Firecracker on ARM64 Linux, whose machine the kernel does not
+boot on. An older daemon that does not
+know `--kernel` builds for the C kernel; the CLI notices and says to update
+`jerboad`.
+
 ## Supported behavior
 
 ARM64 ELF guests can use 1-8 vCPUs, 64-8192 MiB of RAM (1-4 and 64-2048 with a

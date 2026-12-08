@@ -31,6 +31,11 @@ func snapshotPlatformEligible(c Config) error {
 	if c.EmulateX86 {
 		return fmt.Errorf("%w: x86 emulation is not a Spark configuration", ErrSnapshotUnsupported)
 	}
+	// Spark's snapshot of a v1 guest, with its control channel, has not
+	// been tried against the Rust kernel.
+	if c.ImageKernel == imageKernelJerboa {
+		return fmt.Errorf("%w: a VM of the jerboa kernel", ErrSnapshotUnsupported)
+	}
 	return nil
 }
 
@@ -49,7 +54,7 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 	cfg := v.Cfg
 	return snapshotCapture{
 		mac:      mac,
-		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.kernelImage) + 1<<20,
+		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.bootKernel(cfg)) + 1<<20,
 		capture: func(ctx context.Context, dst string) error {
 			op, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/snapshot/create", map[string]string{"snapshot_path": dst})
 			if err != nil {

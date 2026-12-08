@@ -141,6 +141,10 @@ type Config struct {
 	// envFile is the 0600 file holding Env for the QEMU fw_cfg (set only on
 	// the launch copy of the config); see writeGuestEnvFile.
 	envFile string
+	// ImageKernel is the kernel the image was built for: "" for the C
+	// kernel, imageKernelJerboa for the Rust kernel, which boots only on a
+	// VMM that speaks the control channel (Spark's v1 profile).
+	ImageKernel string `json:"image_kernel,omitempty"`
 	// ImageLayout is the layout of the image's disk ("" standard, "compact").
 	// QEMU boots a compact image by loading the kernel itself (PVH on x86).
 	ImageLayout string `json:"image_layout,omitempty"`
@@ -420,6 +424,8 @@ type VM struct {
 	cgroupMgr     *CgroupManager
 	portFwd       *network.Forwarder // userspace host→guest port publisher; nil when no PortMaps
 	qmpAddr       string             // QMP socket address ("unix:<path>" or "tcp:host:port"); set at start, cleared when stopped
+	// control is the Rust kernel's control channel on QEMU; nil otherwise.
+	control *controlHost
 	// qemuErrBuf captures QEMU's OWN stderr, kept separate from the guest serial
 	// console (which lands on stdout/logBuf). The monitor reads it to tell a
 	// clean guest exit(0) from QEMU's own exit(1): both surface as process status

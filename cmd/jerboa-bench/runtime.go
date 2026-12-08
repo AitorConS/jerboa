@@ -40,7 +40,7 @@ func parseRuntimeSpec(s string) (runtimeSpec, error) {
 	}
 	allowed := map[string]bool{"args": true, "image": true}
 	if spec.Kind == "jerboa" {
-		for _, k := range []string{"host", "layout", "network", "store", "bin"} {
+		for _, k := range []string{"host", "layout", "network", "store", "bin", "kernel"} {
 			allowed[k] = true
 		}
 	}
@@ -157,6 +157,9 @@ func (j *jerboaRuntime) Prepare(ctx context.Context, app appConfig) (imageInfo, 
 		"--port", strconv.Itoa(app.GuestPort), "--memory", app.Memory)
 	if l := j.spec.Opts["layout"]; l != "" {
 		args = append(args, "--layout", l)
+	}
+	if k := j.spec.Opts["kernel"]; k != "" {
+		args = append(args, "--kernel", k)
 	}
 	out, err := command(ctx, j.bin, args...)
 	if err != nil {

@@ -52,6 +52,29 @@ func (m *QEMUManager) ValidateImagePlatform(architecture string, emulate bool) e
 // imageLayoutCompact mirrors image.LayoutCompact (vm does not import image).
 const imageLayoutCompact = "compact"
 
+// imageKernelJerboa mirrors image.KernelJerboa.
+const imageKernelJerboa = "jerboa"
+
+// errKernelNeedsSpark says why an image for the Rust kernel does not run
+// on the VMM named vmm.
+func errKernelNeedsSpark(vmm string) error {
+	return fmt.Errorf("the image is for the jerboa kernel, which runs on Spark, QEMU and Firecracker on x86_64; this daemon runs VMs on %s: start jerboad with --hypervisor qemu --jerboa-kernel PATH", vmm)
+}
+
+// ValidateImageKernel accepts the C kernel's images, and the Rust kernel's
+// when the daemon was given that kernel: the daemon answers its control
+// channel.
+func (m *QEMUManager) ValidateImageKernel(kernel string) error {
+	switch kernel {
+	case "":
+		return nil
+	case imageKernelJerboa:
+		return m.validateJerboaKernel()
+	default:
+		return fmt.Errorf("the image is for an unknown kernel %q; update jerboa", kernel)
+	}
+}
+
 // ValidateImageLayout rejects image layouts QEMU cannot boot. A standard image
 // boots through its own boot code. A compact image has none, so QEMU loads the
 // kernel itself: the ARM64 kernel natively on macOS, and on Linux the x86 PVH
@@ -84,4 +107,17 @@ func (m *QEMUManager) ValidateImageLayout(layout string, emulate bool) error {
 // kernel directly and only reads the root filesystem from the image.
 func (m *FirecrackerManager) ValidateImageLayout(_ string, _ bool) error {
 	return nil
+}
+
+// ValidateImageKernel accepts the C kernel's images, and the Rust kernel's
+// where the VMM can boot them (validateImageKernel, per platform).
+func (m *FirecrackerManager) ValidateImageKernel(kernel string) error {
+	switch kernel {
+	case "":
+		return nil
+	case imageKernelJerboa:
+		return m.validateImageKernel()
+	default:
+		return fmt.Errorf("the image is for an unknown kernel %q; update jerboa", kernel)
+	}
 }

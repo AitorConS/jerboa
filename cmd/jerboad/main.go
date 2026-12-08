@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -73,6 +74,7 @@ func newRootCmd() *cobra.Command {
 		toolsDir       string
 		vmDiskDir      string
 		fcMetricsDir   string
+		jerboaKernel   string
 		portPublish    string
 		nativePeering  string
 		vmLogMaxBytes  int64
@@ -145,6 +147,13 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCDefaultDNS(dns))
 			}
+			if jerboaKernel != "" {
+				// The Rust kernel takes its configuration on the control
+				// channel: Spark answers it on macOS, the daemon on QEMU
+				// and, over vsock, on Firecracker.
+				fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
+				qemuJerboaKernel = jerboaKernel
+			}
 			if fcMetricsDir != "" {
 				if runtime.GOOS != "linux" {
 					return fmt.Errorf("--fc-metrics-dir is only supported on Linux")
@@ -191,6 +200,10 @@ func newRootCmd() *cobra.Command {
 	root.Flags().StringVar(&hypervisor, "hypervisor", "",
 		"Hypervisor backend: "+hypervisorpkg.Values()+" (overrides ~/.jerboa/config.toml; default auto: "+hypervisorpkg.Label+" where the host can run it, else QEMU)")
 	microVMFlags(root.Flags(), &fcBin, &fcSecurityPath, &fcKernelPath, &fcMetricsDir)
+	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
+		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (Spark on macOS, QEMU, and Firecracker on x86_64 Linux)")
+	root.Flags().StringVar(&burrowPath, "burrow", "",
+		"burrow tool that makes images for the Rust kernel (default: burrow on the PATH)")
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
 		"directory holding the kernel build toolchain (mkfs, boot.img, kernel.img); empty downloads/caches under ~/.jerboa/tools")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
@@ -248,6 +261,9 @@ func removedFlagError(err error) error {
 	}
 	return err
 }
+
+// qemuJerboaKernel is --jerboa-kernel, for the QEMU manager serve makes.
+var qemuJerboaKernel string
 
 func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
 	setupLogger(logFormat)
@@ -374,7 +390,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		// JERBOA_GUEST_HOST_ACCESS=1 restores guest access to the host's
 		// loopback and private addresses on macOS (Linux: the guard, below).
 		hostAccess := os.Getenv("JERBOA_GUEST_HOST_ACCESS") == "1"
-		mgr = vm.NewQEMUManager(qemuBin, vm.WithStore(vmStore), vm.WithMetrics(collectors), vm.WithKernel(filepath.Join(toolsDir, "kernel.img")), vm.WithDiskDir(vmDiskDir), vm.WithTrustedImages(trusted), vm.WithGuestHostAccess(hostAccess))
+		mgr = vm.NewQEMUManager(qemuBin, vm.WithStore(vmStore), vm.WithMetrics(collectors), vm.WithKernel(filepath.Join(toolsDir, "kernel.img")), vm.WithDiskDir(vmDiskDir), vm.WithTrustedImages(trusted), vm.WithGuestHostAccess(hostAccess), vm.WithJerboaKernel(qemuJerboaKernel))
 	default:
 		return fmt.Errorf("jerboad: unknown hypervisor %q (valid: %s)", hypervisor, hypervisorpkg.Values())
 	}
@@ -521,6 +537,12 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 			return tools.ResolveMkfs(rctx, toolsDir, "")
 		})
 		slog.Info("jerboad: image build enabled", "store", storePath)
+		if tool := resolveBurrow(burrowPath); tool != "" {
+			vmSrv.EnableBurrow(func(ctx context.Context, args ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, tool, args...)
+			})
+			slog.Info("jerboad: images for the jerboa kernel can be built", "burrow", tool)
+		}
 		// Builds are recorded as recipes over a content-addressed blob store
 		// beside the image store, so images can be pushed to a registry.
 		blobsPath := filepath.Join(filepath.Dir(storePath), "blobs")
@@ -854,4 +876,26 @@ func guestSource(netStore *network.Store) func(net.IP) bool {
 		}
 		return held
 	}
+}
+
+// burrowPath is --burrow: the tool that makes images for the Rust kernel.
+// A flag of the daemon read by serve, like the hypervisor's own.
+var burrowPath string
+
+// resolveBurrow returns the burrow tool to build images for the Rust
+// kernel with: the one named, or burrow on the PATH; empty when there is
+// none, and such builds are then refused with a reason.
+func resolveBurrow(named string) string {
+	if named != "" {
+		if info, err := os.Stat(named); err != nil || !info.Mode().IsRegular() {
+			slog.Warn("jerboad: --burrow names no file; images for the jerboa kernel cannot be built", "path", named)
+			return ""
+		}
+		return named
+	}
+	path, err := exec.LookPath("burrow")
+	if err != nil {
+		return ""
+	}
+	return path
 }

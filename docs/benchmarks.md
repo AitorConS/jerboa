@@ -69,6 +69,7 @@ these files as artifacts.
 | `network` | jerboa | Network to join (required on Linux for port publishing) |
 | `store` | jerboa | The daemon's `--store`, used to measure image sizes (default `~/.jerboa/images`) |
 | `layout` | jerboa | `standard` or `compact` |
+| `kernel` | jerboa | The kernel the test app's image is built for, as `jerboa build --kernel` takes it: `jerboa` for the Rust kernel, which the daemon needs `--jerboa-kernel` for |
 | `bin` | jerboa | A different `jerboa` CLI for this runtime |
 | `image` | both | Use a prebuilt image instead of the test app (sizes and binary verification are skipped) |
 | `args` | both | Extra, space-separated `run` flags, e.g. `args=--disk-io-engine async` or `args=-e POSTGRES_HOST_AUTH_METHOD=trust` |
@@ -149,6 +150,12 @@ with status 1 when the new build is worse than the base by more than the
 metric's threshold (10%, and 20% for random write) and, with two or more
 rounds, no new round is as good as the worst base round. `--base` and `--new`
 compare `results.json` files that already exist.
+
+To compare the C kernel with the Rust kernel, give the build that runs the
+Rust kernel `--new-jerboa-kernel KERNEL` (and `--new-burrow` if `burrow` is
+not in its directory): its images are then built with `--kernel jerboa`.
+That kernel has no Linux AIO, so pass `--fio-engine psync`, which both
+builds then use for random read and write.
 
 It needs a host that can run guests, so it is not part of the hosted CI:
 GitHub's macOS runners have no Hypervisor.framework. Run it before merging a

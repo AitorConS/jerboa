@@ -3,12 +3,15 @@
 package apiserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 func (s *Server) volumeUnused(disk string) error {
@@ -74,4 +77,40 @@ func (s *Server) handleVolumeRemove(raw json.RawMessage) (any, *api.RPCError) {
 		return nil, fail(err)
 	}
 	return map[string]string{"status": "ok"}, nil
+}
+
+// handleVolumeConvert moves a volume of the C kernel's file system to the
+// jerboa kernel's, keeping the TFS disk beside it. No VM may have it
+// attached, and none can attach it while the conversion runs.
+func (s *Server) handleVolumeConvert(ctx context.Context, raw json.RawMessage) (any, *api.RPCError) {
+	s.resourceMu.Lock()
+	defer s.resourceMu.Unlock()
+	var p api.VolumeConvertParams
+	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" {
+		return nil, &api.RPCError{Code: -32602, Message: "invalid volume convert parameters"}
+	}
+	if s.volStore == nil {
+		return nil, volumeRPCError(fmt.Errorf("volume store disabled"))
+	}
+	if s.burrow == nil {
+		return nil, &api.RPCError{Code: -32000, Message: "this daemon cannot convert volumes for the jerboa kernel: start jerboad with --burrow PATH, or put burrow on its PATH"}
+	}
+	vol, err := s.volStore.Get(p.Name)
+	if err != nil {
+		return nil, volumeRPCError(err)
+	}
+	if err := s.volumeUnused(vol.DiskPath); err != nil {
+		return nil, volumeRPCError(err)
+	}
+	kept, err := volume.ConvertToBurrow(ctx, vol.DiskPath, s.burrowConvert)
+	if err != nil {
+		return nil, volumeRPCError(err)
+	}
+	return api.VolumeConvertResult{Name: p.Name, Converted: kept != "", Kept: kept}, nil
+}
+
+// burrowConvert copies a TFS volume into a new Burrow image with the burrow
+// tool, which verifies the copy.
+func (s *Server) burrowConvert(ctx context.Context, src, dst string, size int64) error {
+	return runBurrow(s.burrow(ctx, "convert", src, dst, "--size", strconv.FormatInt(size, 10)))
 }
