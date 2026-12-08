@@ -123,8 +123,12 @@ keep running, and the next daemon adopts them.
 - `jerboad` closes every directory it keeps state in (`--store`,
   `--snapshot-dir`, `--vm-disk-dir` and those beside the store) to you,
   SYSTEM and Administrators when it starts, since Windows has no file modes
-  for its stores to check. Give it directories of its own: a file another
-  user already put in a directory they could write to stays theirs.
+  for its stores to check. A directory closed already is left as it is. One
+  outside `%USERPROFILE%\.jerboa` that is open to others and already holds
+  files is refused rather than closed, because closing it would change the
+  access of every file in it, and those may not be jerboa's. Give jerboad a
+  new or empty directory: it closes that one itself. A file another user put
+  in a directory before it was closed stays theirs.
 - A token file given to `jerboad` with `--auth-token-file` (or
   `--observability-token-file`) is not refused for being readable by others:
   Windows has no file modes, and its ACL decides. Keep it in your profile.

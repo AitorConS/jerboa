@@ -163,7 +163,7 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
-			if err := restrictDataDirs(storePath, volumeStorePath(storePath), composeStorePath(storePath),
+			if err := restrictDataDirs(jerboaHome(), storePath, volumeStorePath(storePath), composeStorePath(storePath),
 				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
 				return fmt.Errorf("jerboad: %w", err)
 			}
@@ -947,4 +947,14 @@ func besideDaemon(name string) string {
 		return ""
 	}
 	return path
+}
+
+// jerboaHome is ~/.jerboa, whose files are all jerboa's, or "" without a
+// home directory.
+func jerboaHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".jerboa")
 }
