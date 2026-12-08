@@ -145,7 +145,18 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 		return err
 	}
 	defer unlock()
-	if wslboot.Healthy(ctx, endpoint, token) {
+	healthy := func() bool { return wslboot.Healthy(ctx, endpoint, token) }
+	if healthy() {
+		fmt.Fprintf(out, "daemon already running at %s\n", endpoint)
+		return nil
+	}
+	// A daemon an earlier start gave up on may still be coming up (adopting
+	// its VMs). A second one beside it would take the pid file, and stop
+	// would leave the first running untracked: give it the same time to
+	// answer, then end it.
+	if up, err := settleRecordedDaemon(ctx, healthy); err != nil {
+		return err
+	} else if up {
 		fmt.Fprintf(out, "daemon already running at %s\n", endpoint)
 		return nil
 	}
@@ -236,20 +247,31 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 		<-exited
 		return fmt.Errorf("record daemon pid: %w", err)
 	}
-	deadline := time.NewTimer(nativeStartTimeout)
-	defer deadline.Stop()
-	tick := time.NewTicker(250 * time.Millisecond)
-	defer tick.Stop()
-	for !wslboot.Healthy(ctx, endpoint, token) {
+	var exitErr error
+	gone := func() bool {
 		select {
-		case err := <-exited:
-			return fmt.Errorf("native daemon exited at start; see %s: %w", logPath, err)
-		case <-deadline.C:
-			return fmt.Errorf("native daemon did not answer within %s; see %s", nativeStartTimeout, logPath)
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for the native daemon: %w", ctx.Err())
-		case <-tick.C:
+		case exitErr = <-exited:
+			return true
+		default:
+			return false
 		}
+	}
+	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout, 250*time.Millisecond)
+	switch {
+	case outcome == processExited:
+		_ = os.Remove(nativePIDPath())
+		return fmt.Errorf("native daemon exited at start; see %s: %w", logPath, exitErr)
+	case outcome == timedOut:
+		// A daemon this start gives up on is ended, not left to come up
+		// untracked beside the next one; its VMs are Spark processes and the
+		// next daemon adopts them.
+		_ = daemon.Process.Kill()
+		<-exited
+		_ = os.Remove(nativePIDPath())
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("native daemon did not answer within %s and was ended; see %s", nativeStartTimeout, logPath)
 	}
 	if err := wslboot.SaveDaemonFile(daemonJSONPath(), token, endpoint); err != nil {
 		return err
@@ -347,6 +369,41 @@ func awaitDaemonExit(ctx context.Context, pid int, timeout time.Duration) (bool,
 	return true, nil
 }
 
+// settleRecordedDaemon deals with a live jerboad named by the pid file that
+// does not answer yet: it waits up to the start timeout for it to answer,
+// and ends it if it does not. It reports whether that daemon now answers.
+func settleRecordedDaemon(ctx context.Context, healthy func() bool) (bool, error) {
+	pid := recordedDaemonPID()
+	if pid == 0 {
+		return false, nil
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false, nil // gone already
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // our own handle
+	if !isJerboad(h) {
+		return false, nil
+	}
+	gone := func() bool {
+		ev, _ := windows.WaitForSingleObject(h, 0)
+		return ev == windows.WAIT_OBJECT_0
+	}
+	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout, 250*time.Millisecond)
+	if err != nil {
+		return false, err
+	}
+	switch outcome {
+	case answered:
+		return true, nil
+	case timedOut:
+		if _, err := awaitDaemonExit(ctx, pid, 0); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 func isJerboad(h windows.Handle) bool {
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
@@ -360,8 +417,9 @@ func isJerboad(h windows.Handle) bool {
 // jerboa command that is starting or stopping the daemon. A stop holds the
 // lock for up to about 40s (5s to ask, the stop timeout to wait for the
 // process, 5s after ending it, the stop timeout for the API to go quiet) and
-// a start for its own timeout; the wait covers one of each ahead of it.
-const lifecycleLockWait = nativeStartTimeout + 3*nativeStopTimeout
+// a start for up to twice its timeout (a recorded daemon still coming up,
+// then its own); the wait covers one of each ahead of it.
+const lifecycleLockWait = 2*nativeStartTimeout + 3*nativeStopTimeout
 
 // lockDaemonLifecycle makes starting and stopping the native daemon one at a
 // time across jerboa processes, with an exclusive lock on dir\daemon.lock.
