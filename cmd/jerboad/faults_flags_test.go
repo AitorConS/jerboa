@@ -214,7 +214,7 @@ func TestFaults_FirecrackerSecurityPolicy(t *testing.T) {
 	}
 	if runtime.GOOS != "darwin" {
 		err := validate(t, append(sock, "--fc-security", policy(`{}`))...)
-		requireRefused(t, err, "only supported on macOS")
+		requireRefused(t, err, "only supported with Spark")
 		return
 	}
 	requireRefused(t, validate(t, append(sock, "--spark-security", filepath.Join(t.TempDir(), "absent.json"))...),

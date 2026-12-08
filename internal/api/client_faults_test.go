@@ -75,7 +75,16 @@ func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer func() { _ = conn.Close() }()
+				defer func() {
+					// TEMPORARY experiment: does an explicit shutdown wake the
+					// peer's pending read on Windows where a bare close does not?
+					if os.Getenv("JERBOA_TEST_CLOSEWRITE") != "" {
+						if uc, ok := conn.(*net.UnixConn); ok {
+							_ = uc.CloseWrite()
+						}
+					}
+					_ = conn.Close()
+				}()
 				handle(conn)
 			}()
 		}

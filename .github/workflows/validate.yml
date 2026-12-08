@@ -105,7 +105,10 @@ jobs:
     - name: TEMPORARY stress of the dropped-connection test (removed before merge)
       shell: bash
       continue-on-error: true
-      run: go test -count=40 -timeout 20m -run 'TestClientFaults_DaemonDropsTheConnection' ./internal/api
+      run: |-
+        go test -count=40 -timeout 20m -run 'TestClientFaults_DaemonDropsTheConnection' ./internal/api 2>&1 | grep -E -- '--- FAIL: .*/|^(ok|FAIL)' | sort | uniq -c || true
+        echo '== with CloseWrite'
+        JERBOA_TEST_CLOSEWRITE=1 go test -count=40 -timeout 20m -run 'TestClientFaults_DaemonDropsTheConnection' ./internal/api 2>&1 | grep -E -- '--- FAIL: .*/|^(ok|FAIL)' | sort | uniq -c || true
     - name: Run the native Windows daemon's unit tests
       # bash stops at the first failing command; pwsh would report only the
       # last one's status.
