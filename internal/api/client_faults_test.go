@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/pprof"
 	"strings"
 	"sync"
@@ -47,15 +48,27 @@ func socketDir(t *testing.T) string {
 // away. Connections still open are closed when the test ends.
 func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener) {
 	t.Helper()
+	return fakeDaemonOn(t, "unix", handle)
+}
+
+// fakeDaemonOn is fakeDaemon on network "unix" or "tcp" (loopback).
+func fakeDaemonOn(t *testing.T, network string, handle func(conn net.Conn)) (string, net.Listener) {
+	t.Helper()
 	var (
 		ln       net.Listener
 		endpoint string
 		err      error
 	)
-	path := filepath.Join(socketDir(t), "d.sock")
-	ln, err = net.Listen("unix", path)
-	require.NoError(t, err)
-	endpoint = "unix://" + path
+	if network == "tcp" {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		endpoint = "tcp://" + ln.Addr().String()
+	} else {
+		path := filepath.Join(socketDir(t), "d.sock")
+		ln, err = net.Listen("unix", path)
+		require.NoError(t, err)
+		endpoint = "unix://" + path
+	}
 	var (
 		mu    sync.Mutex
 		conns []net.Conn
@@ -75,16 +88,7 @@ func fakeDaemon(t *testing.T, handle func(conn net.Conn)) (string, net.Listener)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer func() {
-					// TEMPORARY experiment: does an explicit shutdown wake the
-					// peer's pending read on Windows where a bare close does not?
-					if os.Getenv("JERBOA_TEST_CLOSEWRITE") != "" {
-						if uc, ok := conn.(*net.UnixConn); ok {
-							_ = uc.CloseWrite()
-						}
-					}
-					_ = conn.Close()
-				}()
+				defer func() { _ = conn.Close() }()
 				handle(conn)
 			}()
 		}
@@ -165,9 +169,19 @@ func TestClientFaults_DaemonDropsTheConnection(t *testing.T) {
 		"inside a string escape":  func(conn net.Conn) { _, _ = conn.Write([]byte(`{"jsonrpc":"2.0","error":{"message":"a\`)) },
 		"after the result's name": func(conn net.Conn) { _, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":`)) },
 	}
+	// On Windows an AF_UNIX close does not always wake the peer's pending
+	// read: on windows-latest a daemon that wrote part of a reply and closed
+	// left the client's Read waiting in about 1 run of 240, with or without
+	// a shutdown before the close. That is the operating system's delivery,
+	// not the client's handling of a cut reply, which these cases test; on
+	// Windows they run over loopback TCP, where the close always arrives.
+	network := "unix"
+	if runtime.GOOS == "windows" {
+		network = "tcp"
+	}
 	for name, misbehave := range cases {
 		t.Run(name, func(t *testing.T) {
-			endpoint, _ := fakeDaemon(t, afterRequest(misbehave))
+			endpoint, _ := fakeDaemonOn(t, network, afterRequest(misbehave))
 			c := dialFake(t, endpoint)
 			var info api.VMInfo
 			err := returns(t, "Get", func() error {

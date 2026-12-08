@@ -44,13 +44,19 @@ func (s daemonStop) run(ctx context.Context) (bool, error) {
 	running := reached || found
 	deadline := time.Now().Add(s.settle)
 	for s.healthy(ctx) {
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
+			return true, fmt.Errorf("waiting for the daemon to stop: %w", err)
+		}
+		if time.Now().After(deadline) {
 			if askErr != nil {
 				return true, fmt.Errorf("stop native daemon: %w", askErr)
 			}
 			return true, fmt.Errorf("the daemon is still answering after %s", s.settle)
 		}
-		time.Sleep(s.poll)
+		select {
+		case <-ctx.Done():
+		case <-time.After(s.poll):
+		}
 	}
 	return running, nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -117,6 +118,26 @@ func TestDaemonStop(t *testing.T) {
 				t.Fatal("the daemon still answers after a stop that succeeded")
 			}
 		})
+	}
+}
+
+// A canceled stop returns as soon as it is canceled, not after the settle
+// period, and says why.
+func TestDaemonStopReturnsWhenCanceled(t *testing.T) {
+	d := stoppableDaemon{answers: true, askErr: errors.New("hung")}
+	stop := d.stop(0)
+	stop.settle, stop.poll = time.Hour, time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	// Canceled while the loop waits between checks: with an hour-long poll,
+	// only a wait that watches ctx returns.
+	var once sync.Once
+	stop.healthy = func(context.Context) bool {
+		once.Do(func() { time.AfterFunc(10*time.Millisecond, cancel) })
+		return true
+	}
+	running, err := stop.run(ctx)
+	if !running || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, %v; want running and context.Canceled", running, err)
 	}
 }
 
