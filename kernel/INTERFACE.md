@@ -13,17 +13,11 @@ below needs the matching change on the other.
 
 | Host | Backend | Guest architecture | Kernel platform |
 |---|---|---|---|
-| Linux, and Windows inside the WSL2 distro | Firecracker | x86_64 | `pc` |
-| Linux, and Windows inside the WSL2 distro | QEMU (`qemu-system-x86_64`, KVM when `/dev/kvm` opens, else TCG) | x86_64 | `pc` |
 | macOS on Apple Silicon | Spark, the Hypervisor.framework fork of Firecracker | arm64 | `virt` |
-| macOS on Apple Silicon | QEMU (`qemu-system-aarch64 -machine virt,gic-version=3,highmem=on -accel hvf`) | arm64 | `virt` |
-| macOS on Apple Silicon | QEMU x86 emulation (`qemu-system-x86_64 -accel tcg`, `jerboa run --emulate-x86`) | x86_64 | `pc` |
 
-Without a choice the daemon runs Firecracker (Spark on macOS) wherever the host
-can, and QEMU otherwise; `jerboa config set hypervisor` or
-`jerboad --hypervisor` overrides it (`internal/hypervisor`,
-`cmd/jerboad/main.go`). Firecracker and Spark only run images of the host's
-own architecture; QEMU is the only backend that emulates x86.
+Spark is the only hypervisor (`internal/vm`, `cmd/jerboad/main.go`), and it
+runs only images of the host's own architecture. On Linux and Windows it
+boots only the Rust kernel; this C kernel boots only on macOS.
 
 The kernel toolset lives in the daemon's tools directory (`--tools-dir`,
 default `~/.jerboa/tools` of the daemon's user, `/root/.jerboa/tools` in the
@@ -78,11 +72,6 @@ not this tuple.
 
 | Backend | What is loaded | How |
 |---|---|---|
-| QEMU on Linux, standard image | The image's own boot code and kernel | BIOS boot of the first `-drive` |
-| QEMU on Linux, compact image | `kernel.img` from the tools directory | `-kernel`; the x86 PVH entry needs KVM, so without it compact images are refused |
-| QEMU on macOS | `kernel.img` (arm64 ELF) from the tools directory | `-kernel`, the image as a `virtio-blk-pci` drive |
-| QEMU x86 emulation on macOS | The image's own boot code and kernel | BIOS boot; compact images are refused |
-| Firecracker | `kernel-fc.img` (fetched into the tools directory if missing), or `--fc-kernel` | `boot-source.kernel_image_path` in the `--config-file` JSON, with `boot_args` |
 | Spark | `kernel.img` (arm64 ELF) from the tools directory, or `--spark-kernel` | `boot-source` with `boot_protocol: "elf"` in its config file |
 
 On `pc`, the kernel takes its command line from the Linux boot parameters

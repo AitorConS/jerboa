@@ -45,6 +45,9 @@ Which versions exist, and where:
   --hypervisor` and the `hypervisor` key of `jerboa config` are gone, with
   the nftables guard and kernel NAT they needed on Linux. There is no
   upgrade path from a QEMU or Firecracker setup: Jerboa restarts at 0.1.0.
+  Without QEMU, macOS on Intel and x86 emulation on Apple Silicon
+  (`jerboa run --emulate-x86`) are no longer supported: Spark runs on Apple
+  Silicon only, and only images of the host's architecture.
 
 ### Added
 
