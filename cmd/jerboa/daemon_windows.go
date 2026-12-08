@@ -256,7 +256,7 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 			return false
 		}
 	}
-	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout, 250*time.Millisecond)
+	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout)
 	switch {
 	case outcome == processExited:
 		_ = os.Remove(nativePIDPath())
@@ -389,7 +389,7 @@ func settleRecordedDaemon(ctx context.Context, healthy func() bool) (bool, error
 		ev, _ := windows.WaitForSingleObject(h, 0)
 		return ev == windows.WAIT_OBJECT_0
 	}
-	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout, 250*time.Millisecond)
+	outcome, err := waitForAnswer(ctx, healthy, gone, nativeStartTimeout)
 	if err != nil {
 		return false, err
 	}

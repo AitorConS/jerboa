@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,6 +130,9 @@ func returns(t *testing.T, what string, fn func() error) error {
 	case err := <-done:
 		return err
 	case <-time.After(patience):
+		// Where every goroutine is stuck is what tells a hang in the client
+		// from one in the operating system.
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 		t.Fatalf("%s did not return", what)
 		return nil
 	}

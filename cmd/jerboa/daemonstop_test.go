@@ -125,13 +125,13 @@ func TestWaitForAnswer(t *testing.T) {
 	t.Run("a daemon that comes up answers", func(t *testing.T) {
 		checks := 0
 		healthy := func() bool { checks++; return checks > 3 }
-		got, err := waitForAnswer(context.Background(), healthy, never, time.Minute, time.Millisecond)
+		got, err := waitForAnswer(context.Background(), healthy, never, time.Minute)
 		if err != nil || got != answered {
 			t.Fatalf("got %v, %v; want answered", got, err)
 		}
 	})
 	t.Run("a daemon that exits is reported as gone", func(t *testing.T) {
-		got, err := waitForAnswer(context.Background(), never, func() bool { return true }, time.Minute, time.Millisecond)
+		got, err := waitForAnswer(context.Background(), never, func() bool { return true }, time.Minute)
 		if err != nil || got != processExited {
 			t.Fatalf("got %v, %v; want processExited", got, err)
 		}
@@ -139,15 +139,15 @@ func TestWaitForAnswer(t *testing.T) {
 	// The start that hits this ends the daemon it started, and a later
 	// start ends the recorded one, so no daemon is left running untracked.
 	t.Run("a daemon still coming up when time runs out", func(t *testing.T) {
-		got, err := waitForAnswer(context.Background(), never, never, 20*time.Millisecond, time.Millisecond)
+		got, err := waitForAnswer(context.Background(), never, never, 20*time.Millisecond)
 		if err != nil || got != timedOut {
 			t.Fatalf("got %v, %v; want timedOut", got, err)
 		}
 	})
-	t.Run("a cancelled wait says why", func(t *testing.T) {
+	t.Run("a canceled wait says why", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		got, err := waitForAnswer(ctx, never, never, time.Minute, time.Millisecond)
+		got, err := waitForAnswer(ctx, never, never, time.Minute)
 		if got != timedOut || !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v, %v; want timedOut with context.Canceled", got, err)
 		}

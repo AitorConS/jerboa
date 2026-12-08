@@ -64,13 +64,16 @@ const (
 	timedOut
 )
 
+// answerPoll is how often waitForAnswer checks the daemon.
+const answerPoll = 250 * time.Millisecond
+
 // waitForAnswer waits until healthy reports the daemon's API answers, the
-// daemon's process is gone, timeout passes or ctx ends, checking every poll.
-// gone reports whether the process has exited.
-func waitForAnswer(ctx context.Context, healthy, gone func() bool, timeout, poll time.Duration) (answer, error) {
+// daemon's process is gone, timeout passes or ctx ends. gone reports whether
+// the process has exited.
+func waitForAnswer(ctx context.Context, healthy, gone func() bool, timeout time.Duration) (answer, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(poll)
+	tick := time.NewTicker(answerPoll)
 	defer tick.Stop()
 	for !healthy() {
 		if gone() {
