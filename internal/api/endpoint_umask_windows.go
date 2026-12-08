@@ -66,22 +66,9 @@ func RestrictToOwner(path string, dir bool) error {
 // admits only the current user, SYSTEM and Administrators, with entries that
 // everything created inside it inherits.
 func OwnerOnly(path string) (bool, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return false, fmt.Errorf("access of %s: current user: %w", path, err)
-	}
-	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	if err != nil {
-		return false, fmt.Errorf("access of %s: %w", path, err)
-	}
-	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
-		return false, fmt.Errorf("access of %s: %w", path, err)
-	}
-	allowed := []*windows.SID{user.User.Sid, system, admins}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return false, fmt.Errorf("access of %s: %w", path, err)
+	sd, dacl, allowed, err := daclOf(path)
+	if err != nil || dacl == nil {
+		return false, err
 	}
 	control, _, err := sd.Control()
 	if err != nil {
@@ -89,11 +76,6 @@ func OwnerOnly(path string) (bool, error) {
 	}
 	if control&windows.SE_DACL_PROTECTED == 0 {
 		return false, nil
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil {
-		// No DACL at all grants everyone everything.
-		return false, nil //nolint:nilerr // an unreadable DACL is not a closed one
 	}
 	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
 	owner := false
@@ -109,7 +91,66 @@ func OwnerOnly(path string) (bool, error) {
 		if !slices.ContainsFunc(allowed, sid.Equals) {
 			return false, nil
 		}
-		owner = owner || sid.Equals(user.User.Sid)
+		owner = owner || sid.Equals(allowed[0])
 	}
 	return owner, nil
+}
+
+// AdmitsOthers reports whether the ACL of the file at path grants anything
+// to anyone but the current user, SYSTEM and Administrators: the Windows
+// form of a secret file readable by group or others. Entries that deny, or
+// that apply only to what a directory's children inherit, admit nobody; an
+// entry of any kind this does not read is taken to admit someone.
+func AdmitsOthers(path string) (bool, error) {
+	_, dacl, allowed, err := daclOf(path)
+	if err != nil {
+		return true, err
+	}
+	if dacl == nil {
+		return true, nil // no DACL grants everyone everything
+	}
+	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return true, fmt.Errorf("access of %s: %w", path, err)
+		}
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			continue
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return true, nil
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // the SID starts at SidStart
+		if !slices.ContainsFunc(allowed, sid.Equals) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// daclOf returns the security descriptor and DACL of path (nil when it has
+// none) and the SIDs an owner-only ACL admits, the current user first.
+func daclOf(path string) (*windows.SECURITY_DESCRIPTOR, *windows.ACL, []*windows.SID, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("access of %s: current user: %w", path, err)
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("access of %s: %w", path, err)
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("access of %s: %w", path, err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("access of %s: %w", path, err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		// No DACL in the descriptor: nothing restricts access.
+		return sd, nil, nil, nil //nolint:nilerr // a missing DACL is an answer, not a failure
+	}
+	return sd, dacl, []*windows.SID{user.User.Sid, system, admins}, nil
 }

@@ -140,8 +140,10 @@ keep running, and the next daemon adopts them.
   new or empty directory: it closes that one itself. A file another user put
   in a directory before it was closed stays theirs.
 - A token file given to `jerboad` with `--auth-token-file` (or
-  `--observability-token-file`) is not refused for being readable by others:
-  Windows has no file modes, and its ACL decides. Keep it in your profile.
+  `--observability-token-file`) is refused when its ACL admits anyone but
+  you, SYSTEM and Administrators, as a readable mode is on Unix. A file in
+  your profile passes; one in a shared directory does not, and the error
+  gives the `icacls` command that closes it.
 - A stored image is hashed once and then trusted while its disk file keeps
   the same NTFS update sequence number, which no process can set back (Linux
   and macOS use the file's change time). On a volume without a USN journal

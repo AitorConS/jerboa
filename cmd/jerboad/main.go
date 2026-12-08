@@ -837,8 +837,12 @@ func resolveSecret(flagValue, file, envVar string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("jerboad: %w", err)
 		}
-		if readableByOthers(info) {
-			return "", fmt.Errorf("jerboad: %s is readable by other users (mode %04o); run chmod 600 %s", file, info.Mode().Perm(), file)
+		why, err := secretExposed(file, info)
+		if err != nil {
+			return "", fmt.Errorf("jerboad: %w", err)
+		}
+		if why != "" {
+			return "", fmt.Errorf("jerboad: %s is readable by other users: %s", file, why)
 		}
 		data, err := os.ReadFile(file) //nolint:gosec // operator-chosen secret file
 		if err != nil {

@@ -22,7 +22,7 @@ func TestResolveSecret(t *testing.T) {
 	require.Equal(t, "from-file", got)
 
 	if runtime.GOOS == "windows" {
-		return // no permission bits to refuse; see readableByOthers
+		return // no permission bits; secrets_windows_test.go checks the ACL
 	}
 	require.NoError(t, os.Chmod(file, 0o644))
 	_, err = resolveSecret("", file, "JERBOA_TEST_SECRET")
