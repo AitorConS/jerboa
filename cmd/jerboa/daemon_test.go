@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -193,27 +191,4 @@ func TestEnsureNestedVirtualization_WarnsOnError(t *testing.T) {
 	ensureNestedVirtualization(cmd)
 	require.Contains(t, out.String(), "could not enable nested virtualization")
 	require.Contains(t, out.String(), "nestedVirtualization=true manually")
-}
-
-func TestPrintDaemonHypervisor(t *testing.T) {
-	var out bytes.Buffer
-	printDaemonHypervisor(&out, api.DaemonHypervisor{})
-	require.Empty(t, out.String(), "an older daemon says nothing")
-
-	printDaemonHypervisor(&out, api.DaemonHypervisor{Name: hypervisorpkg.MicroVM, Reason: "this host can run " + hypervisorpkg.Label, FirecrackerAvailable: true})
-	require.Equal(t, "hypervisor: "+hypervisorpkg.MicroVM+" (this host can run "+hypervisorpkg.Label+")\n", out.String())
-
-	// A daemon from before the rename to Spark names the backend as Linux does.
-	out.Reset()
-	printDaemonHypervisor(&out, api.DaemonHypervisor{Name: "firecracker", Reason: "r"})
-	require.Equal(t, "hypervisor: "+hypervisorpkg.MicroVM+" (r)\n", out.String())
-
-	out.Reset()
-	printDaemonHypervisor(&out, api.DaemonHypervisor{Name: "qemu", Reason: "chosen in config.toml", FirecrackerAvailable: true})
-	require.Contains(t, out.String(), "hypervisor: qemu (chosen in config.toml)\n")
-	require.Contains(t, out.String(), "jerboa config set hypervisor auto")
-
-	out.Reset()
-	printDaemonHypervisor(&out, api.DaemonHypervisor{Name: "qemu", Reason: "KVM is not available"})
-	require.NotContains(t, out.String(), "hint:")
 }

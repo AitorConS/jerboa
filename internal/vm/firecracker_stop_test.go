@@ -3,12 +3,9 @@
 package vm
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -42,8 +39,7 @@ func TestFirecrackerStopByNameUsesResolvedSocket(t *testing.T) {
 	require.False(t, proc.killed)
 }
 
-// A guest that cannot take the request (a kernel without the vsock power-down
-// handler) must not cost the whole grace period: Stop terminates the VMM.
+// A shutdown request the VMM does not take (its API is gone) must not cost the whole grace period: Stop terminates the VMM.
 func TestFirecrackerStopGuestRejectsSignalsVMM(t *testing.T) {
 	m := NewFirecrackerManager("firecracker", "kernel")
 	m.shutdownGrace = 20 * time.Millisecond
@@ -76,65 +72,4 @@ func TestFirecrackerStopAcceptedButHungIsKilled(t *testing.T) {
 	require.NoError(t, m.Stop(context.Background(), "hung"))
 	require.False(t, proc.signaled)
 	require.True(t, proc.killed)
-}
-
-// fakeVsock emulates Firecracker's host side of a vsock device: it reads the
-// CONNECT line and lets reply decide what the "guest" answers.
-func fakeVsock(t *testing.T, reply func(c net.Conn, line string)) (string, <-chan string) {
-	t.Helper()
-	// t.TempDir paths can exceed the 104-byte macOS socket path limit.
-	dir, err := os.MkdirTemp("", "fcv")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "v.sock")
-	ln, err := net.Listen("unix", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
-	lines := make(chan string, 1)
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		line, _ := bufio.NewReader(c).ReadString('\n')
-		lines <- line
-		reply(c, line)
-	}()
-	return path, lines
-}
-
-func TestFCRequestPowerdownAccepted(t *testing.T) {
-	path, lines := fakeVsock(t, func(c net.Conn, _ string) { _, _ = c.Write([]byte("OK 1073741824\n")) })
-	require.NoError(t, fcRequestPowerdown(path))
-	require.Equal(t, "CONNECT 1245859927\n", <-lines, "port must match VIRTIO_SOCK_POWERDOWN_PORT")
-}
-
-// Firecracker closes the host stream without a reply when the guest resets the
-// connection, which is what a kernel without the handler does.
-func TestFCRequestPowerdownRejected(t *testing.T) {
-	path, _ := fakeVsock(t, func(net.Conn, string) {})
-	require.Error(t, fcRequestPowerdown(path))
-}
-
-// A guest whose vsock driver never answers must not block Stop.
-func TestFCRequestPowerdownSilentGuestTimesOut(t *testing.T) {
-	old := fcVsockHandshakeTimeout
-	fcVsockHandshakeTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { fcVsockHandshakeTimeout = old })
-	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
-	path, _ := fakeVsock(t, func(net.Conn, string) { <-done })
-	start := time.Now()
-	require.Error(t, fcRequestPowerdown(path))
-	require.Less(t, time.Since(start), 2*time.Second)
-}
-
-func TestFCRequestPowerdownUnexpectedReply(t *testing.T) {
-	path, _ := fakeVsock(t, func(c net.Conn, _ string) { _, _ = c.Write([]byte("ERR nope\n")) })
-	require.ErrorContains(t, fcRequestPowerdown(path), "unexpected reply")
-}
-
-func TestFCRequestPowerdownNoSocket(t *testing.T) {
-	require.Error(t, fcRequestPowerdown(filepath.Join(t.TempDir(), "missing.sock")))
 }

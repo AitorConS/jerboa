@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,14 +30,7 @@ const (
 	nativeFCControlTimeout       = 2 * time.Second
 )
 
-func platformInitFC(m *FirecrackerManager) {
-	m.vmSockPath = nativeFCSocketPath
-	m.shutdownAPI = nativeFCShutdown
-	m.shutdownPath = nativeFCSocketPath // the native VMM raises a power button Nanos handles
-	m.shutdownGrace = nativeFCStopGracePeriod
-}
-
-func nativeFCSocketPath(id string) string { return filepath.Join(qmpRuntimeDir(), "fc-"+id+".sock") }
+func nativeFCSocketPath(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+".sock") }
 
 func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 	for _, v := range m.List() {
@@ -415,9 +409,6 @@ func (m *FirecrackerManager) validateImageKernel() error {
 }
 
 func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
-	if cfg.EmulateX86 {
-		return errFCX86Emulation()
-	}
 	if cfg.VolumeCache == VolumeCacheUnsafe {
 		return fmt.Errorf("Spark always forwards guest flushes to host storage; --volume-cache unsafe is not supported")
 	}
@@ -458,8 +449,10 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if len(cfg.PortMaps) > 64 {
 		return fmt.Errorf("Spark supports at most 64 port mappings")
 	}
-	if cfg.CPUShares > 0 || cfg.MemoryMax > 0 {
-		return fmt.Errorf("Spark does not support Jerboa host CPU/memory limits")
+	// Limits are applied to the Spark process: a cgroup on Linux, a priority
+	// and a memory watchdog on macOS. Windows has neither.
+	if (cfg.CPUShares > 0 || cfg.MemoryMax > 0) && runtime.GOOS == "windows" {
+		return fmt.Errorf("host CPU weight and memory limits are not supported on Windows")
 	}
 	if cfg.DiskIOPS > 1000000 || cfg.DiskBPS < 0 || (cfg.DiskBPS > 0 && (cfg.DiskBPS < 1<<20 || cfg.DiskBPS > 1<<40)) {
 		return fmt.Errorf("Spark disk limits require 1-1000000 IOPS and 1 MiB/s-1 TiB/s")

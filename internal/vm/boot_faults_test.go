@@ -188,8 +188,8 @@ func TestFaults_StartWithAnUnverifiableImageLaunchesNothing(t *testing.T) {
 			src, digest := bootImage(t, dir, content)
 			disks := filepath.Join(dir, "disks")
 			spawns := always("block")
-			mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd), WithDiskDir(disks))
-			cfg := faultCfg()
+			mgr := newFakeSparkManager(t, spawns.cmd, WithFCDiskDir(disks))
+			cfg := faultCfg(t)
 			cfg.ImagePath = src
 			cfg.ImageDigest = digest
 			cfg.Restart = RestartConfig{Policy: RestartAlways}
@@ -212,15 +212,15 @@ func TestFaults_PrivateBootDiskLivesExactlyAsLongAsTheVM(t *testing.T) {
 	content := bytes.Repeat([]byte("image "), 1024)
 	src, digest := bootImage(t, dir, content)
 	disks := filepath.Join(dir, "disks")
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")), WithDiskDir(disks))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCDiskDir(disks))
+	cfg := faultCfg(t)
 	cfg.ImagePath = src
 	cfg.ImageDigest = digest
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 
-	disk := mgr.bootDiskPath(v.ID)
+	disk := mgr.rootfsPath(v.ID)
 	got, err := os.ReadFile(disk)
 	require.NoError(t, err)
 	assert.Equal(t, content, got)

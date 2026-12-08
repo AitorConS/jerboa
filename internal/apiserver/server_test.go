@@ -6,20 +6,20 @@ import (
 	"context"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/prometheus/client_golang/prometheus/testutil"
-	"github.com/stretchr/testify/require"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 // freePort reserves an ephemeral loopback port and returns it for a test to
@@ -33,20 +33,10 @@ func freePort(t *testing.T) uint16 {
 	return uint16(ln.Addr().(*net.TCPAddr).Port)
 }
 
-// fakeQEMUCmd returns a vm.CommandFunc suitable for tests.
-func fakeQEMUCmd(block bool) vm.CommandFunc {
-	return func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		if block {
-			return exec.Command("sleep", "3600")
-		}
-		return exec.Command("true")
-	}
-}
-
 func startTestServer(t *testing.T) (*api.Client, context.CancelFunc) {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(true)))
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -78,7 +68,7 @@ func startTestServer(t *testing.T) (*api.Client, context.CancelFunc) {
 func startTestServerWithCollectors(t *testing.T) (*api.Client, *metrics.Collectors) {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(true)))
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -234,7 +224,7 @@ func TestServer_Start_RunningVM_Errors(t *testing.T) {
 // replacements sharing the VM's config; exactly one may win.
 func TestServer_Start_ConcurrentSingleReplacement(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(true)))
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -362,7 +352,7 @@ func TestServer_Run_UnknownNetwork(t *testing.T) {
 
 func TestServer_Run_AutoRemove(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -402,7 +392,7 @@ func TestServer_Run_AutoRemove(t *testing.T) {
 
 func TestServer_UnknownMethod(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu")
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -589,6 +579,9 @@ func TestServer_Run_WithHealthCheckAndRestart(t *testing.T) {
 	info, err := client.Run(context.Background(), api.RunParams{
 		ImagePath: "test.img",
 		Memory:    "256M",
+		// Spark probes the guest through a published port where it has
+		// no network of its own.
+		PortMaps: []api.PortMapSpec{{HostPort: 18080, GuestPort: 8080, Protocol: "tcp"}},
 		HealthCheck: &api.HealthCheckSpec{
 			Type:     "tcp",
 			Port:     8080,
@@ -631,7 +624,7 @@ func TestServer_Run_RejectsRawVolumePath(t *testing.T) {
 
 func TestServer_DaemonVersion(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu")
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 
@@ -657,7 +650,7 @@ func TestServer_DaemonVersion(t *testing.T) {
 
 func TestServer_DaemonShutdown(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu")
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 

@@ -11,11 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// openNoFollow is zero: Windows has no O_NOFOLLOW, and the runtime directory
-// the daemon writes in is under the user's own %TEMP%, which other users
-// cannot write to.
-const openNoFollow = 0
-
 // stillActive is the exit code GetExitCodeProcess reports for a live process.
 const stillActive = 259
 

@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // stubDaemon starts a minimal JSON-RPC server answering Daemon.Version, so the
@@ -121,18 +122,17 @@ func TestBuildLaunchArgs_NoTokenNoDistro(t *testing.T) {
 	require.Equal(t, os.Environ(), env)
 }
 
-func TestBuildLaunchArgs_HypervisorAndSudo(t *testing.T) {
+func TestBuildLaunchArgs_Sudo(t *testing.T) {
 	args, env := buildLaunchArgs(Config{
-		Endpoint:   "tcp://127.0.0.1:7890",
-		Token:      "secret",
-		Hypervisor: "firecracker",
-		Sudo:       true,
+		Endpoint: "tcp://127.0.0.1:7890",
+		Token:    "secret",
+		Sudo:     true,
 	}, "/dev/null")
 
 	require.Equal(t, []string{
 		"--", "bash", "-c",
 		"setsid sudo --preserve-env=JERBOA_AUTH_TOKEN 'jerboad' --host 'tcp://127.0.0.1:7890'" +
-			" --hypervisor 'firecracker' < /dev/null >> '/dev/null' 2>&1 & sleep 0.5",
+			" < /dev/null >> '/dev/null' 2>&1 & sleep 0.5",
 	}, args)
 	require.True(t, slices.Contains(env, "JERBOA_AUTH_TOKEN=secret"))
 }
@@ -152,14 +152,13 @@ func TestBuildLaunchArgs_DedicatedDistro(t *testing.T) {
 		ListenEndpoint: "tcp://0.0.0.0:7890",
 		Distro:         "jerboa",
 		User:           "root",
-		Hypervisor:     "firecracker",
 	}, "/dev/null")
 
 	// -u selects the user, and the daemon binds the listen endpoint (0.0.0.0)
 	// while the client keeps dialing loopback.
 	require.Equal(t, []string{
 		"-d", "jerboa", "-u", "root", "--", "bash", "-c",
-		"setsid 'jerboad' --host 'tcp://0.0.0.0:7890' --hypervisor 'firecracker'" +
+		"setsid 'jerboad' --host 'tcp://0.0.0.0:7890'" +
 			" < /dev/null >> '/dev/null' 2>&1 & sleep 0.5",
 	}, args)
 }
@@ -214,7 +213,6 @@ func TestBuildLaunchArgs_Observability(t *testing.T) {
 	args, _ := buildLaunchArgs(Config{
 		Endpoint:    "tcp://127.0.0.1:7890",
 		JerboadPath: "jerboad",
-		Hypervisor:  "qemu",
 		Observability: Observability{
 			MetricsAddr: ":9090",
 			UIAddr:      ":8080",
@@ -225,7 +223,7 @@ func TestBuildLaunchArgs_Observability(t *testing.T) {
 
 	require.Equal(t, []string{
 		"--", "bash", "-c",
-		"setsid 'jerboad' --host 'tcp://127.0.0.1:7890' --hypervisor 'qemu'" +
+		"setsid 'jerboad' --host 'tcp://127.0.0.1:7890'" +
 			" --metrics-addr ':9090' --ui-addr ':8080' --trace-addr 'otel:4317' --log-format 'json'" +
 			" < /dev/null >> '/dev/null' 2>&1 & sleep 0.5",
 	}, args)

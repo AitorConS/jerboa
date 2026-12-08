@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
@@ -25,7 +27,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/require"
 )
 
 // These tests are about what the RPC server does when a request cannot be

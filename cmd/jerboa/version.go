@@ -9,12 +9,13 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/release"
 	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/wslboot"
-	"github.com/spf13/cobra"
 )
 
 // versionDaemonTimeout bounds asking the daemon which kernel it boots, and

@@ -36,58 +36,56 @@ func requireNoOrphans(e *env, ids ...string) {
 // serves on its published port with its data, and can be stopped; a guest
 // it reports as stopped has no VMM process left.
 func TestDaemonKilledWhileVMsRun(t *testing.T) {
-	eachHypervisor(t, func(t *testing.T, hv string) {
-		e := newEnv(t, withHypervisor(hv))
-		e.buildProbe()
-		netName, _ := e.network()
-		e.ok("volume", "create", "data", "--size", "64M")
-		db := e.startGuest(guestOpts{name: "db", network: netName, volume: "data", env: []string{"PROBE_MARKER=db"}})
-		web := e.startGuest(guestOpts{name: "web", network: netName, env: []string{"PROBE_MARKER=web"}})
-		db.write("note", "written-before-the-crash")
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	e.ok("volume", "create", "data", "--size", "64M")
+	db := e.startGuest(guestOpts{name: "db", network: netName, volume: "data", env: []string{"PROBE_MARKER=db"}})
+	web := e.startGuest(guestOpts{name: "web", network: netName, env: []string{"PROBE_MARKER=web"}})
+	db.write("note", "written-before-the-crash")
 
-		e.killDaemon()
-		res := e.run("ps")
-		require.NotZero(t, res.code, "the CLI must fail without a daemon")
-		require.Contains(t, res.stderr, "connect", "the CLI must say it could not reach the daemon")
-		e.startDaemon()
+	e.killDaemon()
+	res := e.run("ps")
+	require.NotZero(t, res.code, "the CLI must fail without a daemon")
+	require.Contains(t, res.stderr, "connect", "the CLI must say it could not reach the daemon")
+	e.startDaemon()
 
-		requireNoOrphans(e, db.id, web.id)
-		for _, g := range []*guest{db, web} {
-			state := e.vmState(g.id)
-			require.Containsf(t, []string{"running", "stopped"}, state, "VM %s after the daemon restart", g.name)
-			if state == "stopped" {
-				continue
-			}
-			// Still the same boot: the guest was adopted, not restarted.
-			require.Equal(t, g.name, g.status().Marker)
+	requireNoOrphans(e, db.id, web.id)
+	for _, g := range []*guest{db, web} {
+		state := e.vmState(g.id)
+		require.Containsf(t, []string{"running", "stopped"}, state, "VM %s after the daemon restart", g.name)
+		if state == "stopped" {
+			continue
 		}
-		if e.vmState(db.id) == "running" {
-			require.Equal(t, 1, db.status().Boots, "the guest must not have been rebooted")
-			require.Equal(t, "written-before-the-crash", db.read("note"))
-			// The new daemon still resolves names for guests it adopted.
-			if e.vmState(web.id) == "running" {
-				require.Equal(t, []string{e.inspect(db.id).IPAddress}, web.resolve("db").Addrs)
-			}
+		// Still the same boot: the guest was adopted, not restarted.
+		require.Equal(t, g.name, g.status().Marker)
+	}
+	if e.vmState(db.id) == "running" {
+		require.Equal(t, 1, db.status().Boots, "the guest must not have been rebooted")
+		require.Equal(t, "written-before-the-crash", db.read("note"))
+		// The new daemon still resolves names for guests it adopted.
+		if e.vmState(web.id) == "running" {
+			require.Equal(t, []string{e.inspect(db.id).IPAddress}, web.resolve("db").Addrs)
 		}
+	}
 
-		// Whatever state they are in, the new daemon can stop and remove
-		// them, and no VMM process outlives that.
-		for _, g := range []*guest{db, web} {
-			if e.vmState(g.id) == "running" {
-				e.ok("stop", g.id)
-				e.waitState(g.id, "stopped", 60*time.Second)
-			}
-			e.waitNoVMM(g.id, 15*time.Second)
-			e.ok("rm", g.id)
+	// Whatever state they are in, the new daemon can stop and remove
+	// them, and no VMM process outlives that.
+	for _, g := range []*guest{db, web} {
+		if e.vmState(g.id) == "running" {
+			e.ok("stop", g.id)
+			e.waitState(g.id, "stopped", 60*time.Second)
 		}
+		e.waitNoVMM(g.id, 15*time.Second)
+		e.ok("rm", g.id)
+	}
 
-		// The volume survived both the crash and the guest's stop.
-		again := e.startGuest(guestOpts{name: "db2", network: netName, volume: "data"})
-		require.Equal(t, "written-before-the-crash", again.read("note"))
-		require.Equal(t, 2, again.status().Boots)
-		e.stopAndRemove(again.id)
-		e.requireHealthy()
-	})
+	// The volume survived both the crash and the guest's stop.
+	again := e.startGuest(guestOpts{name: "db2", network: netName, volume: "data"})
+	require.Equal(t, "written-before-the-crash", again.read("note"))
+	require.Equal(t, 2, again.status().Boots)
+	e.stopAndRemove(again.id)
+	e.requireHealthy()
 }
 
 // TestDaemonRestartKeepsStoppedVMsAndData restarts the daemon cleanly and
@@ -145,49 +143,47 @@ func lastAck(console string) int {
 // nothing but whole records, and the daemon must report the VM as stopped,
 // not as running, and let it be removed.
 func TestVMMKilledMidWrite(t *testing.T) {
-	eachHypervisor(t, func(t *testing.T, hv string) {
-		e := newEnv(t, withHypervisor(hv))
-		e.buildProbe()
-		netName, _ := e.network()
-		e.ok("volume", "create", "journal", "--size", "64M")
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	e.ok("volume", "create", "journal", "--size", "64M")
 
-		rounds := 3
-		if os.Getenv("JERBOA_E2E_SLOW") != "" {
-			rounds = 12
-		}
-		acked := -1
-		for round := 0; round < rounds; round++ {
-			name := fmt.Sprintf("writer%d", round)
-			g := e.startGuest(guestOpts{name: name, network: netName, volume: "journal", env: []string{"PROBE_JOURNAL=1"}})
-			st := g.status()
-			require.GreaterOrEqualf(t, st.Journal, acked+1,
-				"round %d: the guest acknowledged record %d before the kill, but only %d records survived", round, acked, st.Journal)
-			require.Zerof(t, st.Torn, "round %d: the journal ends in %d bytes that are not a whole record", round, st.Torn)
-
-			// Let it write past where it had got to, then cut the power at a
-			// moment of no particular significance.
-			target := st.Journal + 50
-			require.Eventuallyf(t, func() bool { return lastAck(e.logs(g.id)) >= target }, 60*time.Second, 50*time.Millisecond,
-				"round %d: the guest did not acknowledge record %d", round, target)
-			time.Sleep(time.Duration(round*37%200) * time.Millisecond)
-			pid := e.vmmPID(g.id)
-			require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
-			// Read the console only after the kill: an acknowledgment the
-			// guest printed is one it was entitled to make.
-			e.waitState(g.id, "stopped", 30*time.Second)
-			acked = lastAck(e.logs(g.id))
-			require.GreaterOrEqual(t, acked, target)
-			e.ok("rm", g.id)
-		}
-
-		g := e.startGuest(guestOpts{name: "reader", network: netName, volume: "journal"})
+	rounds := 3
+	if os.Getenv("JERBOA_E2E_SLOW") != "" {
+		rounds = 12
+	}
+	acked := -1
+	for round := 0; round < rounds; round++ {
+		name := fmt.Sprintf("writer%d", round)
+		g := e.startGuest(guestOpts{name: name, network: netName, volume: "journal", env: []string{"PROBE_JOURNAL=1"}})
 		st := g.status()
-		require.GreaterOrEqualf(t, st.Journal, acked+1, "the guest acknowledged record %d before the last kill, but only %d records survived", acked, st.Journal)
-		require.Zero(t, st.Torn)
-		require.Equal(t, rounds+1, st.Boots, "the boot counter on the volume must have survived every kill")
-		e.stopAndRemove(g.id)
-		e.requireHealthy()
-	})
+		require.GreaterOrEqualf(t, st.Journal, acked+1,
+			"round %d: the guest acknowledged record %d before the kill, but only %d records survived", round, acked, st.Journal)
+		require.Zerof(t, st.Torn, "round %d: the journal ends in %d bytes that are not a whole record", round, st.Torn)
+
+		// Let it write past where it had got to, then cut the power at a
+		// moment of no particular significance.
+		target := st.Journal + 50
+		require.Eventuallyf(t, func() bool { return lastAck(e.logs(g.id)) >= target }, 60*time.Second, 50*time.Millisecond,
+			"round %d: the guest did not acknowledge record %d", round, target)
+		time.Sleep(time.Duration(round*37%200) * time.Millisecond)
+		pid := e.vmmPID(g.id)
+		require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+		// Read the console only after the kill: an acknowledgment the
+		// guest printed is one it was entitled to make.
+		e.waitState(g.id, "stopped", 30*time.Second)
+		acked = lastAck(e.logs(g.id))
+		require.GreaterOrEqual(t, acked, target)
+		e.ok("rm", g.id)
+	}
+
+	g := e.startGuest(guestOpts{name: "reader", network: netName, volume: "journal"})
+	st := g.status()
+	require.GreaterOrEqualf(t, st.Journal, acked+1, "the guest acknowledged record %d before the last kill, but only %d records survived", acked, st.Journal)
+	require.Zero(t, st.Torn)
+	require.Equal(t, rounds+1, st.Boots, "the boot counter on the volume must have survived every kill")
+	e.stopAndRemove(g.id)
+	e.requireHealthy()
 }
 
 // TestGuestExitStatusAndAutoRemove checks what a user sees of a guest that

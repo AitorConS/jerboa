@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/AitorConS/jerboa/internal/network"
 )
 
 // ErrInvalidTransition is returned by (*VM).transition when the requested state
@@ -124,23 +122,17 @@ type HealthCheckConfig struct {
 
 // Config holds the parameters used to create a VM.
 type Config struct {
-	EmulateX86   bool   `json:"emulate_x86,omitempty"`
-	nativeSocket string //nolint:unused // Used by the macOS backend.
-	nativeMAC    string //nolint:unused // Used by the macOS backend.
+	EmulateX86   bool `json:"emulate_x86,omitempty"`
+	nativeSocket string
+	nativeMAC    string
 	// nativeControl is the peer control socket for direct VM-to-VM links;
 	// empty when the network does not offer them.
-	nativeControl string //nolint:unused // Used by the macOS backend.
-	// privateBootDisk marks ImagePath as a per-VM private disk (set only on the
-	// launch copy of the config), so the hypervisor may open it read-write.
-	privateBootDisk bool
-	Architecture    string `json:"architecture,omitempty"`
-	ImageDigest     string `json:"image_digest,omitempty"`
+	nativeControl string
+	Architecture  string `json:"architecture,omitempty"`
+	ImageDigest   string `json:"image_digest,omitempty"`
 	// MinDiskSize is the size in bytes the private boot disk is extended to
 	// when the image's disk is smaller (the image's disk_size).
 	MinDiskSize int64 `json:"min_disk_size,omitempty"`
-	// envFile is the 0600 file holding Env for the QEMU fw_cfg (set only on
-	// the launch copy of the config); see writeGuestEnvFile.
-	envFile string
 	// ImageKernel is the kernel the image was built for: "" for the C
 	// kernel, imageKernelJerboa for the Rust kernel, which boots only on a
 	// VMM that speaks the control channel (Spark's v1 profile).
@@ -226,46 +218,6 @@ type Config struct {
 type ComposeOwner struct {
 	Project string `json:"project"`
 	Service string `json:"service"`
-}
-
-// tapDevice returns the host TAP interface name for this VM's network
-// attachment. Each VM needs its own TAP device even when several VMs share a
-// bridge (a TAP can be enslaved to only one VM), so callers assign a per-VM
-// unique TapName. It falls back to NetworkName for configs/tests that predate
-// the TapName/NetworkName split, where the two were the same value.
-// bridge is the Linux bridge the VM's TAP joins (BridgeName, or the shared
-// default bridge).
-func (c Config) bridge() string {
-	if c.BridgeName != "" {
-		return c.BridgeName
-	}
-	return "jerboa-br0"
-}
-
-func (c Config) tapDevice() string {
-	if c.TapName != "" {
-		return c.TapName
-	}
-	return c.NetworkName
-}
-
-// tapDeviceName derives a unique, ifname-safe TAP device name from a VM ID.
-// Linux caps interface names at 15 bytes (IFNAMSIZ-1), so we use a short prefix
-// plus the VM's already-short hex ID (12 chars). Non-alphanumeric characters
-// are dropped so the result is always a valid interface name.
-func tapDeviceName(id string) string {
-	const prefix = "jt-"
-	safe := make([]byte, 0, len(id))
-	for i := 0; i < len(id); i++ {
-		ch := id[i]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			safe = append(safe, ch)
-		}
-	}
-	if maxLen := 15 - len(prefix); len(safe) > maxLen {
-		safe = safe[:maxLen]
-	}
-	return prefix + string(safe)
 }
 
 // process abstracts an OS process for testability.
@@ -420,18 +372,8 @@ type VM struct {
 	hostCleanup   func()
 	healthDial    func(context.Context, string, string) (net.Conn, error)
 	healthAddress string
-	networkStats  func() (int64, int64) //nolint:unused // Used by native macOS statistics.
+	networkStats  func() (int64, int64)
 	cgroupMgr     *CgroupManager
-	portFwd       *network.Forwarder // userspace host→guest port publisher; nil when no PortMaps
-	qmpAddr       string             // QMP socket address ("unix:<path>" or "tcp:host:port"); set at start, cleared when stopped
-	// control is the Rust kernel's control channel on QEMU; nil otherwise.
-	control *controlHost
-	// qemuErrBuf captures QEMU's OWN stderr, kept separate from the guest serial
-	// console (which lands on stdout/logBuf). The monitor reads it to tell a
-	// clean guest exit(0) from QEMU's own exit(1): both surface as process status
-	// 1 via isa-debug-exit, and only QEMU's error prints a diagnostic here. See
-	// isFailureExit / qemuErrored.
-	qemuErrBuf safeBuffer
 }
 
 // Done returns a channel that is closed when the VM reaches StateStopped.

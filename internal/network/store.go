@@ -328,25 +328,10 @@ func (s *Store) Remove(name string) error {
 	if _, statErr := os.Stat(dir); os.IsNotExist(statErr) {
 		return fmt.Errorf("network %q not found", name)
 	}
-	// Capture the bridge before deleting the record so the Linux bridge (and the
-	// kernel route bound to it) is torn down too. Removing only the on-disk record
-	// leaked the bridge: its route kept competing with any later network that
-	// reused the subnet, silently breaking that network's connectivity until the
-	// orphan bridge was deleted by hand.
-	bridge := ""
-	if n, readErr := s.readMeta(name); readErr == nil {
-		bridge = n.Bridge
-	}
+	// The network's switch lives in the daemon and closes with its last VM:
+	// the record is all there is to remove.
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("network remove %s: %w", name, err)
-	}
-	if bridge != "" {
-		if err := DestroyBridge(bridge); err != nil {
-			// Best-effort: the bridge may never have been created (no VM ever
-			// joined this network) or may already be gone. Neither is fatal to
-			// removing the logical network.
-			slog.Debug("network remove: destroy bridge", "network", name, "bridge", bridge, "err", err)
-		}
 	}
 	return nil
 }

@@ -3,8 +3,9 @@ package main
 import (
 	"testing"
 
-	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/stretchr/testify/require"
+
+	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
 // A bare runtime name resolves only in the primary ops namespace: a gap

@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"text/tabwriter"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func newPsCmd(socketPath *string, outputFmt *string) *cobra.Command {

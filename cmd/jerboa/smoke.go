@@ -6,8 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // smokeWindow is how long the smoke test observes the freshly booted VM before

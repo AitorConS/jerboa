@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"text/tabwriter"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func newImagesCmd(endpoint *string, outputFmt *string) *cobra.Command {

@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/image"
-	"github.com/stretchr/testify/require"
 )
 
 // run --verify sends the verified disk digest with the name:tag: the daemon

@@ -36,8 +36,8 @@ is still available as an alternative (see [The WSL2 backend](#the-wsl2-backend))
 | Outbound traffic | public addresses, through Spark's user-mode network and the daemon's resolver |
 | The program's exit code | in `jerboa logs` (`jk: exit N`), and followed by `--restart on-failure` with a Spark that reports it (`program_exit_code` in its capabilities) |
 | `network create`, `--network`, VM-to-VM traffic | yes: through Spark's relay to the daemon's switch (`spark netrelay`); VMs reach each other by address and by name, and reach public addresses |
-| Snapshots | not verified on Windows |
-| QEMU, `--emulate-x86`, C kernel images | no |
+| Snapshots | no: Spark does not snapshot VMs of the Rust kernel yet |
+| `--emulate-x86`, C kernel images | no |
 | Host CPU and memory limits | no |
 
 The C kernel does not boot on WHP (Spark offers only the `v1` machine profile
@@ -158,8 +158,7 @@ jerboa daemon start
 ```
 
 runs `jerboad` inside the dedicated `jerboa` WSL2 distro as earlier releases
-did, with QEMU and Firecracker, the C kernel and every Linux feature
-(networks, cgroup limits). `JERBOA_DAEMON_BACKEND=wsl|native` overrides the
+did, with the features of the Linux daemon (cgroup limits). `JERBOA_DAEMON_BACKEND=wsl|native` overrides the
 setting for one command. `jerboa config unset daemon.backend` goes back to the
 native daemon.
 

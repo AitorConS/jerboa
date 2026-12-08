@@ -5,7 +5,7 @@ VERSION          ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "dev"
 LDFLAGS          := -ldflags="-s -w -X main.version=$(VERSION)"
 BUILDFLAGS       := -trimpath $(LDFLAGS)
 
-.PHONY: build build-cli build-daemon kernel test test-integration test-kernel lint tidy-check e2e smoke coverage clean
+.PHONY: build build-cli build-daemon kernel test test-kernel lint tidy-check e2e smoke coverage clean
 
 # build-cli and build-daemon are separate targets so `make -j2 build` compiles
 # both binaries in parallel.
@@ -22,9 +22,6 @@ kernel:
 
 test:
 	go test $(shell go list ./... | grep -v '/kernel/') -race -coverprofile=coverage.out -covermode=atomic
-
-test-integration:
-	scripts/run-kvm-tests.sh integration ./tests/integration -test.timeout 10m
 
 test-kernel:
 	$(MAKE) -C kernel/tools vdsogen

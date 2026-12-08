@@ -26,7 +26,8 @@ Jerboa currently runs in three ways:
 
 Notes:
 
-- Linux VM execution uses KVM; macOS runs ARM64 images with Spark (bundled; Jerboa's Hypervisor.framework fork of Firecracker) or QEMU.
+- Every platform runs VMs on Spark, Jerboa's own Firecracker-compatible VMM: KVM on Linux, Hypervisor.framework on macOS (bundled), the Windows Hypervisor Platform on Windows.
+- Linux runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the C kernel boots on macOS only.
 - Native Windows runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the WSL2 backend runs both kernels.
 
 ## Prerequisites
@@ -35,15 +36,12 @@ Notes:
 
 Required for native execution:
 
-- Linux
-- QEMU (`qemu-system-x86_64`)
+- Linux with `/dev/kvm`, readable and writable by the user that runs the
+  daemon (usually through the `kvm` group). The daemon needs no root and no
+  network capabilities
+- Spark (`spark` on `PATH` or beside `jerboad`), the Rust kernel (`jkernel`
+  beside `jerboad`) and `burrow` (on `PATH`), which makes Rust-kernel images
 - Go `1.25+` only if you build the CLI from source
-
-Optional:
-
-- `/dev/kvm`: with it the daemon runs Firecracker; without it, QEMU with TCG emulation (slower)
-- Firecracker, which the installer adds; a daemon started by hand uses it when it is on `PATH`
-- kernel build toolchain (`gcc-multilib`, `nasm`, `qemu-utils`) only if you build the kernel/toolchain locally
 
 ### Windows
 
@@ -56,7 +54,7 @@ Required for the native daemon (the default):
   then a restart
 
 For the WSL2 backend instead: WSL2, with nested virtualization for
-Firecracker. See [Windows]({% link windows.md %}).
+KVM. See [Windows]({% link windows.md %}).
 
 ### macOS
 
@@ -64,10 +62,6 @@ Required:
 
 - a Mac with Apple Silicon
 - macOS 26 or newer
-
-Optional:
-
-- QEMU (`brew install qemu`), only to run x86_64 images with emulation
 
 ---
 
@@ -194,8 +188,13 @@ A machine set up with the installer already runs the daemon as a service (see
 for instance one built from source:
 
 ```bash
-sudo jerboad --host unix:///var/run/jerboad.sock
+jerboad --host unix://$HOME/.jerboa/jerboad.sock
+jerboa config set daemon.endpoint unix://$HOME/.jerboa/jerboad.sock
 ```
+
+The daemon runs as your user: it only needs access to `/dev/kvm`. Its default
+endpoint, `/var/run/jerboad.sock`, is writable only by root, so a daemon run
+by hand listens in your home directory and the CLI is pointed at it.
 
 A second daemon pointed at an endpoint that another one is serving refuses to
 start (`a daemon is already listening on ...`).
@@ -203,12 +202,12 @@ start (`a daemon is already listening on ...`).
 Useful daemon flags:
 
 ```bash
-sudo sh -c 'umask 077; mkdir -p /etc/jerboa; openssl rand -hex 32 > /etc/jerboa/observability-token'
-sudo jerboad \
-  --host unix:///var/run/jerboad.sock \
+(umask 077; mkdir -p ~/.jerboa; openssl rand -hex 32 > ~/.jerboa/observability-token)
+jerboad \
+  --host unix://$HOME/.jerboa/jerboad.sock \
   --metrics-addr 127.0.0.1:9090 \
   --ui-addr 127.0.0.1:8080 \
-  --observability-token-file /etc/jerboa/observability-token \
+  --observability-token-file ~/.jerboa/observability-token \
   --vm-store sqlite
 ```
 
@@ -368,16 +367,12 @@ On Linux, `network create` refuses a subnet that overlaps an address or route
 the host already has. If your LAN uses `192.168.77.0/24`, pick another private
 `/24`.
 
-Important (Linux and Windows):
+Important (Linux):
 
-- `-p/--port` without `--network` uses the `default` network; there is no
-  SLIRP fallback
+- `-p/--port` without `--network` uses the `default` network
 - `--network none` runs a VM without any network, even when its image has
   `[run] ports` (they are then not published)
-- TCP and UDP ports are published through kernel NAT (nftables), the default
-  on Linux where it is available
-- On WSL2, with `jerboad --port-publish proxy`, or where kernel NAT is missing,
-  a userspace proxy forwards TCP and UDP
+- the daemon's userspace forwarder publishes TCP and UDP ports
   (see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux))
 
 **macOS:** `-p` works without `--network`, and both TCP and UDP ports are
@@ -401,74 +396,23 @@ elsewhere.
 
 ### Network isolation (Linux)
 
-Guests on Linux are IPv4 only: a network's bridge has IPv6 and router
-advertisements turned off, and frames that are neither IPv4 nor ARP are
-dropped.
+A network on Linux is a switch inside the daemon, and each VM connects to it
+through Spark's user-mode networking, as on macOS. The daemon needs no root and
+changes nothing on the host: no bridge, no TAP device, no firewall rules and
+no routes. Guests are IPv4 only.
 
 VMs join only networks created with `jerboa network create`, or the
-`default` network the daemon creates. On Linux the
-daemon installs nftables rules (tables `inet jerboa_guard` and
-`bridge jerboa_guard`) that keep guests away from the host's `127.0.0.1`, stop
-traffic routed between two Jerboa networks, let hosts outside reach guests only
-through published ports, and drop frames a guest sends with another guest's MAC
-or IP address. A VM on a network starts only while these rules are loaded:
-without `nft` (package `nftables`, which the installer installs) or with a
-ruleset the kernel refuses, `jerboa run` fails with `guest network isolation
-is not available` and says what to install. The daemon tries to load the
-rules again before each such VM, so installing `nftables` is enough; no
-restart is needed. To run guests without isolation instead, start the daemon
-with `JERBOA_ALLOW_UNGUARDED_NETWORK=1` (with the systemd service:
-`sudo systemctl edit jerboad`, add `[Service]` and
-`Environment=JERBOA_ALLOW_UNGUARDED_NETWORK=1`, then
-`sudo systemctl restart jerboad`; a drop-in survives reinstalls, while
-`/etc/jerboa/daemon.env` is rewritten by the installer). `jerboa doctor`
-reports the state of the rules under `network isolation`. The daemon checks the
-tables every few seconds and reinstalls them when a firewall reload removed
-them (`flush ruleset`, as the stock `/etc/nftables.conf` does). Kernel NAT for
-published ports sets `route_localnet` on a bridge only while the loopback rule
-is loaded; while the tables cannot be reinstalled the daemon turns it off
-again: guests never reach the host's loopback, and if the `ip jerboa` NAT table
-is still loaded, host clients connecting through `127.0.0.1` cannot reach the
-ports it translates until the guard is back.
-IPv4 forwarding (`net.ipv4.ip_forward`) is turned on host-wide when a network's
-bridge is created, and stays on: Jerboa does not turn it off again, nor add a
-forward policy of its own. A host that did not route before then routes
-between all its interfaces, not only for guests, unless its firewall drops
-forwarded traffic. Jerboa leaves that to you because it cannot tell whether
-other software (Docker, libvirt, a VPN or subnet router) relies on the host
-routing. If nothing else on the host should route, drop new forwarded
-connections that do not involve a Jerboa bridge:
+`default` network the daemon creates. Guests on the same network reach each
+other by address or name; a guest reaches another guest by its address or
+name on a shared network, not through a port published on the host. Hosts
+outside reach guests only through published ports.
 
-```sh
-sudo nft add table inet hostfwd
-sudo nft add chain inet hostfwd forward '{ type filter hook forward priority filter; policy accept; }'
-sudo nft add rule inet hostfwd forward 'iifname != "jerboa-br*" oifname != "jerboa-br*" ct state new drop'
-```
-
-Rules added this way do not survive a reboot or a `flush ruleset`; add them to
-your firewall's configuration to keep them.
-
-The same rules keep guests off the host and off private networks, as on macOS.
-A guest reaches the host only for guest DNS (`10.53.0.53`, port 53) and with
-replies to connections the host opened (published ports, health checks): a
-connection it opens to any address of the host, its gateway included, is
-dropped, whatever service listens there. It also opens no connection to
-private, shared or link-local addresses (`10.0.0.0/8`, `172.16.0.0/12`,
-`192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, and `0.0.0.0/8`,
-`127.0.0.0/8`, `224.0.0.0/3`) outside its own network, so the LAN, VPNs,
-Docker networks and cloud metadata endpoints are out of reach. Guests on the
-same network, public addresses, and published ports (`--port-publish nat-lan`
-included) are not affected. A guest reaches another guest by its address or
-name on a shared network, not through a port published on the host. To lift
-this, start the daemon with `JERBOA_GUEST_HOST_ACCESS=1`
-(`sudo systemctl edit jerboad`, add `[Service]` and
-`Environment=JERBOA_GUEST_HOST_ACCESS=1`, then `sudo systemctl restart jerboad`);
-the loopback rule and the isolation between networks stay.
-
-Inside the WSL2 distro the kernel has no nftables bridge family: only the
-`inet jerboa_guard` table is installed, so guests are not bound to their own
-MAC and IP address there, and VMs start even when the rules cannot be loaded
-(the daemon logs a warning and `jerboa doctor` reports it).
+By default a guest opens connections to public addresses only: the host, its
+gateway included, and private, shared and link-local addresses are refused, so
+the LAN, VPNs, Docker networks and cloud metadata endpoints are out of reach.
+Start the daemon with `--spark-security POLICY.json` to replace that default;
+the policy format is described in
+[Restricting or widening outbound access]({% link macos-guide.md %}#restricting-or-widening-outbound-access).
 
 **Windows / WSL2:** the daemon and the published port live inside the dedicated
 `jerboa` WSL2 distro. With WSL2's default NAT networking the port is **not**

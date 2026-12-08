@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,10 +55,7 @@ func TestResolveEndpoint_EnvVar(t *testing.T) {
 func TestResolveEndpoint_ConfigFile(t *testing.T) {
 	setHome(t)
 	t.Setenv("JERBOA_HOST", "")
-	require.NoError(t, Save(DefaultPath(), &Config{
-		Hypervisor: "qemu",
-		Daemon:     DaemonConfig{Endpoint: "tcp://file:7890"},
-	}))
+	require.NoError(t, Save(DefaultPath(), &Config{Daemon: DaemonConfig{Endpoint: "tcp://file:7890"}}))
 	require.Equal(t, "tcp://file:7890", ResolveEndpoint(""))
 }
 
@@ -90,7 +88,7 @@ func TestResolveToken_Empty(t *testing.T) {
 func TestLoad_MissingFileReturnsDefaults(t *testing.T) {
 	cfg, err := Load(filepath.Join(t.TempDir(), "does-not-exist.toml"))
 	require.NoError(t, err)
-	require.Empty(t, cfg.Hypervisor, "no choice: the daemon picks what the host can run")
+	require.Equal(t, &Config{}, cfg)
 }
 
 func TestLoad_InvalidTOML(t *testing.T) {
@@ -103,7 +101,6 @@ func TestLoad_InvalidTOML(t *testing.T) {
 func TestSaveLoad_RoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "config.toml")
 	want := &Config{
-		Hypervisor: "firecracker",
 		Daemon: DaemonConfig{
 			Endpoint:    "tcp://127.0.0.1:7890",
 			Distro:      "jerboa",
@@ -115,7 +112,6 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 
 	got, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, want.Hypervisor, got.Hypervisor)
 	require.Equal(t, want.Daemon, got.Daemon)
 }
 
@@ -138,37 +134,34 @@ func TestSaveTightensExistingPermissions(t *testing.T) {
 	require.Equal(t, os.FileMode(0o600), fileInfo.Mode().Perm())
 }
 
-func TestLoad_UnsetOrAutoHypervisorLeavesTheChoiceToTheDaemon(t *testing.T) {
-	for _, content := range []string{"hypervisor = \"\"\n", "hypervisor = \"auto\"\n", "hypervisor = \"Auto\"\n", ""} {
+// Spark is the only hypervisor: a config that still chooses one (written
+// when there was a choice) loads, and the choice is gone once it is saved.
+func TestLoad_IgnoresTheHypervisorChoiceOfEarlierReleases(t *testing.T) {
+	for _, content := range []string{"hypervisor = \"qemu\"\n", "hypervisor = \"firecracker\"\n[daemon]\ntoken = 'kept'\n"} {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 		cfg, err := Load(path)
-		require.NoError(t, err)
-		require.Empty(t, cfg.Hypervisor, content)
-		// Saving a config for another reason must not turn that into a choice.
+		require.NoError(t, err, content)
 		require.NoError(t, Save(path, cfg))
 		saved, err := os.ReadFile(path)
 		require.NoError(t, err)
 		require.NotContains(t, string(saved), "hypervisor", content)
+		if strings.Contains(content, "kept") {
+			require.Equal(t, "kept", cfg.Daemon.Token)
+		}
 	}
-	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte("hypervisor = \"qemu\"\n"), 0o600))
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.Equal(t, "qemu", cfg.Hypervisor, "an explicit choice is kept")
 }
 
-// TestSave_OmitsEmptyDaemonTable is the F-002 regression: setting an unrelated
-// key must not materialize a [daemon] table full of blank endpoint/token strings
-// (which read as "explicitly set to empty" and could shadow the real rendezvous).
+// TestSave_OmitsEmptyDaemonTable is the F-002 regression: saving a config must
+// not materialize a [daemon] table full of blank endpoint/token strings (which
+// read as "explicitly set to empty" and could shadow the real rendezvous).
 func TestSave_OmitsEmptyDaemonTable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, Save(path, &Config{Hypervisor: "qemu"}))
+	require.NoError(t, Save(path, &Config{}))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	got := string(data)
-	require.Contains(t, got, "hypervisor")
 	require.NotContains(t, got, "[daemon]")
 	require.NotContains(t, got, "endpoint")
 	require.NotContains(t, got, "token")
@@ -178,7 +171,7 @@ func TestSave_OmitsEmptyDaemonTable(t *testing.T) {
 // fields: a real token round-trips, while its empty siblings are not written.
 func TestSave_PreservesNonEmptyDaemonFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	cfg := &Config{Hypervisor: "firecracker"}
+	cfg := &Config{}
 	cfg.Daemon.Token = "s3cret"
 	require.NoError(t, Save(path, cfg))
 
@@ -191,7 +184,6 @@ func TestSave_PreservesNonEmptyDaemonFields(t *testing.T) {
 	reloaded, err := Load(path)
 	require.NoError(t, err)
 	require.Equal(t, "s3cret", reloaded.Daemon.Token)
-	require.Equal(t, "firecracker", reloaded.Hypervisor)
 }
 
 func TestResolveToken_SessionTokenStaysOutOfTheEnvironment(t *testing.T) {

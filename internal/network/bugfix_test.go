@@ -163,14 +163,12 @@ func TestSubnetsOverlap(t *testing.T) {
 // environment without one.
 // ---------------------------------------------------------------------------
 
-func TestRemove_DestroysRecordBestEffortBridge(t *testing.T) {
+func TestRemove_FreesTheSubnet(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
 	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
 	require.NoError(t, err)
 
-	// The bridge was never created (no VM joined), so DestroyBridge fails inside
-	// Remove; that must remain best-effort and not fail the removal.
 	require.NoError(t, s.Remove("testnet"))
 	_, err = s.Get("testnet")
 	require.Error(t, err)

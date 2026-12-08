@@ -152,7 +152,8 @@ func TestDaemonKilledMidOperation(t *testing.T) {
 }
 
 // smallDisk mounts a filesystem of the given size and returns its mount
-// point: a RAM-backed tmpfs on Linux (needs root), a disk image on macOS.
+// point: a RAM-backed tmpfs on Linux (mounted as root or with sudo -n), a
+// disk image on macOS.
 func smallDisk(t *testing.T, megabytes int) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "jb-e2e-disk-")
@@ -162,12 +163,21 @@ func smallDisk(t *testing.T, megabytes int) string {
 	require.NoError(t, os.Mkdir(mnt, 0o700))
 	switch runtime.GOOS {
 	case "linux":
-		out, err := exec.Command("mount", "-t", "tmpfs", "-o", fmt.Sprintf("size=%dm,mode=0700", megabytes), "jb-e2e-disk", mnt).CombinedOutput()
+		// The daemon runs as the suite's user, so the filesystem is that
+		// user's; only the mount itself needs root.
+		root := func(name string, args ...string) *exec.Cmd {
+			if os.Geteuid() == 0 {
+				return exec.Command(name, args...)
+			}
+			return exec.Command("sudo", append([]string{"-n", name}, args...)...)
+		}
+		opts := fmt.Sprintf("size=%dm,mode=0700,uid=%d,gid=%d", megabytes, os.Getuid(), os.Getgid())
+		out, err := root("mount", "-t", "tmpfs", "-o", opts, "jb-e2e-disk", mnt).CombinedOutput()
 		if err != nil {
-			missing(t, "mounting a small filesystem needs root: %v: %s", err, out)
+			missing(t, "mounting a small filesystem needs root or passwordless sudo: %v: %s", err, out)
 		}
 		t.Cleanup(func() {
-			if out, err := exec.Command("umount", "-l", mnt).CombinedOutput(); err != nil {
+			if out, err := root("umount", "-l", mnt).CombinedOutput(); err != nil {
 				t.Logf("umount %s: %v: %s", mnt, err, out)
 			}
 		})

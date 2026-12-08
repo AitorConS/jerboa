@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/wslboot"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/wslboot"
 )
 
 // Without a home directory the daemon secret file must go to the per-user

@@ -49,7 +49,6 @@ type Server struct {
 	shutdownFn func()
 	version    string
 	// hypervisor is what Daemon.Version says this daemon runs and why.
-	hypervisor api.DaemonHypervisor
 	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
 	// empty when that kernel did not come from a toolset with a marker.
 	kernelDir string
@@ -124,12 +123,6 @@ func (s *Server) createUnique(ctx context.Context, cfg vm.Config) (*vm.VM, error
 // increment lifecycle counters. Optional: nil-safe when metrics are disabled.
 func (s *Server) SetCollectors(c *metrics.Collectors) {
 	s.collectors = c
-}
-
-// SetHypervisor records the hypervisor this daemon runs, why, and whether the
-// host could run Firecracker, for Daemon.Version. Call once before Serve.
-func (s *Server) SetHypervisor(h api.DaemonHypervisor) {
-	s.hypervisor = h
 }
 
 // SetKernelDir names the toolset directory whose kernel-version.txt
@@ -701,22 +694,28 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		}
 	}
 
+	// An image given by path has no manifest to say what it is for: it is
+	// taken to be for this host's architecture and for the kernel the host
+	// boots, which outside macOS is only the Rust kernel.
 	architecture := ""
-	if runtime.GOOS == "darwin" && (p.ImagePath != "" || (looksLikePath(p.Image) && !s.isStoredImage(p.Image))) {
-		architecture = "arm64"
-		if p.EmulateX86 {
+	imageKernel := image.KernelC
+	if p.ImagePath != "" || (looksLikePath(p.Image) && !s.isStoredImage(p.Image)) {
+		architecture = runtime.GOARCH
+		if runtime.GOOS == "darwin" && p.EmulateX86 {
 			architecture = "amd64"
+		}
+		if runtime.GOOS != "darwin" {
+			imageKernel = image.KernelJerboa
 		}
 	}
 	if m := resolvedManifest; m != nil {
 		architecture = m.Architecture
 		if runtime.GOOS == "darwin" && m.Architecture != "arm64" && !p.EmulateX86 {
-			return nil, &api.RPCError{Code: -32000, Message: "native macOS requires an ARM64 image; rebuild with --platform linux/arm64 or explicitly use --emulate-x86"}
+			return nil, &api.RPCError{Code: -32000, Message: "native macOS requires an ARM64 image; rebuild with --platform linux/arm64"}
 		}
 	}
 
 	imageLayout := ""
-	imageKernel := image.KernelC
 	var minDiskSize int64
 	if m := resolvedManifest; m != nil {
 		// The image's run defaults may come from a registry, and reach the
@@ -1312,13 +1311,6 @@ func (s *Server) handleDaemonShutdown() (any, *api.RPCError) {
 func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// Strings only: clients before DaemonInfo decode this into a string map.
 	out := map[string]string{"version": s.version}
-	if s.hypervisor.Name != "" {
-		out["hypervisor"] = s.hypervisor.Name
-		out["hypervisor_reason"] = s.hypervisor.Reason
-	}
-	if s.hypervisor.FirecrackerAvailable {
-		out["firecracker_available"] = "true"
-	}
 	if s.kernelDir != "" {
 		if v := tools.LocalVersion(s.kernelDir); v != tools.UnknownVersion {
 			out["kernel"] = v

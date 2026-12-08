@@ -30,12 +30,12 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
   - static ELF binaries
   - Go, Node.js, Python, Rust, and `raw` projects
 - Run VMs on:
-  - QEMU
-  - Firecracker (Linux) and Spark, its macOS fork
+  - Spark, Jerboa's own Firecracker-compatible VMM: KVM on Linux,
+    Hypervisor.framework on macOS, the Windows Hypervisor Platform on Windows
 - Manage:
   - images
   - volumes
-  - bridge networks with TAP-backed guest connectivity
+  - userspace networks (a switch in the daemon plus Spark's user-mode networking)
   - internal DNS
   - compose stacks
 - Observe:
@@ -48,18 +48,19 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 ## Important Runtime Constraints
 
 - Native VM execution supports Linux and macOS Apple Silicon (preview).
-- Published ports reach a VM through a managed network; without `--network`, Linux and Windows (WSL2) put a VM that publishes ports on the `default` network.
-- TCP and UDP ports are published through kernel NAT on Linux where nftables is available, and through a userspace proxy otherwise (WSL2 included).
-- Native macOS uses Spark (the Hypervisor.framework fork of Firecracker) or QEMU; Windows uses WSL2.
+- On Linux the daemon runs unprivileged; it only needs access to `/dev/kvm`.
+- Published ports reach a VM through a managed network; without `--network`, Linux puts a VM that publishes ports on the `default` network.
+- The daemon publishes TCP and UDP ports with a userspace forwarder on every platform.
+- Linux and Windows boot only the Rust kernel; the C kernel boots on macOS only.
 
 ## Repo Shape
 
 - `cmd/jerboa/` - CLI commands
 - `cmd/jerboad/` - daemon entrypoint
 - `cmd/jerboa-agent/` and `internal/agent/` - local HTTP/SSE sidecar for the desktop app
-- `internal/vm/` - VM lifecycle, QEMU, Firecracker, stats, persistence
+- `internal/vm/` - VM lifecycle, Spark, stats, persistence
 - `internal/image/` - image store and build pipeline
-- `internal/network/` - bridge, TAP, IPAM, port forwarder
+- `internal/network/` - userspace switch, IPAM, port forwarder
 - `internal/compose/` - compose parser and ordering
 - `internal/wsldistro/` and `internal/wslboot/` - Windows/WSL integration
 - `tests/integration/` and `tests/e2e/` - higher-level verification

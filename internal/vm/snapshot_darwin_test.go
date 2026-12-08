@@ -18,8 +18,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/snapshot"
 )
 
 func TestNativeSparkSupervisorCommand(t *testing.T) {
@@ -370,7 +371,7 @@ func TestRecoverSnapshotOperationsRollsBackInterruptedRestore(t *testing.T) {
 	res, err := snaps.Reserve("partial", 1)
 	require.NoError(t, err)
 	_ = res
-	staleLink := filepath.Join(qmpRuntimeDir(), "net-"+v.ID+".sock")
+	staleLink := filepath.Join(runtimeDirPath(), "net-"+v.ID+".sock")
 	require.NoError(t, os.WriteFile(staleLink, nil, 0o600))
 
 	restarted := NewFileStore(filepath.Join(root, "vms"))

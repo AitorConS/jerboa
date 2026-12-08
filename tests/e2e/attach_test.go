@@ -37,18 +37,16 @@ func (b *syncBuffer) String() string {
 // with `jerboa run --attach --rm`: the command must print the guest's
 // output, return when the guest ends, and leave no VM behind.
 func TestRunAttachShowsConsoleAndReturns(t *testing.T) {
-	eachHypervisor(t, func(t *testing.T, hv string) {
-		e := newEnv(t, withHypervisor(hv))
-		e.buildProbe()
-		before := len(e.ps())
+	e := newEnv(t)
+	e.buildProbe()
+	before := len(e.ps())
 
-		res := e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
-		require.Zerof(t, res.code, "run --attach of a guest that exits 0:\n%s", res.all())
-		require.Contains(t, res.stdout, "PROBE_EXIT 0", "run --attach must print the guest's console")
+	res := e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
+	require.Zerof(t, res.code, "run --attach of a guest that exits 0:\n%s", res.all())
+	require.Contains(t, res.stdout, "PROBE_EXIT 0", "run --attach must print the guest's console")
 
-		require.Eventually(t, func() bool { return len(e.ps()) == before }, 30*time.Second, 200*time.Millisecond,
-			"--rm must remove the VM once the attached guest has ended")
-	})
+	require.Eventually(t, func() bool { return len(e.ps()) == before }, 30*time.Second, 200*time.Millisecond,
+		"--rm must remove the VM once the attached guest has ended")
 }
 
 // attachedFlood starts `jerboa run --attach --rm` on a guest that writes to
@@ -104,63 +102,59 @@ func waitReaped(e *env, vmID string) {
 // the VM, the VMM process must be gone, and --rm must remove it: a console
 // without a reader must not hold the VM.
 func TestAttachedVMIsReapedWhenNobodyReads(t *testing.T) {
-	eachHypervisor(t, func(t *testing.T, hv string) {
-		for _, tc := range []struct {
-			name string
-			sig  syscall.Signal
-		}{
-			{"reader killed", syscall.SIGKILL},
-			{"reader frozen", syscall.SIGSTOP},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				e := newEnv(t, withHypervisor(hv))
-				e.buildProbe()
-				pid, wait, vmID, _ := attachedFlood(t, e)
+	for _, tc := range []struct {
+		name string
+		sig  syscall.Signal
+	}{
+		{"reader killed", syscall.SIGKILL},
+		{"reader frozen", syscall.SIGSTOP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.buildProbe()
+			pid, wait, vmID, _ := attachedFlood(t, e)
 
-				require.NoError(t, syscall.Kill(pid, tc.sig))
-				if tc.sig == syscall.SIGSTOP {
-					t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-				}
-				// The guest goes on writing with nobody taking its output:
-				// far more than any buffer between the VMM and the reader
-				// holds.
-				time.Sleep(3 * time.Second)
-				require.Equal(t, "running", e.vmState(vmID), "losing its reader must not stop the guest")
+			require.NoError(t, syscall.Kill(pid, tc.sig))
+			if tc.sig == syscall.SIGSTOP {
+				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			}
+			// The guest goes on writing with nobody taking its output:
+			// far more than any buffer between the VMM and the reader
+			// holds.
+			time.Sleep(3 * time.Second)
+			require.Equal(t, "running", e.vmState(vmID), "losing its reader must not stop the guest")
 
-				res := e.runFor(60*time.Second, "stop", vmID)
-				require.Zerof(t, res.code, "stop of a VM whose console nobody reads:\n%s", res.all())
-				waitReaped(e, vmID)
-				if tc.sig == syscall.SIGSTOP {
-					require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
-				}
-				wait()
+			res := e.runFor(60*time.Second, "stop", vmID)
+			require.Zerof(t, res.code, "stop of a VM whose console nobody reads:\n%s", res.all())
+			waitReaped(e, vmID)
+			if tc.sig == syscall.SIGSTOP {
+				require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+			}
+			wait()
 
-				// The daemon is not left wedged: it runs the next guest.
-				res = e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
-				require.Zerof(t, res.code, "run after the reaped VM:\n%s", res.all())
-				require.Contains(t, res.stdout, "PROBE_EXIT 0")
-			})
-		}
-	})
+			// The daemon is not left wedged: it runs the next guest.
+			res = e.runFor(2*time.Minute, "run", "probe", "--attach", "--rm", "-e", "PROBE_EXIT=0")
+			require.Zerof(t, res.code, "run after the reaped VM:\n%s", res.all())
+			require.Contains(t, res.stdout, "PROBE_EXIT 0")
+		})
+	}
 }
 
 // TestAttachedGuestThatExitsWhileFlooding checks the other end of the same
 // pipe: the guest ends by itself while its attached reader is frozen. The
 // VM must still be reaped and removed.
 func TestAttachedGuestThatExitsWhileFlooding(t *testing.T) {
-	eachHypervisor(t, func(t *testing.T, hv string) {
-		e := newEnv(t, withHypervisor(hv))
-		e.buildProbe()
-		pid, wait, vmID, _ := attachedFlood(t, e)
-		require.NoError(t, syscall.Kill(pid, syscall.SIGSTOP))
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-		time.Sleep(2 * time.Second)
+	e := newEnv(t)
+	e.buildProbe()
+	pid, wait, vmID, _ := attachedFlood(t, e)
+	require.NoError(t, syscall.Kill(pid, syscall.SIGSTOP))
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	time.Sleep(2 * time.Second)
 
-		// The VMM dies under the guest, as on a crash.
-		require.NoError(t, syscall.Kill(e.vmmPID(vmID), syscall.SIGKILL))
-		waitReaped(e, vmID)
-		require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
-		wait()
-		require.Empty(t, e.ps(), "the VM must be gone")
-	})
+	// The VMM dies under the guest, as on a crash.
+	require.NoError(t, syscall.Kill(e.vmmPID(vmID), syscall.SIGKILL))
+	waitReaped(e, vmID)
+	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	wait()
+	require.Empty(t, e.ps(), "the VM must be gone")
 }

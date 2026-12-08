@@ -13,10 +13,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/network"
 )
 
 // These tests go through Serve, over a real connection: what a client that

@@ -11,14 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/registrytest"
-	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 // contentMkfs writes a "disk" that depends only on the manifest without host
@@ -44,7 +45,7 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 	blobs, err := cas.New(filepath.Join(dir, "blobs"))
 	require.NoError(t, err)
 	socket := filepath.Join(dir, "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "")

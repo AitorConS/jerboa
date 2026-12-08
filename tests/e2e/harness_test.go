@@ -32,28 +32,30 @@ import (
 //
 //	JERBOA_E2E_BIN         directory holding jerboa and jerboad
 //	                       (default: dist, or dist/macos-arm64 on macOS)
-//	JERBOA_E2E_TOOLS       kernel toolchain directory (default: staged from
-//	                       kernel/output, or <bin>/tools on macOS)
-//	JERBOA_E2E_HYPERVISOR  hypervisor of the tests that do not choose one
-//	                       (default: firecracker where it can run, else qemu)
+//	JERBOA_E2E_SPARK       the Spark executable (default: <bin>/spark, else
+//	                       spark on PATH)
+//	JERBOA_E2E_KERNEL      the Rust kernel the guests boot outside macOS
+//	                       (default: <bin>/jkernel)
+//	JERBOA_E2E_BURROW      the burrow tool that makes their images and
+//	                       volumes (default: <bin>/burrow, else on PATH)
+//	JERBOA_E2E_TOOLS       macOS: the C kernel's toolchain directory
+//	                       (default: <bin>/tools)
 //	JERBOA_E2E_SLOW=1      also run the slow and host-level scenarios
 //
 // With CI set, a missing prerequisite fails the test instead of skipping it:
 // on the runner a test must not pass by not running.
 
-const (
-	hvQEMU        = "qemu"
-	hvFirecracker = "firecracker"
-)
-
 // suite is what every daemon of a test run shares.
 var suite struct {
-	repo  string // repository root
-	bin   string // directory of jerboa and jerboad
-	tools string // --tools-dir
-	cache string // tool caches of sandboxed build steps (Linux)
-	lacks []lack // prerequisites this machine does not meet
-	seq   atomic.Uint32
+	repo   string // repository root
+	bin    string // directory of jerboa and jerboad
+	spark  string // --spark-bin
+	kernel string // --jerboa-kernel, outside macOS
+	burrow string // --burrow, outside macOS
+	tools  string // --tools-dir, on macOS
+	cache  string // tool caches of sandboxed build steps (Linux)
+	lacks  []lack // prerequisites this machine does not meet
+	seq    atomic.Uint32
 }
 
 func TestMain(m *testing.M) {
@@ -71,6 +73,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	suite.tools = os.Getenv("JERBOA_E2E_TOOLS")
+	suite.spark = beside("JERBOA_E2E_SPARK", "spark", true)
+	suite.kernel = beside("JERBOA_E2E_KERNEL", "jkernel", false)
+	suite.burrow = beside("JERBOA_E2E_BURROW", "burrow", true)
 	cache, err := os.MkdirTemp("", "jerboa-e2e-cache-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
@@ -78,20 +83,6 @@ func TestMain(m *testing.M) {
 	}
 	suite.cache = cache
 	suite.lacks = reportPreflight()
-	// Every daemon of the suite binds the guest DNS address. Taken before
-	// the first test, it fails most of them, each for a reason that seems
-	// to be its own: stop here and say why.
-	if held := guestDNSHolders(); len(held) > 0 {
-		msg := fmt.Sprintf("the guest DNS address %s is held by %s before any test ran, so no daemon of the suite could serve guest DNS. "+
-			"Stop it; a daemon of an earlier run is the usual one (on the CI runner, python3 scripts/release/kvm-runner-cleanup.py removes those)",
-			guestDNSAddr, strings.Join(held, ", "))
-		fmt.Fprintln(os.Stderr, "e2e:", msg)
-		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			fmt.Fprintf(os.Stderr, "::error title=Guest DNS address taken::%s\n", msg)
-		}
-		_ = os.RemoveAll(cache)
-		os.Exit(1)
-	}
 	code := m.Run()
 	_ = os.RemoveAll(cache)
 	os.Exit(code)
@@ -115,86 +106,33 @@ func slow(t *testing.T) {
 	}
 }
 
-func firecrackerKernel() string {
-	return filepath.Join(suite.repo, "kernel", "output", "platform", "pc", "bin", "kernel.elf")
+// beside returns the file the environment variable env names, else name in
+// the binaries' directory, else, when onPath, name on PATH. A file that is
+// nowhere is returned as it would be beside the binaries, for the preflight
+// to report.
+func beside(env, name string, onPath bool) string {
+	if v := os.Getenv(env); v != "" {
+		return v
+	}
+	path := filepath.Join(suite.bin, name)
+	if _, err := os.Stat(path); err == nil || !onPath {
+		return path
+	}
+	if found, err := exec.LookPath(name); err == nil {
+		return found
+	}
+	return path
 }
 
-// firecrackerUsable reports whether this host can run the Linux Firecracker
-// backend against the in-tree kernel, and why not otherwise.
-func firecrackerUsable() (bool, string) {
-	if runtime.GOOS != "linux" {
-		return false, "the Firecracker backend under test is the Linux one"
-	}
-	if _, err := exec.LookPath("firecracker"); err != nil {
-		return false, "firecracker not found in PATH"
-	}
-	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-	if err != nil {
-		return false, fmt.Sprintf("/dev/kvm unavailable: %v", err)
-	}
-	_ = f.Close()
-	if _, err := os.Stat(firecrackerKernel()); err != nil {
-		return false, fmt.Sprintf("in-tree Firecracker kernel missing (run make kernel): %v", err)
-	}
-	return true, ""
-}
-
-// defaultHypervisor is the hypervisor of tests that do not pick one.
-func defaultHypervisor() string {
-	if hv := os.Getenv("JERBOA_E2E_HYPERVISOR"); hv != "" {
-		return hv
-	}
-	if ok, _ := firecrackerUsable(); ok {
-		return hvFirecracker
-	}
-	return hvQEMU
-}
-
-// eachHypervisor runs fn once per hypervisor this platform has. On the CI
-// runner Firecracker must be usable; elsewhere its run is skipped without it.
-func eachHypervisor(t *testing.T, fn func(t *testing.T, hv string)) {
-	t.Helper()
-	t.Run(hvQEMU, func(t *testing.T) { fn(t, hvQEMU) })
-	if runtime.GOOS != "linux" {
-		return
-	}
-	t.Run(hvFirecracker, func(t *testing.T) {
-		if ok, why := firecrackerUsable(); !ok {
-			missing(t, "%s", why)
-		}
-		fn(t, hvFirecracker)
-	})
-}
-
-// toolsDir returns the kernel toolchain the daemons use: the one this
-// checkout built, so the suite tests this change's kernel.
+// toolsDir returns the C kernel's toolchain the macOS daemons use.
 func toolsDir(t *testing.T) string {
 	t.Helper()
 	if suite.tools != "" {
 		return suite.tools
 	}
-	if runtime.GOOS == "darwin" {
-		dir := filepath.Join(suite.bin, "tools")
-		if _, err := os.Stat(filepath.Join(dir, "mkfs")); err != nil {
-			missing(t, "kernel toolchain missing in %s (run scripts/build-macos.sh)", dir)
-		}
-		suite.tools = dir
-		return dir
-	}
-	out := filepath.Join(suite.repo, "kernel", "output")
-	srcs := map[string]string{
-		"mkfs":       filepath.Join(out, "tools", "bin", "mkfs"),
-		"kernel.img": filepath.Join(out, "platform", "pc", "bin", "kernel.img"),
-		"boot.img":   filepath.Join(out, "platform", "pc", "boot", "boot.img"),
-	}
-	dir := filepath.Join(suite.cache, "tools")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	for name, src := range srcs {
-		data, err := os.ReadFile(src)
-		if err != nil {
-			missing(t, "kernel artifact missing (run make kernel && make -C kernel tools): %v", err)
-		}
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0o755))
+	dir := filepath.Join(suite.bin, "tools")
+	if _, err := os.Stat(filepath.Join(dir, "mkfs")); err != nil {
+		missing(t, "kernel toolchain missing in %s (run scripts/build-macos.sh)", dir)
 	}
 	suite.tools = dir
 	return dir
@@ -206,10 +144,8 @@ type env struct {
 	root string // short: Unix socket paths are limited to ~100 bytes
 	home string
 	sock string
-	hv   string
 
 	daemonEnv []string // extra environment of the daemon
-	daemonArg []string // extra arguments of the daemon
 	daemon    *exec.Cmd
 	exited    chan struct{}
 	logPath   string
@@ -218,14 +154,8 @@ type env struct {
 
 type envOption func(*env)
 
-func withHypervisor(hv string) envOption { return func(e *env) { e.hv = hv } }
-
 func withDaemonEnv(kv ...string) envOption {
 	return func(e *env) { e.daemonEnv = append(e.daemonEnv, kv...) }
-}
-
-func withDaemonArgs(args ...string) envOption {
-	return func(e *env) { e.daemonArg = append(e.daemonArg, args...) }
 }
 
 // withHome puts the daemon's HOME at dir (a mount the test prepared).
@@ -247,12 +177,12 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 	for _, o := range opts {
 		o(e)
 	}
-	if e.hv == "" {
-		e.hv = defaultHypervisor()
-	}
-	if e.hv == hvFirecracker {
-		if ok, why := firecrackerUsable(); !ok {
-			missing(t, "%s", why)
+	for _, f := range []string{suite.spark, suite.kernel, suite.burrow} {
+		if runtime.GOOS == "darwin" && f != suite.spark {
+			continue
+		}
+		if _, err := os.Stat(f); err != nil {
+			missing(t, "%s is missing (see the suite's environment variables)", f)
 		}
 	}
 	require.NoError(t, os.MkdirAll(e.home, 0o700))
@@ -284,18 +214,14 @@ func (e *env) environ(extra ...string) []string {
 }
 
 func (e *env) daemonArgs() []string {
-	args := []string{"--host", "unix://" + e.sock, "--tools-dir", toolsDir(e.t), "--hypervisor", e.hv}
-	if e.hv == hvFirecracker {
-		args = append(args, "--fc-kernel", firecrackerKernel())
-	}
+	args := []string{"--host", "unix://" + e.sock, "--spark-bin", suite.spark}
 	if runtime.GOOS == "darwin" {
-		qemu, err := exec.LookPath("qemu-system-aarch64")
-		if err != nil {
-			missing(e.t, "qemu-system-aarch64 not found in PATH")
-		}
-		args = append(args, "--qemu", qemu)
+		// The C kernel boots only there, from its toolchain.
+		args = append(args, "--tools-dir", toolsDir(e.t))
+	} else {
+		args = append(args, "--jerboa-kernel", suite.kernel, "--burrow", suite.burrow)
 	}
-	return append(args, e.daemonArg...)
+	return args
 }
 
 // startDaemon launches jerboad and waits until it answers.
@@ -305,12 +231,6 @@ func (e *env) startDaemon() {
 	logf, err := os.OpenFile(e.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(e.t, err)
 	defer func() { _ = logf.Close() }()
-	// No two daemons of the suite run at once: a holder now is a process an
-	// earlier test left, and this daemon would run without guest DNS.
-	if held := guestDNSHolders(); len(held) > 0 {
-		e.t.Fatalf("the guest DNS address %s is held by %s before this test's daemon started: an earlier test left it running",
-			guestDNSAddr, strings.Join(held, ", "))
-	}
 	// A socket left by a daemon that was killed.
 	_ = os.Remove(e.sock)
 	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"), e.daemonArgs()...)
@@ -431,9 +351,9 @@ func tail(s string, max int) string {
 }
 
 // diagnostics describes what a failed test left: the VMs as the daemon
-// lists them, the VMM processes that exist, each VM's console and, for
-// Firecracker, the VMM's own log. Enough to tell from a CI log alone
-// whether the daemon, the VMM or the guest is at fault.
+// lists them, the VMM processes that exist and each VM's console. Enough to
+// tell from a CI log alone whether the daemon, the VMM or the guest is at
+// fault.
 func (e *env) diagnostics() string {
 	var b strings.Builder
 	if e.daemon == nil {
@@ -459,32 +379,19 @@ func (e *env) diagnostics() string {
 			res = e.runFor(20*time.Second, "logs", id)
 			fmt.Fprintf(&b, "  console (exit %d):\n%s\n", res.code, tail(res.all(), 4<<10))
 		}
-		// Linux Firecracker keeps the VMM's log beside its sockets.
-		logs, _ := filepath.Glob(filepath.Join(os.TempDir(), "jerboa-run-*", "fc-"+id+"-vmm.log"))
-		for _, path := range logs {
-			if data, err := os.ReadFile(path); err == nil {
-				fmt.Fprintf(&b, "  %s:\n%s\n", path, tail(string(data), 4<<10))
-			}
-		}
-	}
-	if runtime.GOOS == "linux" {
-		for _, args := range [][]string{{"ip", "-br", "link"}, {"nft", "list", "table", "ip", "jerboa"}} {
-			out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
-			fmt.Fprintf(&b, "%s (%v):\n%s\n", strings.Join(args, " "), err, tail(string(out), 4<<10))
-		}
 	}
 	return b.String()
 }
 
-// teardown leaves nothing of the env behind: VMs, VMM processes, networks
-// (bridges and firewall entries on Linux), the daemon and its HOME.
+// teardown leaves nothing of the env behind: VMs, VMM processes, networks,
+// the daemon and its HOME.
 func (e *env) teardown() {
 	if e.t.Failed() {
 		e.t.Logf("daemon log of %s:\n%s", e.root, e.daemonLog())
 		e.t.Logf("state of %s when the test failed:\n%s", e.root, e.diagnostics())
 	}
 	if e.daemon == nil {
-		// The daemon is what removes bridges and taps: bring one up to clean.
+		// The daemon is what stops and removes VMs: bring one up to clean.
 		_ = e.tryStartDaemon(30 * time.Second)
 	}
 	if e.daemon != nil {
@@ -737,10 +644,7 @@ func (e *env) imageDigest(name string) string {
 // network creates a network on a subnet of its own and returns its name.
 func (e *env) network() (name, subnet string) {
 	e.t.Helper()
-	requireGuestNetworking(e.t)
 	n := suite.seq.Add(1)
-	// Short: on Linux the bridge name derives from it, and interface names
-	// hold 15 bytes.
 	name = fmt.Sprintf("e%d", n)
 	// 10.209.x.0/24 and up: away from the daemon's automatic ranges and from
 	// what the runner's other jobs use.
@@ -934,9 +838,8 @@ func (e *env) inspect(ref string) vmInspect {
 	return v
 }
 
-// vmmPIDs returns the QEMU and Firecracker processes that run VM id: the
-// daemon names each VM's control socket after the VM, on the VMM's command
-// line.
+// vmmPIDs returns the Spark processes that run VM id: the daemon names each
+// VM's API socket after the VM, on the VMM's command line.
 func vmmPIDs(id string) []int {
 	out, err := exec.Command("ps", "-axww", "-o", "pid=,command=").Output()
 	if err != nil {
@@ -952,7 +855,7 @@ func vmmPIDs(id string) []int {
 		// __jerboa-vmm-exec ...) before it execs; either way one of the
 		// first arguments names the VMM.
 		head := strings.Join(fields[1:min(len(fields), 4)], " ")
-		if !strings.Contains(head, "qemu") && !strings.Contains(head, "firecracker") {
+		if !strings.Contains(head, "spark") {
 			continue
 		}
 		if pid, err := strconv.Atoi(fields[0]); err == nil && pid != os.Getpid() {

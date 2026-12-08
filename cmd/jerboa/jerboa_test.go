@@ -8,27 +8,20 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/require"
 )
-
-// fakeQEMUCmd returns a vm.CommandFunc that spawns a fake QEMU process.
-func fakeQEMUCmd() vm.CommandFunc {
-	return func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.Command("sleep", "3600")
-	}
-}
 
 const (
 	testTimeout = 5 * time.Second
@@ -57,7 +50,7 @@ func startDaemonWithStore(t *testing.T, storePath string) (*api.Client, string) 
 	t.Helper()
 	isolateDaemonTestConfig(t)
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd()))
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")

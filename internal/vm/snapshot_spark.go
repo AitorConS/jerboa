@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -203,7 +203,7 @@ func (m *FirecrackerManager) abandonRestoreHost(v *VM) {
 	// control socket beside it; the API socket belonged to the supervisor
 	// recovery just stopped.
 	_ = os.Remove(m.vmSockPath(v.ID))
-	stream := filepath.Join(qmpRuntimeDir(), "net-"+v.ID+".sock")
+	stream := filepath.Join(runtimeDirPath(), "net-"+v.ID+".sock")
 	_ = os.Remove(stream)
 	_ = os.Remove(network.PeerControlPath(stream))
 }

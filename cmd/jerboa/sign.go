@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/signing"
-	"github.com/spf13/cobra"
 )
 
 func newSignCmd(endpoint *string) *cobra.Command {

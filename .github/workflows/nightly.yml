@@ -48,53 +48,10 @@ jobs:
       run: make -C kernel contgen
     - name: Run kernel host suite
       run: make test-kernel
-  integration-tests:
-    name: Integration Tests
-    needs:
-    - unit-tests
-    runs-on:
-    - self-hosted
-    - linux
-    - kvm
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - name: Check KVM
-      run: |
-        test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
-        test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # The tests run under sudo, and a job that is cancelled or times out
-    # leaves their daemons running: the runner cannot kill root's processes.
-    # They keep the guest DNS address and their bridges, and every daemon of
-    # the next job then runs without guest DNS.
-    - name: Remove what earlier test runs left on the runner
-      run: python3 scripts/release/kvm-runner-cleanup.py
-    # The Firecracker tests boot the in-tree kernel, which no step of this
-    # job used to build: they failed every night.
-    - name: Build kernel and tools
-      run: make kernel && make -C kernel tools
-    - name: Build CLI binaries
-      run: make build
-    - name: Run integration tests
-      run: |
-        # Through the script: guest networking needs CAP_NET_ADMIN, which
-        # the runner user gets from sudo (see scripts/run-kvm-tests.sh).
-        scripts/run-kvm-tests.sh integration ./tests/integration -test.v -test.timeout 10m
-        go test -tags integration -count=1 -timeout 10m -v ./internal/tools
-    - name: Remove what the tests left on the runner
-      if: always()
-      run: python3 scripts/release/kvm-runner-cleanup.py --after
-    if: inputs.suite != 'kernel'
   e2e-tests:
     name: E2E Tests (all scenarios)
     needs:
-    - integration-tests
+    - unit-tests
     runs-on:
     - self-hosted
     - linux
@@ -112,30 +69,29 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # The tests run under sudo, and a job that is cancelled or times out
-    # leaves their daemons running: the runner cannot kill root's processes.
-    # They keep the guest DNS address and their bridges, and every daemon of
-    # the next job then runs without guest DNS.
+    # Runs before this change ran their tests under sudo and could leave
+    # root's daemons behind; the full-disk scenario still mounts under sudo.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
-    - name: Build kernel and tools
-      run: make kernel && make -C kernel tools
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+        {
+          echo "JERBOA_E2E_SPARK=$RUNNER_TEMP/spark/spark"
+          echo "JERBOA_E2E_KERNEL=$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot"
+          echo "JERBOA_E2E_BURROW=$RUNNER_TEMP/rust-kernel/burrow"
+        } >> "$GITHUB_ENV"
     - name: Build CLI binaries
       run: make build
     # Every scenario, the slow and host-level ones included: more rounds of
-    # the crash tests, the damaged-state matrix, a full host disk, the
-    # firewall reload. Firecracker is the hypervisor of the tests that do
-    # not run on both.
+    # the crash tests, the damaged-state matrix, a full host disk.
     - name: Run E2E tests (all scenarios)
       run: scripts/run-e2e.sh -test.v -test.timeout 75m
       env:
         JERBOA_E2E_SLOW: '1'
-    # The fast set again with QEMU as the hypervisor of every test.
-    - name: Run E2E tests (QEMU)
-      if: always()
-      run: scripts/run-e2e.sh -test.v -test.timeout 30m
-      env:
-        JERBOA_E2E_HYPERVISOR: qemu
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after
@@ -186,30 +142,31 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # The tests run under sudo, and a job that is cancelled or times out
-    # leaves their daemons running: the runner cannot kill root's processes.
-    # They keep the guest DNS address and their bridges, and every daemon of
-    # the next job then runs without guest DNS.
+    # Runs before this change ran their daemons under sudo and could leave
+    # them behind.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
-    - name: Verify toolchain
-      run: "for tool in gcc nasm qemu-system-x86_64 firecracker; do\n  command -v \"$tool\" || { echo\
-        \ \"ERROR: $tool not found \u2014 see runner setup docs (apt for gcc/nasm/qemu, GitHub releases\
-        \ for firecracker)\"; exit 1; }\ndone\n"
-    - name: Build kernel and tools
-      run: make kernel && make -C kernel tools
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
     - name: Build CLI
       run: make build
-    # Daemons, networks and jerboa-bench: scripts/nightly-image-bench.sh runs
-    # them under sudo when the runner lacks CAP_NET_ADMIN, as the E2E tests do.
-    - name: Start QEMU and Firecracker daemons
+    # One daemon on Spark and the Rust kernel, run as the runner user.
+    - name: Start the daemon
       run: scripts/nightly-image-bench.sh start
+      env:
+        SPARK_BIN: ${{ runner.temp }}/spark/spark
+        JERBOA_KERNEL: ${{ runner.temp }}/rust-kernel/jkernel-x86_64.boot
+        BURROW: ${{ runner.temp }}/rust-kernel/burrow
     - name: Run jerboa-bench
       run: scripts/nightly-image-bench.sh run
     - name: Daemon and VM logs
       if: failure()
       run: scripts/nightly-image-bench.sh diagnose
-    - name: Stop daemons
+    - name: Stop the daemon
       if: always()
       run: scripts/nightly-image-bench.sh stop
     - name: Write job summary
@@ -234,7 +191,6 @@ jobs:
           bench-image.json
           bench-image.csv
           bench-summary.txt
-          ${{ env.BENCH_ROOT }}/fc-metrics/
         if-no-files-found: ignore
     # The KVM runner is persistent: without this each night leaves its images,
     # VM disks and logs in /tmp.
@@ -323,29 +279,13 @@ jobs:
         version: v0.75.0
     if: inputs.suite != 'kernel'
   rust-kernel:
-    # The pinned Rust kernel (kernel/rust-kernel.lock) under the daemon of
-    # main, on both architectures: x86_64 with KVM, ARM64 on GitHub's ARM64
-    # runner (emulated there: it has no KVM). Ten runs each.
-    name: Rust kernel (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    # The pinned Rust kernel (kernel/rust-kernel.lock) on the pinned Spark
+    # (spark.lock) under the daemon of main, ten runs. x86_64 only: Spark
+    # needs KVM, and GitHub's ARM64 runner has none.
+    name: Rust kernel (x86_64, Spark, KVM)
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     if: inputs.suite != 'kernel'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - name: x86_64, QEMU, KVM
-          runner: ubuntu-24.04
-          hypervisor: qemu
-          arch: x86_64
-        - name: x86_64, Firecracker, KVM
-          runner: ubuntu-24.04
-          hypervisor: firecracker
-          arch: x86_64
-        - name: aarch64, QEMU
-          runner: ubuntu-24.04-arm
-          hypervisor: qemu
-          arch: aarch64
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -354,38 +294,31 @@ jobs:
       with:
         go-version: 1.27.4
         cache: true
-    - name: KVM, QEMU and nftables
+    - name: KVM for the runner user
       run: |
-        if [ -e /dev/kvm ]; then
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-        fi
-        sudo apt-get update -q || true
-        sudo apt-get install -y -q qemu-system-x86 qemu-system-arm nftables
-    - name: Firecracker
-      if: matrix.hypervisor == 'firecracker'
-      run: scripts/rust-kernel-firecracker.sh "$RUNNER_TEMP/fc"
-    - name: The pinned Rust kernel and burrow, digests and provenance checked
+        test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
       env:
         GH_TOKEN: ${{ github.token }}
-      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
     - name: Daemon, CLI and the test app
       run: |
         make build BUILD_DIR="$RUNNER_TEMP/bin"
-        goarch=amd64; [ "${{ matrix.arch }}" = aarch64 ] && goarch=arm64
-        CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath -o "$RUNNER_TEMP/testapp" ./cmd/jerboa-bench/testapp
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/testapp" ./cmd/jerboa-bench/testapp
     - name: An image of the Rust kernel built, run ten times, stopped and removed
       run: |
-        fc=()
-        if [ "${{ matrix.hypervisor }}" = firecracker ]; then fc=(--fc-bin "$RUNNER_TEMP/fc/firecracker"); fi
-        sudo -n env "PATH=$PATH" scripts/rust-kernel-e2e.sh --hypervisor ${{ matrix.hypervisor }} --runs 10 \
-          --kernel "$RUNNER_TEMP/rust-kernel/jkernel-${{ matrix.arch }}.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
-          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e" "${fc[@]}"
+        scripts/rust-kernel-e2e.sh --spark "$RUNNER_TEMP/spark/spark" --runs 10 \
+          --kernel "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
+          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: failure()
       with:
-        name: rust-kernel-${{ matrix.hypervisor }}-${{ matrix.arch }}-logs
+        name: rust-kernel-logs
         path: ${{ runner.temp }}/rk-e2e/*.log
         retention-days: 14
   report:
@@ -395,7 +328,6 @@ jobs:
     needs:
     - unit-tests
     - kernel-tests
-    - integration-tests
     - e2e-tests
     - benchmarks
     - image-benchmarks

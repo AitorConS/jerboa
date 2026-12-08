@@ -18,13 +18,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/AitorConS/jerboa/internal/image"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/preflight"
 	"github.com/AitorConS/jerboa/internal/sbom"
-	"github.com/spf13/cobra"
 )
 
 // buildProgramPath is the reserved tar path under which the compiled program
@@ -317,10 +318,9 @@ project markers (go.mod, package.json, etc.).`,
 				}
 			}
 
-			if !cmd.Flags().Changed("kernel") && windowsNativeDaemon() {
-				// The C kernel does not boot on the Windows Hypervisor
-				// Platform: the only image this daemon can run is one for
-				// the jerboa kernel.
+			if !cmd.Flags().Changed("kernel") && runtime.GOOS != "darwin" {
+				// Spark boots the C kernel only on macOS: elsewhere the
+				// only image the daemon can run is one for the jerboa kernel.
 				kernel = image.KernelJerboa
 			}
 			imageLayout, err := buildLayout(kernel, layout, cmd.Flags().Changed("layout"), packageArchFor(cmd.Context()))
@@ -464,8 +464,8 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, package, npm module, Python distribution and top-level path: text or json")
 	cmd.Flags().Lookup("size-report").NoOptDefVal = "text"
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file (it is always stored with the image: see jerboa images sbom)")
-	cmd.Flags().StringVar(&kernel, "kernel", "", "the kernel the image is for: jerboa, the Rust kernel (an image made with burrow, run on Spark), or none for the C kernel (default: the C kernel; jerboa on native Windows, where the C kernel does not boot)")
-	cmd.Flags().StringVar(&layout, "layout", "", "disk image layout: compact (no boot code; the hypervisor loads the kernel) or standard (BIOS boot code, for x86 emulation and QEMU without KVM); default compact, standard for x86 images built on macOS")
+	cmd.Flags().StringVar(&kernel, "kernel", "", "the kernel the image is for: jerboa, the Rust kernel (an image made with burrow, run on Spark), or none for the C kernel (default: jerboa; the C kernel on macOS)")
+	cmd.Flags().StringVar(&layout, "layout", "", "disk image layout of a C-kernel image: compact (no boot code; Spark loads the kernel) or standard (BIOS boot code); default compact, standard for x86 images built on macOS")
 	cmd.Flags().IntVar(&port, "port", 0, "declared service port; enables network in the image manifest (required for HTTP servers)")
 	cmd.Flags().StringVarP(&configFile, "file", "f", "", "path to the unikernel.toml to use (default: <path>/unikernel.toml)")
 	cmd.Flags().BoolVar(&noPreflight, "no-preflight", false, "skip optional CLI preflight diagnostics (ELF/platform and final guest validation remain mandatory)")

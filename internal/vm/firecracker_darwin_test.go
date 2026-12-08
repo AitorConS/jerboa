@@ -20,8 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/netconst"
 )
 
 func TestNativeSparkConfig(t *testing.T) {
@@ -29,7 +30,7 @@ func TestNativeSparkConfig(t *testing.T) {
 	cfg := Config{Memory: "256M", CPUs: 4, Env: []string{"MARKER=hvf-smoke"},
 		PortMaps: []PortMap{{HostPort: 18080, GuestPort: 8080, BindAddr: "127.0.0.1"}, {HostPort: 18081, GuestPort: 8081, Protocol: ProtocolUDP}},
 		Volumes:  []VolumeMount{{DiskPath: "/data.img", Label: "data", GuestPath: "/data", ReadOnly: true}}}
-	p, err := m.writeFCConfig("test", cfg, "/private-root.img")
+	p, err := m.writeNativeFCConfig("test", cfg, "/private-root.img")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)
@@ -222,7 +223,7 @@ func TestSlirpLinkUsesTheNetworkMTUOnlyWithAVMMThatDeclaresIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, _ := fcScript(t, t.TempDir(), 0, tc.capabilities)
-			p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1}, "/private-root.img")
+			p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1}, "/private-root.img")
 			require.NoError(t, err)
 			t.Cleanup(func() { cleanupFCConfig(p) })
 			data, err := os.ReadFile(p)
@@ -286,22 +287,22 @@ func TestNativeSparkNetStatsWithoutNetwork(t *testing.T) {
 	require.Zero(t, tx)
 }
 
-func TestNativeSparkX86EmulationExplainsQEMU(t *testing.T) {
+func TestNativeSparkHasNoX86Emulation(t *testing.T) {
 	err := (&FirecrackerManager{}).ValidateImagePlatform("amd64", true)
-	require.ErrorContains(t, err, "jerboa config set hypervisor qemu")
+	require.ErrorContains(t, err, "x86 emulation is not available")
 	require.ErrorContains(t, err, "--platform linux/arm64")
 }
 
 func TestNativeSparkSecurityPolicy(t *testing.T) {
 	m := NewFirecrackerManager("firecracker", "/kernel", WithFCSecurity([]byte(`{"version":1,"egress":[{"protocol":"tcp","address":"192.0.2.10","port":443}]}`)))
-	p, err := m.writeFCConfig("security", Config{Memory: "128M"}, "/root")
+	p, err := m.writeNativeFCConfig("security", Config{Memory: "128M"}, "/root")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)
 	require.NoError(t, err)
 	require.Contains(t, string(data), "192.0.2.10")
 	WithFCSecurity([]byte("null"))(m)
-	_, err = m.writeFCConfig("invalid", Config{Memory: "128M"}, "/root")
+	_, err = m.writeNativeFCConfig("invalid", Config{Memory: "128M"}, "/root")
 	require.ErrorContains(t, err, "JSON object")
 }
 
@@ -324,7 +325,6 @@ func TestNativeSparkUnsupportedConfigs(t *testing.T) {
 		"memory":       func(c *Config) { c.Memory = "32M" },
 		"tap":          func(c *Config) { c.TapName = "tap0" },
 		"volumes":      func(c *Config) { c.Volumes = make([]VolumeMount, 4) },
-		"limits":       func(c *Config) { c.MemoryMax = 128 << 20 },
 		"disk":         func(c *Config) { c.DiskBPS = 1024 },
 		"health":       func(c *Config) { c.HealthCheck = &HealthCheckConfig{Type: "tcp", Port: 8080} },
 	} {
@@ -353,7 +353,7 @@ func TestNativeSparkGuest(t *testing.T) {
 	cfg := Config{ImagePath: disk, Architecture: "arm64", Memory: "256M", CPUs: 4, Env: []string{"MARKER=hvf-smoke"},
 		PortMaps:    []PortMap{{HostPort: port, GuestPort: 8080, BindAddr: "127.0.0.1"}, {HostPort: udpPort, GuestPort: 8081, BindAddr: "127.0.0.1", Protocol: ProtocolUDP}},
 		HealthCheck: &HealthCheckConfig{Type: "http", Port: 8080, Interval: 100 * time.Millisecond, Timeout: time.Second}}
-	p, err := m.writeFCConfig("check", cfg, disk)
+	p, err := m.writeNativeFCConfig("check", cfg, disk)
 	require.NoError(t, err)
 	out, err := exec.Command(bin, "--no-api", "--config-file", p, "--check-config").CombinedOutput()
 	cleanupFCConfig(p)
@@ -417,7 +417,7 @@ func TestNativeSparkGuest(t *testing.T) {
 func TestNativeSparkSharedConfig(t *testing.T) {
 	m := NewFirecrackerManager("firecracker", "/kernel")
 	cfg := Config{Memory: "128M", NetworkName: "app", IPAddress: "172.25.0.2", GatewayIP: "172.25.0.1", SubnetMask: "24", nativeSocket: "/private/net.sock", nativeMAC: "02:00:00:00:00:02"}
-	p, err := m.writeFCConfig("shared", cfg, "/root")
+	p, err := m.writeNativeFCConfig("shared", cfg, "/root")
 	require.NoError(t, err)
 	defer cleanupFCConfig(p)
 	data, err := os.ReadFile(p)
@@ -458,7 +458,7 @@ func TestNativeSparkSlirpBindContract(t *testing.T) {
 					disk = "/root"
 				}
 				m := NewFirecrackerManager(bin, kernel, WithFCSecurity([]byte(`{"version":1,"egress":[{"protocol":"tcp","address":"192.0.2.10","port":443}]}`)))
-				p, err := m.writeFCConfig("bind", Config{Memory: "128M", PortMaps: []PortMap{{HostPort: 18993, GuestPort: 8080, BindAddr: bind, Protocol: proto}}}, disk)
+				p, err := m.writeNativeFCConfig("bind", Config{Memory: "128M", PortMaps: []PortMap{{HostPort: 18993, GuestPort: 8080, BindAddr: bind, Protocol: proto}}}, disk)
 				require.NoError(t, err)
 				defer cleanupFCConfig(p)
 				data, err := os.ReadFile(p)
@@ -537,7 +537,7 @@ func TestNativeSparkDefaultPolicyReachesPublicAddressesOnly(t *testing.T) {
 	require.Equal(t, "1.1.1.1:53", upstream)
 
 	// Off a network the VMM does, from its security object.
-	path, err := m.writeFCConfig("default", Config{Memory: "128M"}, "/root")
+	path, err := m.writeNativeFCConfig("default", Config{Memory: "128M"}, "/root")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(path) })
 	data, err := os.ReadFile(path)
@@ -562,7 +562,7 @@ func TestNativeSparkSuppliedPolicyReplacesTheDefault(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, upstream)
 
-	path, err := m.writeFCConfig("closed", Config{Memory: "128M"}, "/root")
+	path, err := m.writeNativeFCConfig("closed", Config{Memory: "128M"}, "/root")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(path) })
 	data, err := os.ReadFile(path)
@@ -584,7 +584,7 @@ func TestNativeSparkSuppliedPolicyReplacesTheDefault(t *testing.T) {
 func TestNativeSparkDefaultPolicyWithAVMMThatPredatesIt(t *testing.T) {
 	m, _ := fcScript(t, t.TempDir(), 0, `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"peer_control":true}`)
 	WithFCDefaultDNS("1.1.1.1:53")(m)
-	path, err := m.writeFCConfig("old", Config{Memory: "128M"}, "/root")
+	path, err := m.writeNativeFCConfig("old", Config{Memory: "128M"}, "/root")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(path) })
 	data, err := os.ReadFile(path)

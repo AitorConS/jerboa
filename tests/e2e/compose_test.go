@@ -39,7 +39,6 @@ func composeSubnet() string {
 
 func newStack(e *env, webImage string) *stack {
 	e.t.Helper()
-	requireGuestNetworking(e.t)
 	s := &stack{e: e, file: filepath.Join(e.root, "stack", "compose.yaml")}
 	s.db = &guest{e: e, name: "db", port: freePort(e.t)}
 	s.web = &guest{e: e, name: "web", port: freePort(e.t)}

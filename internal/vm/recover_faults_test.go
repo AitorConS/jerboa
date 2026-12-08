@@ -5,7 +5,6 @@ package vm
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -25,11 +24,9 @@ import (
 // it, which is what turns a killed child from a zombie into a dead pid.
 func survivingHypervisor(t *testing.T, id string) (pid int, reap func()) {
 	t.Helper()
-	// Both platforms recognize their hypervisor by the VM's QMP socket on its
-	// command line; macOS also requires the binary name.
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperFakeVMM$", "--",
-		"qemu-system-aarch64", "-qmp", "unix:"+qmpSocketPath(id)+",server,nowait")
-	cmd.Env = append(os.Environ(), fakeVMMEnv+"=block")
+	// Every platform recognizes the supervisor by the VM's API socket on its
+	// command line.
+	cmd := fakeVMM("block")(context.Background(), "spark", "--api-sock", nativeFCSocketPath(id))
 	require.NoError(t, cmd.Start())
 	waited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(waited) }()
@@ -115,7 +112,7 @@ func TestFaults_SurvivingHypervisorIsAdoptedAndStaysControllable(t *testing.T) {
 
 				// The adopted VM obeys the new daemon: it can be killed, and
 				// its exit is noticed and recorded.
-				mgr := NewQEMUManager("fake-qemu", WithStore(store))
+				mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
 				require.Error(t, mgr.Remove(context.Background(), id), "a running adopted VM was removed")
 				require.NoError(t, mgr.Kill(context.Background(), id))
 				reap()
@@ -161,7 +158,7 @@ func TestFaults_PIDThatIsNotTheHypervisorIsNeverAdopted(t *testing.T) {
 				assert.Nil(t, proc, "the VM holds a handle on a process that is not its own")
 
 				// Control calls on the recovered VM reach no process.
-				mgr := NewQEMUManager("fake-qemu", WithStore(store))
+				mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
 				require.NoError(t, mgr.Kill(context.Background(), id))
 				require.NoError(t, mgr.Stop(context.Background(), id))
 				assert.True(t, processAlive(otherPID), "recovering one VM killed another VM's hypervisor")
@@ -190,13 +187,13 @@ func TestFaults_AdoptMonitorCleansUpWhenTheProcessIsAlreadyGone(t *testing.T) {
 	store := NewMemoryStore()
 	v, err := store.Create(Config{Name: "app", ImagePath: "a.img"})
 	require.NoError(t, err)
-	sock := filepath.Join(t.TempDir(), "qmp.sock")
+	sock := nativeFCSocketPath(v.ID)
 	require.NoError(t, os.WriteFile(sock, nil, 0o600))
+	t.Cleanup(func() { _ = os.Remove(sock) })
 	var cleaned atomic.Int32
 	v.mu.Lock()
 	v.State = StateRunning
 	v.pid = 0x7ffffff0 // died between adoption and the first poll
-	v.qmpAddr = "unix:" + sock
 	v.hostCleanup = func() { cleaned.Add(1) }
 	v.mu.Unlock()
 
@@ -243,21 +240,16 @@ func TestFaults_BackgroundPanicDoesNotEscape(t *testing.T) {
 	}
 }
 
-func TestFaults_ReconcileNetworkWithoutANetworkTouchesNothing(t *testing.T) {
-	// A VM without a network has nothing to detach; this must not shell out
-	// or fail for lack of privileges.
-	reconcileNetwork("0123456789ab", Config{})
-}
-
-// seedGuestEnvFile leaves a guest environment file for id, as a VM started
-// with -e by a daemon that then died would have.
+// seedGuestEnvFile leaves the config dir of id's supervisor, with the guest
+// environment in it, as a VM started with -e by a daemon that then died
+// would have. It returns the dir.
 func seedGuestEnvFile(t *testing.T, id string) string {
 	t.Helper()
-	path := guestEnvFilePath(id)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("API_TOKEN=s3cr3t"), 0o600))
-	t.Cleanup(func() { _ = os.Remove(path) })
-	return path
+	dir, err := os.MkdirTemp("", "jerboa-fc-"+id+"-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "env"), []byte("API_TOKEN=s3cr3t"), 0o600))
+	return dir
 }
 
 // A restarted daemon that finds the VM dead removes the secrets it was
@@ -282,7 +274,6 @@ func TestFaults_AdoptMonitorRemovesTheEnvFile(t *testing.T) {
 	v.mu.Lock()
 	v.State = StateRunning
 	v.pid = 0x7ffffff0 // exited after it was adopted
-	v.qmpAddr = "unix:" + filepath.Join(t.TempDir(), "qmp.sock")
 	v.mu.Unlock()
 
 	go adoptMonitor(store, v)

@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 var testComposeYAML = []byte(`
@@ -44,7 +45,7 @@ func startComposeDaemon(t *testing.T) (*api.Client, string) {
 	t.Helper()
 	isolateDaemonTestConfig(t)
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd()))
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")

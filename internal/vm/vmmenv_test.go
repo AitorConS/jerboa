@@ -17,7 +17,7 @@ func TestVMMCommandEnvironmentHasNoDaemonSecrets(t *testing.T) {
 		t.Setenv(name, "s3cr3t")
 	}
 	t.Setenv("JERBOA_GUEST_HOST_ACCESS", "1")
-	cmd := NewQEMUManager("qemu-system-x86_64").mkCmd(context.Background(), "qemu-system-x86_64", "-m", "256")
+	cmd := NewFirecrackerManager("spark", "").mkCmd(context.Background(), "spark", "--capabilities")
 	require.NotNil(t, cmd.Env, "a nil Env would inherit the daemon's environment")
 	for _, kv := range cmd.Env {
 		require.NotContains(t, kv, "s3cr3t")

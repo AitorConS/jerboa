@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/release"
 	"github.com/AitorConS/jerboa/internal/wslboot"
 	"github.com/AitorConS/jerboa/internal/wsldistro"
-	"github.com/spf13/cobra"
 )
 
 // daemonLaunchUser is the Linux user jerboad runs as inside the dedicated distro.
@@ -72,7 +72,6 @@ func newDaemonCmd() *cobra.Command {
 
 // daemonOpts are the launch flags shared by start and restart.
 type daemonOpts struct {
-	hypervisor  string
 	metricsAddr string
 	uiAddr      string
 	traceAddr   string
@@ -80,8 +79,6 @@ type daemonOpts struct {
 }
 
 func (o *daemonOpts) bind(c *cobra.Command) {
-	c.Flags().StringVar(&o.hypervisor, "hypervisor", "",
-		"hypervisor to run ("+hypervisorpkg.Values()+"); defaults to config, then auto")
 	// Observability passthrough: these enable the managed
 	// daemon's metrics/UI/tracing/log-format, which previously required
 	// hand-launching jerboad inside the distro. A provided value is persisted so
@@ -113,11 +110,6 @@ func resolveDaemonConfig(o daemonOpts) (wslboot.Config, string, error) {
 	cfg, err := config.Load(config.DefaultPath())
 	if err != nil || cfg == nil {
 		cfg = &config.Config{}
-	}
-
-	hyp := o.hypervisor
-	if hyp == "" {
-		hyp = cfg.Hypervisor
 	}
 
 	// A provided observability flag overrides the persisted value and is written
@@ -157,7 +149,6 @@ func resolveDaemonConfig(o daemonOpts) (wslboot.Config, string, error) {
 		Distro:         wsldistro.Name,
 		User:           daemonLaunchUser,
 		Token:          token,
-		Hypervisor:     hyp,
 		Observability:  observabilityFromConfig(cfg),
 	}, token, nil
 }
@@ -554,7 +545,6 @@ func newDaemonStatusCmd() *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(out, "daemon:   running\nendpoint: %s\nversion:  %s\n", endpoint, info.Version)
-			printDaemonHypervisor(out, info.Hypervisor)
 			return nil
 		},
 	}
@@ -659,12 +649,7 @@ func launchAndWait(cmd *cobra.Command, wcfg wslboot.Config, token string) error 
 	if err := wslboot.SaveDaemonFile(daemonJSONPath(), token, wcfg.Endpoint); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: persist daemon file: %v\n", err)
 	}
-	chosen := wcfg.Hypervisor
-	if chosen == "" {
-		// The daemon inside the distro picks: Firecracker with KVM, else QEMU.
-		chosen = "auto"
-	}
-	fmt.Fprintf(cmd.OutOrStdout(), "daemon running at %s (hypervisor=%s)\n", wcfg.Endpoint, chosen)
+	fmt.Fprintf(cmd.OutOrStdout(), "daemon running at %s\n", wcfg.Endpoint)
 	return nil
 }
 
@@ -827,22 +812,4 @@ func backupDistro(cmd *cobra.Command) (string, error) {
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Recovery backup: %s (kept if replacement fails; restore with wsl --import)\n", name)
 	return name, nil
-}
-
-// printDaemonHypervisor says which hypervisor the daemon runs and why, and
-// how to move a daemon held on QEMU to the microVM backend when the host
-// could run it.
-func printDaemonHypervisor(out io.Writer, h api.DaemonHypervisor) {
-	if h.Name == "" {
-		return // a daemon that predates reporting it
-	}
-	// A daemon from before the rename to Spark says "firecracker" on macOS.
-	line := "hypervisor: " + hypervisorpkg.Public(h.Name)
-	if h.Reason != "" {
-		line += " (" + h.Reason + ")"
-	}
-	fmt.Fprintln(out, line)
-	if h.Name == "qemu" && h.FirecrackerAvailable {
-		fmt.Fprintln(out, "hint:       this host can run "+hypervisorpkg.Label+": `jerboa config set hypervisor auto`, then restart the daemon")
-	}
 }

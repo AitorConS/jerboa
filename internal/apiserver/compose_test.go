@@ -10,12 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/require"
 )
 
 func startComposeServer(t *testing.T, enable bool) (*api.Client, *vm.MockManager, string) {
@@ -31,6 +32,7 @@ func startComposeServer(t *testing.T, enable bool) (*api.Client, *vm.MockManager
 	s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
 		return func(context.Context, string, string, int64) error { return nil }, nil
 	})
+	s.EnableBurrow(mkfsBurrow(false)) // the jerboa kernel's volumes, outside macOS
 	storeDir := t.TempDir()
 	if enable {
 		store, err := compose.OpenStore(storeDir)

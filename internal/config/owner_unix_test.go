@@ -159,10 +159,10 @@ func TestSave_NoHomeFallbackCreatesPrivateDirs(t *testing.T) {
 	assert.Equal(t, "victim-secret", cfg.Daemon.Token)
 
 	// Saving again replaces the file in place.
-	require.NoError(t, Save(path, &Config{Hypervisor: "qemu"}))
+	require.NoError(t, Save(path, &Config{Daemon: DaemonConfig{Token: "replaced"}}))
 	cfg, err = Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, "qemu", cfg.Hypervisor)
+	assert.Equal(t, "replaced", cfg.Daemon.Token)
 	entries, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "no temporary file is left behind")

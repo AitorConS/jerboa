@@ -16,8 +16,9 @@ import (
 	"strings"
 	"testing"
 
-	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/stretchr/testify/require"
+
+	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
 func createPkgArchive(t *testing.T, files map[string]string) []byte {

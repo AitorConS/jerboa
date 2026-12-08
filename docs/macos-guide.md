@@ -57,7 +57,7 @@ jerboa version
 ```
 
 The app is self-contained: it includes the CLI, the daemon, the kernel tools
-and the Spark runtime. You do not need Homebrew, QEMU or Go to run
+and the Spark runtime. You do not need Homebrew or Go to run
 images.
 
 The `install.sh` script does not support macOS yet — use the DMG.
@@ -86,50 +86,18 @@ jerboa daemon stop
 - Its log is at `~/.jerboa/jerboad.log`.
 - Your data (images, volumes, snapshots and settings) lives in `~/.jerboa`.
 
-## Choosing an engine: Spark or QEMU
+## The engine: Spark
 
-Jerboa on macOS can run VMs with two engines. Spark is Jerboa's microVM
-engine for the Mac, a fork of Firecracker that runs on Apple's
-Hypervisor.framework.
+VMs run on Spark, Jerboa's own microVM monitor. It speaks the Firecracker API
+and runs on Apple's Hypervisor.framework. It is the only engine, and it is
+included in the app.
 
-| | Spark (default in the app) | QEMU (optional) |
-| --- | --- | --- |
-| Included in the app | Yes | No — install with `brew install qemu` |
-| Boot speed and footprint | Fastest, smallest | Slower, heavier |
-| ARM64 images | Yes | Yes |
-| x86_64 images (emulated) | No | Yes, with `--emulate-x86` |
-| Snapshots | Yes | No |
-| Outbound from VMs | Public internet, not the Mac nor the local network; a policy file changes it | Public internet; the Mac only with `JERBOA_GUEST_HOST_ACCESS=1` |
-| `--cpu-shares` / `--memory-max` | Not supported | Approximate |
-| vCPUs / RAM per VM | 1–8 vCPUs, 64–8192 MiB (what the VMM declares) | No fixed range |
-
-Use Spark unless you need to run x86 images. To switch engines, stop your
-VMs first. Then, in the Desktop app, open **Settings → Engine configuration**,
-choose the **Hypervisor**, click **Save** and then **Restart engine**. From the
-terminal:
-
-```sh
-jerboa config set hypervisor qemu          # or: spark
-jerboa daemon restart
-```
-
-Both write the same setting to `~/.jerboa/config.toml`, so the app and the CLI
-always agree.
-
-Left at its default, `auto`, the setting means Spark wherever this Mac
-can run it, both in the app and with `jerboa daemon start`, and QEMU
-otherwise. `jerboa daemon status` shows the engine in use and why:
-
-```text
-daemon:   running
-endpoint: unix:///Users/you/.jerboa/jerboad.sock
-version:  0.60.0
-hypervisor: spark (...)
-```
-
-When QEMU is in use on a Mac that could run Spark (an older
-`hypervisor = "qemu"` in the config), it adds a hint with the command that
-switches: `jerboa config set hypervisor auto`, then restart the daemon.
+- Boots ARM64 images of the C kernel and of the Rust kernel.
+- A VM has 1–8 vCPUs and 64–8192 MiB of RAM (what the VMM declares).
+- Outbound traffic reaches the public internet, not the Mac nor the local
+  network; a policy file changes it (see
+  [below](#restricting-or-widening-outbound-access)).
+- Snapshots work for VMs of the C kernel.
 
 ## Building images for the Mac
 
@@ -178,27 +146,14 @@ PostgreSQL packages in the ops catalog are x86_64 only. You have three options:
   You can also import one from an ARM64 Docker image with
   `jerboa pkg from-docker ... --platform linux/arm64`. See
   [Linux ARM64 packages]({% link packages-arm64.md %}).
-- **Run the x86 version with emulation** (QEMU only, see below).
 - **Run it on a Linux machine** and connect your Mac to it (see
   [Using a Linux daemon from your Mac](#using-a-linux-daemon-from-your-mac)).
 
-### Running x86_64 images
+### x86_64 images
 
-Existing x86 images can run on the Mac through emulation. This needs the QEMU
-engine and is noticeably slower than native ARM64:
-
-```sh
-brew install qemu
-jerboa config set hypervisor qemu && jerboa daemon restart
-jerboa build ./service --platform linux/amd64 --name service-x86
-jerboa run service-x86:latest --emulate-x86 -p 8080:8080
-```
-
-With Spark, `--emulate-x86` fails with
-`spark cannot emulate x86 images`. Rebuild the image for
-`linux/arm64`, or switch to QEMU. In the Desktop app, the run dialog shows an
-**Emulate x86 image** option for x86 images; it is only available when the
-hypervisor is set to QEMU.
+The Mac runs ARM64 images only: there is no x86 emulation. `jerboa run
+--emulate-x86` fails with `x86 emulation is not available`. Rebuild the image
+for `linux/arm64`, or run it on a Linux x86_64 machine.
 
 ## Networking and ports
 
@@ -232,21 +187,13 @@ Things to know:
 - **A VM cannot reach services running on your Mac by default.** The network
   gateway address (the first address of a named network's subnet, or
   `10.0.2.2` on the default private network) maps to your Mac's `localhost`,
-  but QEMU VMs may only open connections to public internet addresses: your
-  Mac's `localhost` and private, shared and link-local ranges (`10.0.0.0/8`,
-  `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`) are
-  refused. To restore access, start the daemon with
-  `JERBOA_GUEST_HOST_ACCESS=1 jerboa daemon restart`. It widens the addresses
-  only: link-local addresses stay refused, and each VM keeps its limits on
-  host connections and DNS queries. Spark VMs use the policy file below
-  instead.
+  but the default policy refuses it; the policy file below can allow it.
 - A VM can join one network at a time.
-- With Spark, health checks on a VM without `--network` need a published
-  TCP port. On a named network, health checks work on any port.
+- Health checks on a VM without `--network` need a published TCP port. On a named network, health checks work on any port.
 
-### Restricting or widening outbound access (Spark)
+### Restricting or widening outbound access
 
-By default a Spark VM reaches the **public internet** and resolves
+By default a VM reaches the **public internet** and resolves
 external DNS names, but **not your Mac nor your local network**: private,
 shared and link-local addresses are refused, and so is the Mac itself through
 the VM's gateway. Traffic inside a named network and published ports always
@@ -279,9 +226,6 @@ returns — add those as `egress` rules too. To let a VM reach a service on your
 `127.0.0.1` and that port. The policy applies to all VMs of the daemon, and you
 need to pass the variable again each time you start the daemon from the terminal.
 
-QEMU VMs are not restricted by this policy; they follow the default described
-above.
-
 ## Volumes and disks
 
 Volumes work as on Linux and keep their data between runs. Everything a VM
@@ -292,8 +236,8 @@ jerboa volume create service-data --size 64M
 jerboa run service:latest -v service-data:/data -p 127.0.0.1:8080:8080
 ```
 
-With Spark a VM can mount up to three volumes. Disk IOPS and throughput
-limits are supported by both engines.
+A VM can mount up to three volumes. Disk IOPS and throughput limits are
+supported.
 
 `jerboa system df` shows how much disk the daemon's images, VMs, volumes and
 build cache take, and `jerboa system prune` removes what nothing uses any
@@ -314,20 +258,21 @@ forced off.
 
 ## Resource limits
 
-The Mac has no Linux cgroups, so CPU and memory limits behave differently:
+The Mac has no Linux cgroups, so CPU and memory limits are approximations
+applied to the Spark process:
 
-| Flag | QEMU | Spark |
-| --- | --- | --- |
-| `--cpus`, `--memory` | Supported | 1–8 vCPUs, 64–8192 MiB (what the VMM declares) |
-| `--cpu-shares` | Lower or higher process priority; not a hard share | Rejected |
-| `--memory-max` | The VM is stopped if it exceeds the limit (checked every 100 ms) | Rejected |
-| Disk IOPS/BPS limits | Supported | Supported |
+| Flag | Behaviour |
+| --- | --- |
+| `--cpus`, `--memory` | 1–8 vCPUs, 64–8192 MiB (what the VMM declares) |
+| `--cpu-shares` | Lower or higher process priority; not a hard share |
+| `--memory-max` | The VM is stopped if its resident memory exceeds the limit (checked every 100 ms) |
+| Disk IOPS/BPS limits | Supported |
 
 `jerboa inspect` shows a warning when a limit is only approximate.
 
 ## Snapshots
 
-With Spark you can save a running VM and later resume it exactly where it
+You can save a running VM and later resume it exactly where it
 was — memory, running processes and root disk included. This is handy for
 skipping a slow start-up during local development.
 
@@ -342,7 +287,8 @@ jerboa snapshot rm warm-cache
 
 Requirements and limits:
 
-- Spark only, and the VM must be on a **named network** (`--network`).
+- The VM must run the C kernel and be on a **named network** (`--network`).
+  VMs of the Rust kernel cannot be snapshotted yet.
 - VMs with **volumes** cannot be snapshotted.
 - A snapshot restores **the same VM** it was taken from, while that VM is
   stopped. It is not a way to clone VMs or move them to another Mac.
@@ -395,13 +341,12 @@ networks:
         - subnet: 192.168.77.0/24
 ```
 
-Every image in the stack must be ARM64 (or run with QEMU emulation). Each
+Every image in the stack must be ARM64. Each
 service can join one network.
 
 ## Using a Linux daemon from your Mac
 
-If you need exact Linux behavior — cgroup resource isolation, upstream
-Firecracker or x86 images at full speed — run `jerboad` on a Linux machine and
+If you need Linux behavior — cgroup resource limits or x86_64 images — run `jerboad` on a Linux machine and
 use your Mac's CLI or Desktop app as the client. An SSH tunnel keeps the daemon
 private:
 
@@ -430,9 +375,10 @@ Clear the endpoint override to return to the local engine.
 - The daemon does not start automatically at login.
 - Your Mac cannot connect to VM IPs directly; use published ports.
 - One network per VM.
-- Spark cannot emulate x86. Its VMs reach the public internet but not
-  the Mac nor the local network unless a policy file allows it.
-- CPU and memory limits are approximate (QEMU) or unavailable (Spark).
+- No x86 emulation. VMs reach the public internet but not the Mac nor the
+  local network unless a policy file allows it.
+- CPU and memory limits are approximate (process priority and a memory
+  watchdog).
 - After a daemon crash, running VMs are recovered, but their earlier console
   output is not, and their restart policy no longer applies.
 

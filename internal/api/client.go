@@ -348,19 +348,14 @@ func (c *Client) DaemonVersion(ctx context.Context) (string, error) {
 	return info.Version, err
 }
 
-// DaemonInfo returns the running daemon's version, the hypervisor it runs
-// and the kernel it boots. The hypervisor and kernel are empty from a daemon
-// that predates reporting them.
+// DaemonInfo returns the running daemon's version and the kernel it boots.
+// The kernel is empty when the daemon does not know it.
 func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 	var resp map[string]string
 	if err := c.call(ctx, "Daemon.Version", nil, &resp); err != nil {
 		return DaemonInfo{}, fmt.Errorf("client daemon version: %w", err)
 	}
-	return DaemonInfo{Version: resp["version"], Hypervisor: DaemonHypervisor{
-		Name:                 resp["hypervisor"],
-		Reason:               resp["hypervisor_reason"],
-		FirecrackerAvailable: resp["firecracker_available"] == "true",
-	}, Kernel: resp["kernel"]}, nil
+	return DaemonInfo{Version: resp["version"], Kernel: resp["kernel"]}, nil
 }
 
 // NetworkCreate creates a new network.

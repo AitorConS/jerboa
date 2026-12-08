@@ -16,13 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
+	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // These tests start this daemon over the home directory a released version
@@ -59,8 +61,11 @@ func newUpgraded(t *testing.T, f *upgradetest.Fixture) *upgraded {
 
 func (u *upgraded) serve(ctx context.Context) error {
 	data := u.f.Data()
-	return serve(ctx, u.endpoint, u.token, "", "qemu-that-does-not-exist", filepath.Join(data, "images"), "file",
-		"", "", "text", "", "qemu", "firecracker-that-does-not-exist", "", filepath.Join(data, "tools"), filepath.Join(data, "vm-disks"))
+	sparkBin, jerboaKernel := fakeSparkHost(u.t)
+	return serve(ctx, u.endpoint, u.token, "", filepath.Join(data, "images"), "file",
+		"", "", "text", "", sparkBin, "", jerboaKernel, filepath.Join(data, "tools"), filepath.Join(data, "vm-disks"),
+		// As main opens it: the released home's snapshots are served too.
+		snapshotStoreOption(filepath.Join(data, "snapshots"), snapshot.Limits{}))
 }
 
 // start serves until the test ends (or stop is called) and returns a client.

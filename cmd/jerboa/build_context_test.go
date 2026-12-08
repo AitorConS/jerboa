@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/builder"
-	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/builder"
+	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
 // The build context is listed before the build steps finish and streamed

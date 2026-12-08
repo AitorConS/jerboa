@@ -9,9 +9,6 @@ import (
 	"syscall"
 )
 
-// openNoFollow refuses to open a symbolic link planted at a daemon path.
-const openNoFollow = syscall.O_NOFOLLOW
-
 // processAlive reports whether a process with the given PID currently exists.
 // Signal 0 performs an existence/permission check without delivering a signal.
 func processAlive(pid int) bool {

@@ -3,11 +3,12 @@
 package vm
 
 import (
-	"github.com/stretchr/testify/require"
 	"os/exec"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestNativeMemoryWatchdogKillsOnlyItsProcess(t *testing.T) {

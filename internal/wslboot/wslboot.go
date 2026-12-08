@@ -43,9 +43,6 @@ type Config struct {
 	// JerboadPath is the jerboad binary path inside WSL. Empty resolves "jerboad"
 	// on the distro's PATH.
 	JerboadPath string
-	// Hypervisor, when non-empty, is passed to jerboad as --hypervisor (e.g.
-	// "firecracker"). Empty leaves the daemon's own default.
-	Hypervisor string
 	// Sudo runs jerboad under sudo inside the distro. Required for hypervisors
 	// that need privileges (firecracker networking). The token is forwarded with
 	// sudo --preserve-env so it never appears on the command line.
@@ -278,9 +275,6 @@ func buildLaunchArgs(cfg Config, wslLog string) (args, env []string) {
 		}
 	}
 	inner += shQuote(jerboad) + " --host " + shQuote(listen)
-	if cfg.Hypervisor != "" {
-		inner += " --hypervisor " + shQuote(cfg.Hypervisor)
-	}
 	// Forward observability flags in a fixed order (kept stable for testability)
 	// so the managed daemon can serve metrics/UI/traces and structured logs.
 	for _, kv := range []struct{ flag, val string }{

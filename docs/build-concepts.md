@@ -364,8 +364,8 @@ pkgs = []                # packages to include (e.g. ["eyberg/postgresql:11.3.0"
 pkg_source = "ops"       # "ops" (default) or "jerboa"
 disk_size = "1G"         # boot disk size each VM gets (free space for runtime writes);
                          # the stored image holds only its contents
-layout = "compact"       # "compact" (default: the hypervisor loads the kernel) or
-                         # "standard" (BIOS boot code: x86 emulation, QEMU without KVM)
+layout = "compact"       # C-kernel images only: "compact" (default: Spark loads the
+                         # kernel) or "standard" (BIOS boot code)
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
                          # (node/python/raw); `jerboa build --size-report` shows what is left
 dirs = ["/data"]         # empty directories to create (mount points, scratch paths)

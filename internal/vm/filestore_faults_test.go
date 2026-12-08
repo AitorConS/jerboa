@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/durable"
-	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/durable"
+	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 )
 
 // The VM registry after things go wrong: a write that fails, a file a power

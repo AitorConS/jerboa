@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/image"
 )
 
 // End to end over the real socket and wire protocol: CLI -> daemon -> stores.

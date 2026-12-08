@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/image"
-	"github.com/stretchr/testify/require"
 )
 
 // An image's run defaults reach the hypervisor's command line. One stored

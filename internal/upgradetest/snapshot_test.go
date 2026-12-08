@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/upgradetest"
 	"github.com/stretchr/testify/assert"
@@ -41,8 +40,8 @@ func TestSnapshotsSurvive(t *testing.T) {
 			// The store keeps "firecracker-hvf"; from v0.63.0 on the API shows
 			// that backend by its public name, which is what the fixture recorded.
 			backend := info.Backend
-			if backend == "firecracker-hvf" && str(want, "backend") == hypervisor.Spark {
-				backend = hypervisor.Spark
+			if backend == "firecracker-hvf" && str(want, "backend") == "spark" {
+				backend = "spark"
 			}
 			assert.Equal(t, str(want, "backend"), backend)
 			assert.Equal(t, str(want, "image_digest"), info.ImageDigest)

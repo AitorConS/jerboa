@@ -3,8 +3,9 @@ package main
 import (
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/builder"
 )
 
 // TestCopyFromGuestPath is the F-032 regression: a multi-stage copy_from must

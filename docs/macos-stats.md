@@ -9,8 +9,7 @@ nav_order: 15
 
 Jerboa reports Spark statistics from the host process tree rooted
 at the per-VM API supervisor. The tree includes the VMM and its broker/authority
-descendants; `source` is `darwin-libproc-tree`. Native QEMU retains its
-single-process `darwin-libproc` accounting.
+descendants; `source` is `darwin-libproc-tree`.
 
 `cpu_pct` is the sum of host CPU-time deltas for the live tree divided by wall
 time. Mach absolute ticks are converted with the host timebase; 100% means one

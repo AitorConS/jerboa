@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
 	pkg "github.com/AitorConS/jerboa/internal/package"
-	"github.com/stretchr/testify/require"
 )
 
 func reviewPackage(t *testing.T, platform string) (*pkg.Store, pkg.Package) {

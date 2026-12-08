@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/compose"
 )
 
 func TestAuditComposeStateIsolation(t *testing.T) {

@@ -3,14 +3,10 @@
 package vm
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,85 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The small pieces every failure path leans on: how an exit status is read,
-// who owns a VM while an operation runs, a control socket that misbehaves, a
-// guest that floods its log, input that is not what the parser expects.
-
-// --- Exit status -----------------------------------------------------------
-
-// exitWith runs a real process that ends with status, or is killed when
-// status is negative, and returns what Wait reports.
-func exitWith(t *testing.T, status int) error {
-	t.Helper()
-	if status < 0 {
-		cmd := exec.Command("sleep", "3600")
-		require.NoError(t, cmd.Start())
-		require.NoError(t, cmd.Process.Kill())
-		return cmd.Wait()
-	}
-	return exec.Command("sh", "-c", fmt.Sprintf("exit %d", status)).Run()
-}
-
-func TestFaults_GuestExitCodeFromHypervisorStatus(t *testing.T) {
-	cases := []struct {
-		status   int
-		wantCode int
-		wantOK   bool
-	}{
-		{0, 0, false}, // no debug-exit write at all
-		{1, 0, true},  // guest exit(0)
-		{3, 1, true},  // guest exit(1)
-		{7, 3, true},  // guest exit(3)
-		{255, 127, true},
-		{2, 0, false}, // even: not a guest code, the hypervisor's own status
-		{126, 0, false},
-		{-1, 0, false}, // killed by a signal
-	}
-	for _, tc := range cases {
-		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
-			code, ok := guestExitCode(exitWith(t, tc.status))
-			assert.Equal(t, tc.wantOK, ok)
-			assert.Equal(t, tc.wantCode, code)
-		})
-	}
-	// Errors that are not an exit status at all (the wait itself failed).
-	for _, err := range []error{errors.New("wait: no child processes"), context.DeadlineExceeded, os.ErrProcessDone} {
-		code, ok := guestExitCode(err)
-		assert.False(t, ok, "%v", err)
-		assert.Zero(t, code)
-	}
-}
-
-func TestFaults_WhatCountsAsAFailedExit(t *testing.T) {
-	const diskError = "qemu-system-x86_64: -drive file=/x.img: Could not open '/x.img': No such file or directory\n"
-	cases := []struct {
-		name   string
-		status int
-		stderr string
-		want   bool
-	}{
-		{"clean process exit", 0, "", false},
-		{"clean process exit with noise on stderr", 0, diskError, false},
-		{"guest exit(0)", 1, "", false},
-		{"guest exit(0) with a warning", 1, "qemu-system-x86_64: warning: host doesn't support requested feature\n", false},
-		{"guest exit(0) with blank lines", 1, "\n\n  \n", false},
-		{"guest exit(0) with unrelated text", 1, "some library: deprecated option\n", false},
-		{"hypervisor failed on its own", 1, diskError, true},
-		{"hypervisor error after a warning", 1, "qemu-system-x86_64: warning: x\n" + diskError, true},
-		{"hypervisor error, upper case", 1, "QEMU-SYSTEM-X86_64: Could not set up host forwarding rule\n", true},
-		{"guest crashed", 3, "", true},
-		{"guest crashed, quiet hypervisor warning", 7, "qemu-system-x86_64: warning: x\n", true},
-		{"hypervisor even status", 2, "", true},
-		{"killed", -1, "", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isFailureExit(exitWith(t, tc.status), tc.stderr))
-		})
-	}
-	assert.True(t, isFailureExit(errors.New("wait failed"), ""), "an exit that cannot be read is a failure")
-	assert.False(t, isFailureExit(nil, ""))
-}
+// The small pieces every failure path leans on: who owns a VM while an
+// operation runs, a runtime dir someone else could control, a guest that
+// floods its log, input that is not what the parser expects.
 
 // --- Lifecycle claims --------------------------------------------------------
 
@@ -227,135 +147,7 @@ func TestFaults_TransitionsUnderContention(t *testing.T) {
 	}
 }
 
-// --- QMP control socket ------------------------------------------------------
-
-// qmpServer serves each connection on a Unix socket with handle and returns
-// the QMP address of the socket.
-func qmpServer(t *testing.T, handle func(c net.Conn, r *bufio.Reader)) string {
-	t.Helper()
-	// Unix socket paths are short; the default test directory is too deep.
-	dir, err := os.MkdirTemp("", "qmp")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, "s")
-	ln, err := net.Listen("unix", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				handle(c, bufio.NewReader(c))
-			}()
-		}
-	}()
-	return "unix:" + path
-}
-
-const qmpGreeting = `{"QMP":{"version":{"qemu":{"major":9}},"capabilities":[]}}` + "\n"
-
-func TestFaults_QMPPeerThatMisbehaves(t *testing.T) {
-	peers := map[string]func(c net.Conn, r *bufio.Reader){
-		"hangs up at once": func(net.Conn, *bufio.Reader) {},
-		"greets with garbage": func(c net.Conn, _ *bufio.Reader) {
-			_, _ = c.Write([]byte("\x00\xff not json\n"))
-		},
-		"hangs up after the greeting": func(c net.Conn, _ *bufio.Reader) {
-			_, _ = c.Write([]byte(qmpGreeting))
-		},
-		"hangs up after negotiating": func(c net.Conn, r *bufio.Reader) {
-			_, _ = c.Write([]byte(qmpGreeting))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
-			_, _ = r.ReadString('\n')
-		},
-		"answers half a reply": func(c net.Conn, r *bufio.Reader) {
-			_, _ = c.Write([]byte(qmpGreeting))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"retu`))
-		},
-		"rejects the command": func(c net.Conn, r *bufio.Reader) {
-			_, _ = c.Write([]byte(qmpGreeting))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"error":{"class":"GenericError","desc":"guest is not running"}}` + "\n"))
-		},
-		"only ever sends events": func(c net.Conn, r *bufio.Reader) {
-			_, _ = c.Write([]byte(qmpGreeting))
-			_, _ = r.ReadString('\n')
-			_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
-			_, _ = r.ReadString('\n')
-			for range 3 {
-				_, _ = c.Write([]byte(`{"event":"RTC_CHANGE","data":{}}` + "\n"))
-			}
-		},
-	}
-	for name, handle := range peers {
-		t.Run(name, func(t *testing.T) {
-			addr := qmpServer(t, handle)
-			done := make(chan error, 1)
-			go func() { done <- qmpDo(addr, "system_powerdown") }()
-			select {
-			case err := <-done:
-				require.Error(t, err, "a command that was never acknowledged was reported as delivered")
-				if name == "rejects the command" {
-					require.ErrorContains(t, err, "guest is not running")
-				}
-			case <-time.After(20 * time.Second):
-				t.Fatal("qmpDo hangs on a misbehaving peer")
-			}
-		})
-	}
-}
-
-func TestFaults_QMPReplyAfterEvents(t *testing.T) {
-	var got atomic.Value
-	addr := qmpServer(t, func(c net.Conn, r *bufio.Reader) {
-		_, _ = c.Write([]byte(qmpGreeting))
-		_, _ = r.ReadString('\n')
-		_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
-		line, _ := r.ReadString('\n')
-		got.Store(line)
-		// Events may arrive before the reply and must not be taken for it.
-		_, _ = c.Write([]byte(`{"event":"POWERDOWN"}` + "\n" + `{"event":"SHUTDOWN","data":{"guest":true}}` + "\n" + `{"return":{}}` + "\n"))
-	})
-	require.NoError(t, qmpDo(addr, "quit"))
-	assert.JSONEq(t, `{"execute":"quit"}`, got.Load().(string))
-}
-
-func TestFaults_QMPSocketThatIsNotThere(t *testing.T) {
-	dir, err := os.MkdirTemp("", "qmp")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	require.Error(t, qmpDo("unix:"+filepath.Join(dir, "missing"), "system_powerdown"))
-
-	// A socket file left by a hypervisor that died: nobody listens.
-	stale := filepath.Join(dir, "stale")
-	ln, err := net.Listen("unix", stale)
-	require.NoError(t, err)
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	require.NoError(t, ln.Close())
-	require.FileExists(t, stale)
-	require.Error(t, qmpDo("unix:"+stale, "system_powerdown"))
-
-	// removeQMPSocket only ever deletes Unix socket paths.
-	removeQMPSocket("unix:" + stale)
-	assert.NoFileExists(t, stale)
-	victim := filepath.Join(dir, "127.0.0.1:4444")
-	require.NoError(t, os.WriteFile(victim, nil, 0o600))
-	t.Chdir(dir)
-	removeQMPSocket("tcp:127.0.0.1:4444")
-	removeQMPSocket("127.0.0.1:4444")
-	removeQMPSocket("")
-	assert.FileExists(t, victim)
-}
+// --- Runtime dir -------------------------------------------------------------
 
 func TestFaults_RuntimeDirMustBePrivate(t *testing.T) {
 	dir := t.TempDir()
@@ -374,7 +166,7 @@ func TestFaults_RuntimeDirMustBePrivate(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 
 	// The directory actually in use passes its own check.
-	require.NoError(t, checkPrivateDir(qmpRuntimeDir()))
+	require.NoError(t, checkPrivateDir(runtimeDirPath()))
 }
 
 func TestFaults_RuntimeDirFailsClosed(t *testing.T) {

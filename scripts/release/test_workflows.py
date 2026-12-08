@@ -60,27 +60,19 @@ class WorkflowContracts(unittest.TestCase):
   self.assertEqual(scope.classify(['docs/foo.md']),(False,False))
   self.assertEqual(scope.classify(['internal/api/client.go']),(True,False))
   self.assertEqual(scope.classify(['kernel/platform/pc/main.c']),(True,True))
-  self.assertEqual(scope.classify(['tests/integration/lifecycle_test.go']),(True,True))
+  self.assertEqual(scope.classify(['tests/integration/package_pipeline_test.go']),(True,True))
   self.assertEqual(scope.classify(['tests/e2e/build_test.go']),(True,True))
   self.assertEqual(scope.classify(['tests/guest/truncate.c']),(True,True))
   # What the end-to-end suite covers runs it before the merge.
-  for path in ['cmd/jerboa/run.go','cmd/jerboad/main.go','internal/vm/qemu.go','internal/network/guard_linux.go','internal/builder/sandbox.go']:
+  for path in ['cmd/jerboa/run.go','cmd/jerboad/main.go','internal/vm/firecracker.go','internal/network/native_switch.go','internal/builder/sandbox.go']:
    self.assertEqual(scope.classify([path]),(True,True),path)
   self.assertEqual(scope.classify(['.github/workflows/release.yml']),(True,True))
-  self.assertEqual(scope.classify(['tests/upgrade/guest.sh']),(True,True))
   self.assertEqual(scope.classify(['scripts/install.sh']),(True,True))
- def test_upgrade_from_stable_gates_validation_and_candidates(self):
-  text=(ROOT/'.github/workflows/validate.yml').read_text()
-  job=text.split('  upgrade-e2e:\n',1)[1].split('  release-tests:\n',1)[0]
-  self.assertIn('tests/upgrade/run.py',job)
-  self.assertIn('environment: kvm',job)
-  # The installer never runs on the runner itself.
-  self.assertNotIn('install.sh',job)
-  self.assertNotIn('sudo ',job.replace('sudo usermod',''))
-  result=text.split('  result:\n',1)[1]
-  self.assertIn('    - upgrade-e2e\n',result.split('    steps:',1)[0])
+ def test_release_candidates_run_full_validation(self):
   # A release candidate runs the same validation in full before anything
-  # is built for it.
+  # is built for it. (The upgrade-from-stable test is gone with the reset to
+  # 0.1.0: nothing installed before it is upgraded in place.)
+  text=(ROOT/'.github/workflows/validate.yml').read_text()
   release=(ROOT/'.github/workflows/release.yml').read_text()
   self.assertIn('uses: ./.github/workflows/validate.yml\n    with:\n      full: true',release)
   for name in ['build-release','kernel-stage']:
@@ -88,8 +80,6 @@ class WorkflowContracts(unittest.TestCase):
    self.assertIn('validate',needs)
   # The state-compatibility tests run with the unit tests.
   self.assertIn('go test ./cmd/... ./internal/...',text)
-  guest=(ROOT/'tests/upgrade/guest.sh').read_text()
-  self.assertIn('https://releases.jerboa.dev/install.sh',guest)
  def test_package_matrix_builds_each_arch(self):
   with tempfile.TemporaryDirectory() as d:
    out=Path(d)/'out'
@@ -283,7 +273,7 @@ class WorkflowContracts(unittest.TestCase):
   # earlier run left before it does, and what its own left afterwards,
   # whatever its other steps did.
   cleanup='python3 scripts/release/kvm-runner-cleanup.py'
-  starters=('scripts/run-kvm-tests.sh','scripts/run-e2e.sh','scripts/nightly-image-bench.sh start')
+  starters=('scripts/run-e2e.sh','scripts/nightly-image-bench.sh start')
   # sudo other than the hint to join the kvm group and the probe that
   # reports whether passwordless sudo works.
   as_root=re.compile(r'\bsudo\b(?! usermod)(?! -n true 2>/dev/null &&)')
@@ -306,15 +296,13 @@ class WorkflowContracts(unittest.TestCase):
      self.assertLess(last,after)
      # Also when the job failed or was cancelled.
      self.assertIn('if: always()\n      run: '+cleanup+' --after\n',job)
-  self.assertEqual(rooted,{'validate.yml:integration-tests','validate.yml:e2e-tests','nightly.yml:integration-tests',
-                           'nightly.yml:e2e-tests','nightly.yml:image-benchmarks'})
+  self.assertEqual(rooted,{'validate.yml:e2e-tests','nightly.yml:e2e-tests','nightly.yml:image-benchmarks'})
   # These run everything as the runner user, which the runner kills when a
   # job ends or is cancelled: the release boot test runs QEMU and
-  # Firecracker itself, the upgrade test runs jerboad inside a QEMU machine
-  # with user-mode networking, the guest storage tests run Firecracker
+  # Firecracker itself, the guest storage tests run Firecracker
   # themselves, the benchmarks are go test. A new KVM job lands in one list
   # or the other on purpose.
-  self.assertEqual(unrooted,{'release.yml:kernel-test','validate.yml:upgrade-e2e','validate.yml:guest-tests',
+  self.assertEqual(unrooted,{'release.yml:kernel-test','validate.yml:guest-tests',
                              'nightly.yml:benchmarks'})
  def test_promotion_runs_from_a_checkout_that_holds_the_evidence(self):
   # promote reads docs/releases/<version>/native-macos.json from its own
@@ -397,7 +385,7 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     dirs=re.findall(r'(?m)^        path: (\$\{\{ runner\.temp \}\}/artifacts/\S+)$',job)
     self.assertEqual(len(dirs),len(set(dirs)),job.split(':',1)[0])
-  self.assertGreaterEqual(found,30)
+  self.assertGreaterEqual(found,29)
   # The scripts never take an artifact from the checkout either.
   for name in ['release.yml','validate.yml','promote.yml']:
    text=(ROOT/'.github/workflows'/name).read_text()

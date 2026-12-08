@@ -211,19 +211,12 @@ jobs:
         retention-days: 30
     if: inputs.full
   rust-kernel:
-    # The Rust kernel that kernel/rust-kernel.lock pins, from its release
-    # in AitorConS/jerboa-kernel, under this change's daemon. The C kernel
-    # jobs above stay until the Rust kernel replaces it; this one runs
-    # beside them on GitHub's runners, which have KVM.
-    name: Rust kernel (${{ matrix.hypervisor }}, KVM)
+    # The Rust kernel that kernel/rust-kernel.lock pins, on the Spark that
+    # spark.lock pins, under this change's daemon. GitHub's runners have
+    # KVM; the daemon, Spark and the guests all run as the runner user.
+    name: Rust kernel (Spark, KVM)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        hypervisor:
-        - qemu
-        - firecracker
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -232,98 +225,33 @@ jobs:
       with:
         go-version: 1.27.4
         cache: true
-    - name: KVM, QEMU and nftables
+    - name: KVM for the runner user
       run: |
         test -e /dev/kvm || { echo "/dev/kvm not found"; exit 1; }
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
-        sudo apt-get update -q || true
-        sudo apt-get install -y -q qemu-system-x86 nftables
-    - name: Firecracker
-      if: matrix.hypervisor == 'firecracker'
-      run: scripts/rust-kernel-firecracker.sh "$RUNNER_TEMP/fc"
-    - name: The pinned Rust kernel and burrow, digests and provenance checked
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
       env:
         GH_TOKEN: ${{ github.token }}
-      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
     - name: Daemon, CLI and the test app
       run: |
         make build BUILD_DIR="$RUNNER_TEMP/bin"
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/testapp" ./cmd/jerboa-bench/testapp
-    # Guest networking on Linux is a bridge and a tap per VM: the daemon
-    # needs CAP_NET_ADMIN, which this runner gives through sudo. Only the
-    # script runs as root; the builds above did not.
     - name: An image of the Rust kernel built, run, reached, stopped and removed
       run: |
-        fc=()
-        if [ "${{ matrix.hypervisor }}" = firecracker ]; then fc=(--fc-bin "$RUNNER_TEMP/fc/firecracker"); fi
-        sudo -n env "PATH=$PATH" scripts/rust-kernel-e2e.sh --hypervisor ${{ matrix.hypervisor }} \
+        scripts/rust-kernel-e2e.sh --spark "$RUNNER_TEMP/spark/spark" \
           --kernel "$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot" --burrow "$RUNNER_TEMP/rust-kernel/burrow" \
-          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e" "${fc[@]}"
+          --bin "$RUNNER_TEMP/bin" --app "$RUNNER_TEMP/testapp" --work "$RUNNER_TEMP/rk-e2e"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: failure()
       with:
-        name: rust-kernel-${{ matrix.hypervisor }}-logs
+        name: rust-kernel-logs
         path: ${{ runner.temp }}/rk-e2e/*.log
         retention-days: 14
-  integration-tests:
-    name: Integration Tests
-    environment: kvm
-    runs-on:
-    - self-hosted
-    - linux
-    - kvm
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - name: Check KVM
-      run: |
-        test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
-        test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # The tests run under sudo, and a job that is cancelled or times out
-    # leaves their daemons running: the runner cannot kill root's processes.
-    # They keep the guest DNS address and their bridges, and every daemon of
-    # the next job then runs without guest DNS.
-    - name: Remove what earlier test runs left on the runner
-      run: python3 scripts/release/kvm-runner-cleanup.py
-    # The Firecracker shutdown test boots this change's kernel, not a release.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: kernel-linux
-        path: ${{ runner.temp }}/artifacts/kernel-linux
-    - name: Check the download is kernel-build's
-      run: python3 scripts/release/artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"
-      env:
-        KERNEL_LINUX: ${{ needs.kernel-build.outputs.kernel_linux_sha256 }}
-    - name: Restore tested kernel
-      run: tar -xzf "$RUNNER_TEMP/artifacts/kernel-linux/kernel-linux.tar.gz" kernel/output
-    - name: Build CLI binaries
-      run: make build
-    - name: Run integration tests
-      run: |
-        # Through the script: guest networking needs CAP_NET_ADMIN, which
-        # the runner user gets from sudo (see scripts/run-kvm-tests.sh).
-        scripts/run-kvm-tests.sh integration ./tests/integration -test.v -test.timeout 10m
-        go test -tags integration -count=1 -timeout 10m -v ./internal/tools
-    - name: Remove what the tests left on the runner
-      if: always()
-      run: python3 scripts/release/kvm-runner-cleanup.py --after
-    # Self-hosted KVM runner: never for pull requests from forks, whose
-    # workflow changes it would run. A maintainer pushes such a branch here.
-    # A fork can edit these lines, so the runner job-started hook
-    # (scripts/release/kvm-runner-guard.py) is what enforces it.
-    if: inputs.full && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs:
-    - lint
-    - unit-tests
-    - kernel-build
   guest-tests:
     name: Guest storage tests
     environment: kvm
@@ -403,22 +331,21 @@ jobs:
       run: |
         test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
         test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # The tests run under sudo, and a job that is cancelled or times out
-    # leaves their daemons running: the runner cannot kill root's processes.
-    # They keep the guest DNS address and their bridges, and every daemon of
-    # the next job then runs without guest DNS.
+    # Runs before this change ran their tests under sudo and could leave
+    # root's daemons behind; the full-disk scenario still mounts under sudo.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: kernel-linux
-        path: ${{ runner.temp }}/artifacts/kernel-linux
-    - name: Check the download is kernel-build's
-      run: python3 scripts/release/artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
       env:
-        KERNEL_LINUX: ${{ needs.kernel-build.outputs.kernel_linux_sha256 }}
-    - name: Restore tested kernel
-      run: tar -xzf "$RUNNER_TEMP/artifacts/kernel-linux/kernel-linux.tar.gz" kernel/output
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+        {
+          echo "JERBOA_E2E_SPARK=$RUNNER_TEMP/spark/spark"
+          echo "JERBOA_E2E_KERNEL=$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot"
+          echo "JERBOA_E2E_BURROW=$RUNNER_TEMP/rust-kernel/burrow"
+        } >> "$GITHUB_ENV"
     - name: Build CLI binaries
       run: make build
     # Not a gate: the tests themselves fail, with CI set, for a prerequisite
@@ -426,59 +353,16 @@ jobs:
     - name: Report E2E prerequisites
       run: |
         id
-        grep -E '^Cap(Eff|Amb)' /proc/self/status
-        sudo -n true 2>/dev/null && echo "passwordless sudo: yes" || echo "passwordless sudo: no"
-        for tool in qemu-system-x86_64 firecracker bwrap nft ip gcc; do
+        for tool in bwrap gcc; do
           command -v "$tool" || echo "$tool: NOT FOUND"
         done
-    # The fast set: every scenario once, the slow and host-level ones
-    # (JERBOA_E2E_SLOW) run nightly.
+    # The fast set: every scenario once, the slow ones (JERBOA_E2E_SLOW)
+    # run nightly. The daemons, Spark and the guests run as the runner user.
     - name: Run E2E tests
       run: scripts/run-e2e.sh -test.v -test.timeout 30m
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after
-    # Self-hosted KVM runner: never for pull requests from forks, whose
-    # workflow changes it would run. A maintainer pushes such a branch here.
-    # A fork can edit these lines, so the runner job-started hook
-    # (scripts/release/kvm-runner-guard.py) is what enforces it.
-    if: inputs.full && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs:
-    - lint
-    - unit-tests
-    - kernel-build
-  upgrade-e2e:
-    name: Upgrade from stable
-    environment: kvm
-    runs-on:
-    - self-hosted
-    - linux
-    - kvm
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - name: Check KVM
-      run: |
-        test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
-        test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-    # A version that is not the stable one, so there is something to upgrade to.
-    - name: Build the binaries under test
-      run: |
-        version="v$(tr -d '[:space:]' < VERSION.md)-ci.${GITHUB_RUN_ID}"
-        echo "UPGRADE_VERSION=$version" >> "$GITHUB_ENV"
-        make build VERSION="$version"
-    # The public installer installs system-wide, so the whole test runs in a
-    # virtual machine made for it; the runner only holds this directory.
-    - name: Install stable, upgrade to this build, go back and forward
-      run: |
-        python3 tests/upgrade/run.py --jerboa dist/jerboa --jerboad dist/jerboad --version "$UPGRADE_VERSION" \
-          --work "$RUNNER_TEMP/upgrade-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
     # Self-hosted KVM runner: never for pull requests from forks, whose
     # workflow changes it would run. A maintainer pushes such a branch here.
     # A fork can edit these lines, so the runner job-started hook
@@ -518,10 +402,8 @@ jobs:
     - vuln-check
     - kernel-build
     - rust-kernel
-    - integration-tests
     - guest-tests
     - e2e-tests
-    - upgrade-e2e
     - release-tests
     - kernel-host-tests
     steps:
@@ -531,7 +413,7 @@ jobs:
         import json,os
         jobs=json.loads(os.environ["JOBS"])
         full=os.environ["FULL"]=="true"
-        optional={"kernel-build","kernel-host-tests","integration-tests","guest-tests","e2e-tests","upgrade-e2e"} if not full else set()
+        optional={"kernel-build","kernel-host-tests","guest-tests","e2e-tests"} if not full else set()
         bad={k:v["result"] for k,v in jobs.items() if v["result"]!="success" and not(k in optional and v["result"]=="skipped")}
         if bad and os.environ["FORK"]=="true":
           print("::error::KVM tests do not run for pull requests from forks; a maintainer must push the branch to this repository")

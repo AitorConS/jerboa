@@ -8,10 +8,11 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/compose"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/compose"
 )
 
 // writeClientState puts a state file where the previous version kept it, in

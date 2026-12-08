@@ -187,17 +187,7 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 	if info, err := os.Stat(bin); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("native jerboad missing at %s: reinstall jerboa, or set daemon.jerboad_path", bin)
 	}
-	hypervisor := opts.hypervisor
-	if hypervisor == "" {
-		hypervisor = cfg.Hypervisor
-	}
-	if hypervisor, err = hypervisorpkg.Parse(hypervisor); err != nil {
-		return err
-	}
-	if hypervisor == hypervisorpkg.QEMU {
-		return fmt.Errorf("QEMU does not run on native Windows; unset the hypervisor (jerboa config unset hypervisor), or use the WSL2 backend (jerboa config set daemon.backend wsl)")
-	}
-	args = append([]string{"--host", endpoint, "--hypervisor", hypervisorpkg.MicroVM}, args...)
+	args = append([]string{"--host", endpoint}, args...)
 	if spark := sparkEnv("BIN"); spark != "" {
 		args = append(args, "--spark-bin", spark)
 	}
