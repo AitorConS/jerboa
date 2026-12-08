@@ -15,7 +15,7 @@ permissions:
 jobs:
   sigstore:
     name: Sign and verify with Sigstore
-    if: github.repository == 'AitorConS/jerboa' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository_id == '1214983725' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
