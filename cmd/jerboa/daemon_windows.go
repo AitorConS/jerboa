@@ -285,66 +285,66 @@ func observabilityArgs(cfg *config.Config, opts daemonOpts) ([]string, bool) {
 
 // stopNativeDaemon asks the daemon to shut down over its API and waits for
 // its process to end; a daemon that does not is ended. It reports whether a
-// daemon was running.
+// daemon was running: a pid file left by a daemon long gone does not count.
 func stopNativeDaemon(ctx context.Context, endpoint, token string) (bool, error) {
 	unlock, err := lockDaemonLifecycle(ctx, filepath.Dir(nativePIDPath()), lifecycleLockWait)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
-	pid := recordedDaemonPID()
-	running := pid != 0
-	if client, err := api.DialWithToken(endpoint, token); err == nil {
-		running = true
-		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = client.Shutdown(sctx)
-		cancel()
-		_ = client.Close()
-		if err != nil {
-			return true, fmt.Errorf("stop native daemon: %w", err)
-		}
+	stop := daemonStop{
+		pid: recordedDaemonPID(),
+		ask: func(ctx context.Context) (bool, error) {
+			client, err := api.DialWithToken(endpoint, token)
+			if err != nil {
+				return false, nil
+			}
+			defer client.Close() //nolint:errcheck // the request's outcome is what matters
+			sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return true, client.Shutdown(sctx)
+		},
+		awaitExit: func(ctx context.Context, pid int) (bool, error) {
+			return awaitDaemonExit(ctx, pid, nativeStopTimeout)
+		},
+		healthy: func(ctx context.Context) bool { return wslboot.Healthy(ctx, endpoint, token) },
+		// The API answers until the listener closes, which follows the process.
+		settle: nativeStopTimeout,
+		poll:   100 * time.Millisecond,
 	}
-	if pid != 0 {
-		if err := awaitDaemonExit(ctx, pid, nativeStopTimeout); err != nil {
-			return true, err
-		}
-	}
-	// The API answers until the listener closes, which follows the process.
-	deadline := time.Now().Add(nativeStopTimeout)
-	for wslboot.Healthy(ctx, endpoint, token) {
-		if time.Now().After(deadline) {
-			return true, fmt.Errorf("the daemon at %s is still answering after %s", endpoint, nativeStopTimeout)
-		}
-		time.Sleep(100 * time.Millisecond)
+	running, err := stop.run(ctx)
+	if err != nil {
+		return running, err
 	}
 	_ = os.Remove(nativePIDPath())
 	return running, nil
 }
 
 // awaitDaemonExit waits for the daemon process pid to end, and ends it after
-// timeout. Only a process whose image is jerboad.exe is touched: a pid file
-// left by a daemon long gone may name another program now.
-func awaitDaemonExit(ctx context.Context, pid int, timeout time.Duration) error {
+// timeout. It reports whether pid was a live daemon. Only a process whose
+// image is jerboad.exe is touched: a pid file left by a daemon long gone may
+// name another program now.
+func awaitDaemonExit(ctx context.Context, pid int, timeout time.Duration) (bool, error) {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return nil // gone already
+		return false, nil // gone already
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // our own handle
 	if !isJerboad(h) {
-		return nil
+		return false, nil
 	}
 	wait := uint32(timeout / time.Millisecond)
 	if ev, _ := windows.WaitForSingleObject(h, wait); ev == windows.WAIT_OBJECT_0 {
-		return nil
+		return true, nil
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("waiting for the daemon to exit: %w", ctx.Err())
+		return true, fmt.Errorf("waiting for the daemon to exit: %w", ctx.Err())
 	}
 	if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return fmt.Errorf("end daemon process %d: %w", pid, err)
+		return true, fmt.Errorf("end daemon process %d: %w", pid, err)
 	}
 	_, _ = windows.WaitForSingleObject(h, 5000)
-	return nil
+	return true, nil
 }
 
 func isJerboad(h windows.Handle) bool {
@@ -357,8 +357,11 @@ func isJerboad(h windows.Handle) bool {
 }
 
 // lifecycleLockWait bounds how long a start or a stop waits for another
-// jerboa command that is starting or stopping the daemon.
-const lifecycleLockWait = nativeStartTimeout + nativeStopTimeout
+// jerboa command that is starting or stopping the daemon. A stop holds the
+// lock for up to about 40s (5s to ask, the stop timeout to wait for the
+// process, 5s after ending it, the stop timeout for the API to go quiet) and
+// a start for its own timeout; the wait covers one of each ahead of it.
+const lifecycleLockWait = nativeStartTimeout + 3*nativeStopTimeout
 
 // lockDaemonLifecycle makes starting and stopping the native daemon one at a
 // time across jerboa processes, with an exclusive lock on dir\daemon.lock.

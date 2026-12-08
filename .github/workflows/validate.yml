@@ -108,7 +108,7 @@ jobs:
       shell: bash
       run: |-
         go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
-        go test -count=1 -run 'TestDaemonLifecycleLock' ./cmd/jerboa
+        go test -count=1 -run 'TestDaemonLifecycleLock|TestDaemonStop' ./cmd/jerboa
   lint:
     name: Lint
     runs-on: ubuntu-latest

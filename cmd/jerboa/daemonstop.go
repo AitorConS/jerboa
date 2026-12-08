@@ -1,0 +1,56 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// daemonStop is the order in which a native daemon is stopped: ask it over
+// its API, wait for its recorded process to end (and end it if it does not),
+// then wait for the API to stop answering. Each step is a function so the
+// decisions between them can be tested without a daemon.
+type daemonStop struct {
+	// pid is the recorded daemon process, or 0 when none is recorded.
+	pid int
+	// ask asks the daemon to shut down. reached reports whether its API
+	// answered at all; err whether the request then failed.
+	ask func(ctx context.Context) (reached bool, err error)
+	// awaitExit waits for process pid to end and ends it after a while.
+	// found reports whether pid was a live daemon process.
+	awaitExit func(ctx context.Context, pid int) (found bool, err error)
+	// healthy reports whether the daemon's API still answers.
+	healthy func(ctx context.Context) bool
+	// settle bounds how long the API may keep answering once the process is
+	// gone, and poll how often it is checked.
+	settle, poll time.Duration
+}
+
+// run stops the daemon and reports whether one was running. A failed
+// request is not the end: a hung daemon times out, and on Windows a daemon
+// that closes its connection while it answers resets it. The recorded
+// process is still ended, and the request's error is returned only when the
+// daemon still answers afterwards.
+func (s daemonStop) run(ctx context.Context) (bool, error) {
+	reached, askErr := s.ask(ctx)
+	found := false
+	if s.pid != 0 {
+		var err error
+		found, err = s.awaitExit(ctx, s.pid)
+		if err != nil {
+			return true, err
+		}
+	}
+	running := reached || found
+	deadline := time.Now().Add(s.settle)
+	for s.healthy(ctx) {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			if askErr != nil {
+				return true, fmt.Errorf("stop native daemon: %w", askErr)
+			}
+			return true, fmt.Errorf("the daemon is still answering after %s", s.settle)
+		}
+		time.Sleep(s.poll)
+	}
+	return running, nil
+}

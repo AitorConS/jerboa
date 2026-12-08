@@ -15,6 +15,14 @@ import (
 // every write, truncate, attribute change or rename and no process can set
 // it. Without a USN journal on the volume there is no such number, and the
 // disk is hashed every time instead.
+//
+// NTFS writes a new USN at the first change made through a handle and again
+// when that handle closes, not at every later write through it. A process
+// that wrote through a handle before the disk was verified, kept the handle
+// open, wrote again and reset the times would go unseen until it closed the
+// handle. Only the owner of the store can hold such a handle, because jerboad
+// closes its store directories to everyone else (cmd/jerboad
+// restrictDataDirs), and that user can already replace the disk outright.
 func fileIdentity(path string) (diskIdentity, bool) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
