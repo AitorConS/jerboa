@@ -66,7 +66,7 @@ def main():
             raise RuntimeError('Timed out: ' + label)
 
         with (work / 'daemon.log').open('w') as log:
-            daemon = subprocess.Popen([str(BIN / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN / 'tools'), '--hypervisor', 'spark', '--spark-bin', str(FC.resolve())], env=env, stdout=log, stderr=log)
+            daemon = subprocess.Popen([str(BIN / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN / 'tools'), '--spark-bin', str(FC.resolve())], env=env, stdout=log, stderr=log)
             active = []
             try:
                 wait_for(lambda: (work / 'daemon.sock').exists(), 'daemon startup')
@@ -100,7 +100,7 @@ def main():
                     if count == 1:
                         daemon.kill()
                         daemon.wait(timeout=10)
-                        daemon = subprocess.Popen([str(BIN / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN / 'tools'), '--hypervisor', 'spark', '--spark-bin', str(FC.resolve())], env=env, stdout=log, stderr=log)
+                        daemon = subprocess.Popen([str(BIN / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN / 'tools'), '--spark-bin', str(FC.resolve())], env=env, stdout=log, stderr=log)
                         wait_for(lambda: json.loads(cli('inspect', vm))['state'] == 'running', 'daemon recovery')
                         assert get()['count'] == count
                     with urllib.request.urlopen(url + '/shutdown', timeout=2) as response:

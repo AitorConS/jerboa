@@ -2,7 +2,7 @@
 """Run the reported workloads against an isolated daemon and local packages.
 
 Requires sysbench:1.0.20, iperf3:3.18 and fio-noshm:3.39 packages for the
-native guest architecture. Linux requires permission to create TAP networks.
+native guest architecture; --firecracker names the Spark executable.
 Each case must finish and satisfy its result checks; partial results fail.
 """
 import argparse
@@ -184,8 +184,9 @@ def main():
 
     daemon_log = (a.work / "daemon.log").open("w")
     daemon = subprocess.Popen([str(a.bin.resolve() / "jerboad"), "--host", endpoint,
-                               "--tools-dir", str(a.tools.resolve()), "--hypervisor", "firecracker",
-                               "--fc-bin", str(a.firecracker.resolve()), "--fc-kernel", str(kernel),
+                               "--tools-dir", str(a.tools.resolve()),
+                               # --firecracker names the VMM, which is Spark now.
+                               "--spark-bin", str(a.firecracker.resolve()),
                                *(["--jerboa-kernel", str(a.jerboa_kernel.resolve()), "--burrow", str(burrow.resolve())]
                                  if a.jerboa_kernel else [])],
                               env=env, stdout=daemon_log, stderr=daemon_log)

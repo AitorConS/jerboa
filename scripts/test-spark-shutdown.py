@@ -63,7 +63,7 @@ def main():
             env["JERBOA_HOST"] = "unix://" + str(sock)
             log_handle = (EVIDENCE / f"daemon-{name}.log").open("w")
             daemon = subprocess.Popen([str(BIN / "jerboad"), "--host", env["JERBOA_HOST"],
-                "--tools-dir", str(tools), "--hypervisor", "spark", "--spark-bin", str(SPARK)],
+                "--tools-dir", str(tools), "--spark-bin", str(SPARK)],
                 env=env, stdout=log_handle, stderr=log_handle)
             wait_for(lambda: sock.exists(), f"daemon {name}", 10)
 
