@@ -362,11 +362,18 @@ func awaitDaemonExit(ctx context.Context, pid int, timeout time.Duration) (bool,
 	if ctx.Err() != nil {
 		return true, fmt.Errorf("waiting for the daemon to exit: %w", ctx.Err())
 	}
-	if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return true, fmt.Errorf("end daemon process %d: %w", pid, err)
+	// Access denied also comes back for a process that is already exiting,
+	// so the error alone does not say whether it ends: only its handle being
+	// signaled does. One that does not end keeps its pid file, so the next
+	// stop or start still finds it.
+	termErr := windows.TerminateProcess(h, 1)
+	if ev, _ := windows.WaitForSingleObject(h, 5000); ev == windows.WAIT_OBJECT_0 {
+		return true, nil
 	}
-	_, _ = windows.WaitForSingleObject(h, 5000)
-	return true, nil
+	if termErr != nil {
+		return true, fmt.Errorf("end daemon process %d: %w; it is still running", pid, termErr)
+	}
+	return true, fmt.Errorf("daemon process %d is still running after it was ended", pid)
 }
 
 // settleRecordedDaemon deals with a live jerboad named by the pid file that
