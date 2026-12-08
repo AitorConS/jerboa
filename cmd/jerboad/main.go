@@ -163,6 +163,10 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
+			if err := restrictDataDirs(storePath, volumeStorePath(storePath), composeStorePath(storePath),
+				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
+				return fmt.Errorf("jerboad: %w", err)
+			}
 			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 				fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			}

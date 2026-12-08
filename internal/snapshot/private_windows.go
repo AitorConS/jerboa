@@ -9,9 +9,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// owner reports nothing on Windows: there is no uid to compare, and the
-// store's privacy comes from the data directory (~/.jerboa), which the CLI
-// closes to the user, SYSTEM and Administrators (api.RestrictToOwner).
+// owner reports nothing on Windows: there is no uid to compare. The store's
+// privacy comes from its directory's ACL instead: jerboad closes it to the
+// user, SYSTEM and Administrators when it starts (restrictDataDirs), wherever
+// --snapshot-dir puts it.
 func owner(os.FileInfo) (uint32, uint64, bool) { return 0, 0, false }
 
 // privateDir requires a real directory: not a symbolic link or junction,

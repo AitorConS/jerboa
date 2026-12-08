@@ -120,6 +120,11 @@ keep running, and the next daemon adopts them.
 - Disk space reported by `jerboa system df` counts volumes and VM disks at
   their full length: Windows does not report the allocated size of a sparse
   file through what the daemon reads.
+- `jerboad` closes every directory it keeps state in (`--store`,
+  `--snapshot-dir`, `--vm-disk-dir` and those beside the store) to you,
+  SYSTEM and Administrators when it starts, since Windows has no file modes
+  for its stores to check. Give it directories of its own: a file another
+  user already put in a directory they could write to stays theirs.
 - A token file given to `jerboad` with `--auth-token-file` (or
   `--observability-token-file`) is not refused for being readable by others:
   Windows has no file modes, and its ACL decides. Keep it in your profile.

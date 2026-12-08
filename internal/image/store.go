@@ -92,8 +92,13 @@ func (s *Store) put(name, tag string, m Manifest, diskPath string, move bool) (M
 	} else {
 		// What is there is damaged or another disk, and is replaced. It was
 		// stored read-only, and Windows renames nothing over a read-only
-		// file. An error here (most often: no disk yet) shows at the rename.
-		_ = os.Chmod(dst, 0o644)
+		// file (Unix does). Only a regular file is touched, never what a
+		// link points to; whatever else fails shows at the rename or copy.
+		if runtime.GOOS == "windows" {
+			if fi, err := os.Lstat(dst); err == nil && fi.Mode().IsRegular() {
+				_ = os.Chmod(dst, 0o644)
+			}
+		}
 		renamed := move && os.Rename(diskPath, dst) == nil
 		if !renamed {
 			if err := copyFile(diskPath, dst); err != nil {
