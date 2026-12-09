@@ -125,5 +125,12 @@ upgraded in place: their history is in the git history of this file.
   that removed `jerboa-run-<uid>` under a running daemon made every later
   VM start and snapshot restore fail with "bind: no such file or directory"
   until the daemon restarted. The daemon now makes the directory again.
+- **`jerboa build`, `jerboa pkg load`, `jerboa volume seed` and
+  `jerboa volume migrate` no longer wait forever on a daemon that dies while
+  answering.** On Windows the
+  daemon's close does not always reach the CLI, which kept waiting for the
+  rest of a reply that had already begun. The CLI now gives up when a begun
+  reply sends nothing more for 15 seconds; how long the daemon works before
+  it answers is still not limited.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main
