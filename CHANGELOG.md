@@ -28,7 +28,7 @@ upgraded in place: their history is in the git history of this file.
   earlier: install 0.1.0 afresh and rebuild your images (#392, #393, #394,
   #395, #396).
 - **A release pins the runtime it was tested with.** Each release ships the
-  Spark that `spark.lock` pins (0.1.0) and the Rust kernel and `burrow` that
+  Spark that `spark.lock` pins (0.2.0) and the Rust kernel and `burrow` that
   `rust-kernel.lock` pins (0.2.0), and names them in its signed manifest as
   the `spark`, `kernel` and `burrow` components. Every file is checked
   against the SHA-256 its lock records and against the build provenance of
