@@ -7,7 +7,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -205,22 +204,14 @@ func TestFaults_ObservabilityTokenDoesNotOpenTheAPI(t *testing.T) {
 	requireRefused(t, execute(t, "--host", "tcp://127.0.0.1:0"), "refusing to serve TCP endpoint")
 }
 
-func TestFaults_FirecrackerSecurityPolicy(t *testing.T) {
+func TestFaults_SparkSecurityPolicy(t *testing.T) {
 	sock := []string{"--host", "unix:///tmp/never-bound.sock"}
 	policy := func(content string) string {
 		path := filepath.Join(t.TempDir(), "policy.json")
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 		return path
 	}
-	if runtime.GOOS != "darwin" {
-		err := validate(t, append(sock, "--fc-security", policy(`{}`))...)
-		requireRefused(t, err, "only supported with Spark")
-		return
-	}
 	requireRefused(t, validate(t, append(sock, "--spark-security", filepath.Join(t.TempDir(), "absent.json"))...),
-		"read the Spark security policy")
-	// The name launchd services of earlier releases pass still works.
-	requireRefused(t, validate(t, append(sock, "--fc-security", filepath.Join(t.TempDir(), "absent.json"))...),
 		"read the Spark security policy")
 	for name, content := range map[string]string{
 		"empty":     "",
@@ -235,14 +226,6 @@ func TestFaults_FirecrackerSecurityPolicy(t *testing.T) {
 			requireRefused(t, validate(t, append(sock, "--spark-security", policy(content))...), "must be valid JSON")
 		})
 	}
-}
-
-func TestFaults_HostSpecificFlagsAreRefusedElsewhere(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("--fc-metrics-dir is a Linux flag")
-	}
-	err := validate(t, "--host", "unix:///tmp/never-bound.sock", "--fc-metrics-dir", t.TempDir())
-	requireRefused(t, err, "only supported on Linux")
 }
 
 func TestFaults_InvalidFlagValues(t *testing.T) {

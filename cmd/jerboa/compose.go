@@ -9,9 +9,10 @@ import (
 	"strconv"
 	"text/tabwriter"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/compose"
-	"github.com/spf13/cobra"
 )
 
 // Compose projects are kept and run by the daemon (Compose.* RPCs): these

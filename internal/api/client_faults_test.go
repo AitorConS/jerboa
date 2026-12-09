@@ -18,9 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // What must hold when the daemon on the other end of the socket misbehaves or

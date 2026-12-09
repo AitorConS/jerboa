@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/durable"
-	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/durable"
+	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 )
 
 // These tests cover what goes wrong around bringing the daemon up inside
@@ -260,7 +261,7 @@ func TestFaults_LaunchCommandResistsInjection(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "setsid"), []byte(recorder), 0o700)) //nolint:gosec // the test's own script must be executable
 			logPath := filepath.Join(work, "log "+strings.ReplaceAll(value, "/", "_"))
 			args, _ := buildLaunchArgs(Config{
-				Endpoint: value, JerboadPath: value, Hypervisor: value,
+				Endpoint: value, JerboadPath: value,
 				Observability: Observability{MetricsAddr: value, UIAddr: value, TraceAddr: value, LogFormat: value},
 			}, logPath)
 			inner := args[len(args)-1]
@@ -271,7 +272,7 @@ func TestFaults_LaunchCommandResistsInjection(t *testing.T) {
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, "output: %s", out)
 
-			want := strings.Join([]string{value, "--host", value, "--hypervisor", value, "--metrics-addr", value, "--ui-addr", value, "--trace-addr", value, "--log-format", value}, "\x00") + "\x00"
+			want := strings.Join([]string{value, "--host", value, "--metrics-addr", value, "--ui-addr", value, "--trace-addr", value, "--log-format", value}, "\x00") + "\x00"
 			assert.Equal(t, want, readEventually(t, filepath.Join(work, "argv")))
 			_, err = os.Stat(filepath.Join(work, "INJECTED"))
 			require.ErrorIs(t, err, os.ErrNotExist, "the value ran a command")

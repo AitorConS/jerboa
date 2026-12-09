@@ -18,7 +18,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 // An archive the daemon refuses part-way (here an entry that climbs out of
@@ -36,7 +36,7 @@ func TestImageBuild_BadArchiveIsRefusedWithItsReason(t *testing.T) {
 	require.NoError(t, err)
 	netStore, err := network.NewStore(filepath.Join(dir, "networks"))
 	require.NoError(t, err)
-	srv, err := apiserver.NewServer(vm.NewQEMUManager("unused-qemu"), netStore, socketPath, nil, "")
+	srv, err := apiserver.NewServer(vmfake.Manager(t, "block"), netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
 	srv.EnableImageBuild(func(context.Context, string, string, string) *exec.Cmd {

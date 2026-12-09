@@ -10,19 +10,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	pkg "github.com/AitorConS/jerboa/internal/package"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/require"
 )
 
 // fakeMkfs returns a MkfsFunc that writes a dummy disk image at imgPath and
@@ -73,13 +75,14 @@ func buildStoreDir(t *testing.T) string {
 func startBuildServer(t *testing.T, store *image.Store) *api.Client {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
 	srv.EnableImageBuild(fakeMkfs(t))
+	srv.EnableBurrow(fakeBurrow)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -117,7 +120,7 @@ func fakeVolumeSeeder(t *testing.T) volume.Seeder {
 func startSeedServer(t *testing.T, volStore *volume.Store) *api.Client {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -182,13 +185,40 @@ func TestImageBuild_RoundTrip(t *testing.T) {
 	require.Equal(t, 2, m.Config.CPUs)
 }
 
+// buildImage builds an image this host can run (see runnableBuild).
 func buildImage(t *testing.T, client *api.Client, name, tag string) {
 	t.Helper()
-	ctxTar := buildContextTar(t, map[string][]byte{"app": validBuildELF()})
-	_, err := client.ImageBuild(context.Background(), api.BuildParams{
-		Name: name, Tag: tag, Program: "app",
-	}, ctxTar)
+	ctxTar := buildContextTar(t, map[string][]byte{"app": hostBuildELF()})
+	_, err := client.ImageBuild(context.Background(), runnableBuild(api.BuildParams{Name: name, Tag: tag, Program: "app"}), ctxTar)
 	require.NoError(t, err)
+}
+
+// runnableBuild makes p a build of an image Spark boots on this host, for
+// the jerboa kernel. Its program must be hostBuildELF.
+func runnableBuild(p api.BuildParams) api.BuildParams {
+	p.Kernel = image.KernelJerboa
+	return p
+}
+
+// hostBuildELF is validBuildELF for this host's architecture.
+func hostBuildELF() []byte {
+	b := validBuildELF()
+	if runtime.GOARCH == "amd64" {
+		b[18] = 62 // EM_X86_64
+	}
+	return b
+}
+
+// fakeBurrow stands in for the burrow tool: `burrow mkfs IMG --from DIR ...`
+// writes IMG from its arguments and the files of DIR, so two builds of
+// different contents differ, and every other command succeeds.
+func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
+	if len(args) >= 2 && args[0] == "mkfs" {
+		script := `img=$1; shift; printf '%s\n' "$@" > "$img"; ` +
+			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -exec cat {} + >> "$img"; fi; shift; done`
+		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "burrow"}, args[1:]...)...)
+	}
+	return exec.CommandContext(ctx, "true")
 }
 
 func TestImage_ListAndRemove(t *testing.T) {
@@ -283,7 +313,7 @@ func TestImageBuild_MissingProgram(t *testing.T) {
 
 func TestImageBuild_Disabled(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu")
+	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -442,10 +472,10 @@ func TestImageBuild_RebuildPrunesReplacedImage(t *testing.T) {
 	client := startBuildServer(t, store)
 
 	build := func(marker string) {
-		ctxTar := buildContextTar(t, map[string][]byte{"app": validBuildELF()})
-		_, err := client.ImageBuild(context.Background(), api.BuildParams{
+		ctxTar := buildContextTar(t, map[string][]byte{"app": hostBuildELF()})
+		_, err := client.ImageBuild(context.Background(), runnableBuild(api.BuildParams{
 			Name: "web", Tag: "latest", Program: "app", Env: map[string]string{"BUILD": marker},
-		}, ctxTar)
+		}), ctxTar)
 		require.NoError(t, err)
 	}
 	dirs := func() int {

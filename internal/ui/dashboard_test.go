@@ -7,18 +7,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 func newTestManager(t *testing.T) vm.Manager {
 	t.Helper()
-	return vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.Command("true")
-	}))
+	return vmfake.Manager(t, "exit:0")
 }
 
 func TestNewHandler(t *testing.T) {

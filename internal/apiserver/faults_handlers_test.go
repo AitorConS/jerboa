@@ -12,14 +12,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // paramMethods are the request/response methods that take parameters.
@@ -347,6 +348,7 @@ func TestHandlers_RemoveInUse(t *testing.T) {
 			return os.WriteFile(disk, append([]byte("NVMTFS"), make([]byte, 1<<16)...), 0o600)
 		}, nil
 	})
+	e.s.EnableBurrow(mkfsBurrow(false)) // the jerboa kernel's volumes, outside macOS
 	info, rpcErr := e.run(api.RunParams{Name: "web", NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})
 	require.Nil(t, rpcErr)
 

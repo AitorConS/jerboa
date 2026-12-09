@@ -7,8 +7,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func newSystemCmd(endpoint *string, outputFmt *string) *cobra.Command {

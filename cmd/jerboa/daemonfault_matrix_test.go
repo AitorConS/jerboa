@@ -6,9 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // These tests hold every daemon-backed command to one rule: whatever the

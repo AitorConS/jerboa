@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package network
 
@@ -162,7 +162,9 @@ func (f *nativeFlow) pump(dst, src net.Conn, datagram bool) {
 	}
 	b := make([]byte, 65536)
 	for {
-		src.SetReadDeadline(time.Now().Add(30 * time.Second))
+		// A failed deadline leaves the flow without an idle timeout; the
+		// next Read reports a broken conn, so the error is not needed here.
+		_ = src.SetReadDeadline(time.Now().Add(30 * time.Second))
 		n, err := src.Read(b)
 		if err != nil {
 			return

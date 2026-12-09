@@ -24,6 +24,31 @@ Which versions exist, and where:
 
 ## [Unreleased]
 
+### Changed
+
+- **Spark is the only hypervisor, on Linux too.** On Linux `jerboad`
+  starts every VM with Spark on KVM and the Rust kernel, and runs as an
+  ordinary user: it needs `/dev/kvm` (the `kvm` group), not root or
+  `CAP_NET_ADMIN`. Guest networks on Linux are the daemon's own switch, as
+  on macOS: no bridges, tap devices or nftables tables, and ports are
+  published by the daemon. `jerboa build` defaults to `--kernel jerboa` on
+  Linux; images of the C kernel boot only on macOS. `jerboad` finds Spark
+  with `--spark-bin` (default: `spark` on PATH, else beside `jerboad`), and
+  `scripts/spark.sh` fetches the release `spark.lock` pins, checking its
+  digest and provenance. Snapshots of Rust-kernel VMs are refused for now,
+  so Linux has none until Spark supports them.
+
+### Removed
+
+- **QEMU and Firecracker.** `jerboad --hypervisor`, `--qemu`, `--fc-bin`,
+  `--fc-kernel`, `--fc-metrics-dir` and `--port-publish`, `jerboa daemon
+  --hypervisor` and the `hypervisor` key of `jerboa config` are gone, with
+  the nftables guard and kernel NAT they needed on Linux. There is no
+  upgrade path from a QEMU or Firecracker setup: Jerboa restarts at 0.1.0.
+  Without QEMU, macOS on Intel and x86 emulation on Apple Silicon
+  (`jerboa run --emulate-x86`) are no longer supported: Spark runs on Apple
+  Silicon only, and only images of the host's architecture.
+
 ### Added
 
 - **Jerboa on Windows without WSL2 (preview).** `jerboad.exe` runs as a
@@ -49,40 +74,13 @@ Which versions exist, and where:
   C kernel. Snapshots refuse these images with a reason for now. Older
   daemons do not read schema version 2.
 
-- **QEMU boots images of the Rust kernel, on Linux and macOS.** With
-  `jerboad --hypervisor qemu --jerboa-kernel PATH` the daemon starts the
-  kernel on the machine its contract describes and answers its control
-  channel: the environment (never on QEMU's command line), the network,
-  volumes by label, `stop` as SIGTERM with a grace period, signals, and the
-  program's exit status, which `--restart on-failure` now follows. Guest
-  diagnostics reach `jerboa logs` as `guest: <level> ...`. On an ARM64
-  Linux host the kernel runs on `qemu-system-aarch64`, found beside the
-  x86 QEMU the daemon uses for the C kernel, unless `--qemu` names another.
-
-- **Firecracker boots images of the Rust kernel on x86_64 Linux.** With
-  `jerboad --hypervisor firecracker --jerboa-kernel PATH`, Firecracker
-  (1.13 or later) starts the kernel with its devices on PCI, and the daemon
-  answers the kernel's control channel over the VM's vsock device: the
-  environment (never on the kernel's command line), the network, volumes by
-  label, `stop` as SIGTERM with a grace period, signals, and the program's
-  exit status, which `--restart on-failure` follows. VMs of the C kernel on
-  Firecracker are unchanged. ARM64 Linux hosts still refuse these images on
-  Firecracker: use QEMU there.
-
 - **A pinned release of the Rust kernel.** `kernel/rust-kernel.lock` names
   the release of `AitorConS/jerboa-kernel` this version runs (0.1.0) and the
   SHA-256 of every file taken from it; `scripts/rust-kernel.sh DIR` fetches
   the kernels and `burrow`, refuses any other bytes and, with `gh` and a
   token, checks that the kernel repository's release workflow built them.
-  CI boots that kernel under `jerboad` on QEMU and Firecracker on every
-  change, and on ARM64 every night. The C kernel and its build are
-  unchanged.
-
-- **VMs of the Rust kernel use the jumbo frames of Jerboa's networks.** On
-  QEMU and Firecracker the daemon now tells the kernel the network's MTU,
-  9000, as the C kernel is told, instead of 1500; on Spark the kernel takes
-  the one Spark passes on. A card without mergeable receive buffers keeps
-  1500. TCP between two VMs moves a sixth of the packets it did.
+  CI boots that kernel under `jerboad` on Spark on every change. The C
+  kernel and its build are unchanged.
 
 - **VMs of the Rust kernel give back the memory they free, on macOS too.**
   The kernel reports free blocks of 2 MiB and more to Spark through a

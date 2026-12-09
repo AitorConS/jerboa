@@ -7,7 +7,7 @@ import os,subprocess
 # store. A pull request that changes them runs the KVM jobs before the merge,
 # not after it.
 E2E_COVERED=('cmd/jerboa/','cmd/jerboad/','internal/apiserver/','internal/builder/','internal/compose/',
-             'internal/dnsserver/','internal/network/','internal/vm/','internal/volume/','scripts/run-e2e.sh','scripts/run-kvm-tests.sh')
+             'internal/dnsserver/','internal/network/','internal/vm/','internal/volume/','scripts/run-e2e.sh')
 
 def classify(paths):
     enabled=any(not (p.startswith('docs/') or p.endswith('.md')) for p in paths)
@@ -15,7 +15,7 @@ def classify(paths):
     # require the expensive suite even on a PR; every main push validates fully.
     # The installer and what the upgrade test drives decide whether an
     # installed machine survives the next release.
-    full=any(p.startswith(('kernel/','distro/','.github/','scripts/release/','tests/integration/','tests/guest/','tests/e2e/','tests/upgrade/','scripts/install.sh')+E2E_COVERED) for p in paths)
+    full=any(p.startswith(('kernel/','distro/','.github/','scripts/release/','tests/integration/','tests/guest/','tests/e2e/','scripts/install.sh')+E2E_COVERED) for p in paths)
     return enabled,full
 
 if __name__=='__main__':

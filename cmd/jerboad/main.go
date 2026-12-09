@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -14,12 +13,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/childproc"
 	"github.com/AitorConS/jerboa/internal/compose"
@@ -29,7 +28,6 @@ import (
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/metrics"
-	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/slogformat"
@@ -40,7 +38,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/spf13/cobra"
 )
 
 var version = "dev"
@@ -59,7 +56,6 @@ func newRootCmd() *cobra.Command {
 		hostFlag       string
 		socketFlag     string
 		authTokenFlag  string
-		qemuBin        string
 		storePath      string
 		vmStoreType    string
 		metricsAddr    string
@@ -67,15 +63,12 @@ func newRootCmd() *cobra.Command {
 		logFormat      string
 		traceAddr      string
 		obsToken       string
-		hypervisor     string
-		fcBin          string
+		sparkBin       string
 		fcKernelPath   string
 		fcSecurityPath string
 		toolsDir       string
 		vmDiskDir      string
-		fcMetricsDir   string
 		jerboaKernel   string
-		portPublish    string
 		nativePeering  string
 		vmLogMaxBytes  int64
 		memoryReclaim  bool
@@ -126,9 +119,6 @@ func newRootCmd() *cobra.Command {
 			vm.SetMemoryReclaim(memoryReclaim)
 			var fcOpts []vm.FCOption
 			if fcSecurityPath != "" {
-				if !hypervisorpkg.SparkHost {
-					return fmt.Errorf("--fc-security is only supported with Spark (macOS and Windows)")
-				}
 				data, err := os.ReadFile(fcSecurityPath)
 				if err != nil {
 					return fmt.Errorf("read the Spark security policy: %w", err)
@@ -138,38 +128,24 @@ func newRootCmd() *cobra.Command {
 				}
 				fcOpts = append(fcOpts, vm.WithFCSecurity(data))
 			}
-			if hypervisorpkg.SparkHost {
-				// Without --spark-security, Spark guests resolve names where
-				// QEMU guests do.
-				dns := "1.1.1.1:53"
-				if upstream, exists := os.LookupEnv("JERBOA_DNS_UPSTREAM"); exists {
-					dns = upstream
-				}
-				fcOpts = append(fcOpts, vm.WithFCDefaultDNS(dns))
+			// Without --spark-security, guests resolve names through this
+			// upstream, which JERBOA_DNS_UPSTREAM replaces.
+			dns := "1.1.1.1:53"
+			if upstream, exists := os.LookupEnv("JERBOA_DNS_UPSTREAM"); exists {
+				dns = upstream
 			}
+			fcOpts = append(fcOpts, vm.WithFCDefaultDNS(dns))
 			if jerboaKernel == "" {
 				jerboaKernel = besideDaemon(jerboaKernelName)
 			}
 			if jerboaKernel != "" {
-				// The Rust kernel takes its configuration on the control
-				// channel: Spark answers it on macOS, the daemon on QEMU
-				// and, over vsock, on Firecracker.
 				fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
-				qemuJerboaKernel = jerboaKernel
-			}
-			if fcMetricsDir != "" {
-				if runtime.GOOS != "linux" {
-					return fmt.Errorf("--fc-metrics-dir is only supported on Linux")
-				}
-				fcOpts = append(fcOpts, vm.WithFCMetricsDir(fcMetricsDir))
 			}
 			if err := restrictDataDirs(jerboaHome(), storePath, volumeStorePath(storePath), composeStorePath(storePath),
 				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
 				return fmt.Errorf("jerboad: %w", err)
 			}
-			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
-				fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
-			}
+			fcOpts = append(fcOpts, snapshotStoreOption(snapshotDir, snapshot.Limits{MaxCount: snapshotCount, MaxBytes: snapshotBytes}))
 			switch nativePeering {
 			case "auto", "":
 			case "off":
@@ -177,15 +153,7 @@ func newRootCmd() *cobra.Command {
 			default:
 				return fmt.Errorf("jerboad: --native-peering %q is invalid (want auto or off)", nativePeering)
 			}
-			if runtime.GOOS == "linux" {
-				mode, err := network.InitPortPublishing(portPublish)
-				if err != nil {
-					return fmt.Errorf("jerboad: %w", err)
-				}
-				slog.Info("jerboad: published ports", "mode", mode)
-				defer network.ShutdownPortPublishing()
-			}
-			return serve(cmd.Context(), endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir, fcOpts...)
+			return serve(cmd.Context(), endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, fcKernelPath, jerboaKernel, toolsDir, vmDiskDir, fcOpts...)
 		},
 	}
 	root.Flags().StringVarP(&hostFlag, "host", "H", "",
@@ -202,19 +170,20 @@ func newRootCmd() *cobra.Command {
 		"file holding the client auth token (mode 0600); alternative to JERBOA_AUTH_TOKEN")
 	root.Flags().BoolVar(&allowInsecure, "insecure", false,
 		"allow serving a TCP endpoint, or metrics and the dashboard off loopback, without a token (unsafe; a Unix socket needs no token)")
-	root.Flags().StringVar(&qemuBin, "qemu", vm.DefaultQEMUBinary(),
-		"QEMU binary to use")
-	root.Flags().StringVar(&hypervisor, "hypervisor", "",
-		"Hypervisor backend: "+hypervisorpkg.Values()+" (overrides ~/.jerboa/config.toml; default auto: "+hypervisorpkg.Label+" where the host can run it, else QEMU)")
-	microVMFlags(root.Flags(), &fcBin, &fcSecurityPath, &fcKernelPath, &fcMetricsDir)
+	root.Flags().StringVar(&sparkBin, "spark-bin", hypervisorpkg.DefaultBin,
+		"Spark executable (default: spark on the PATH, else beside jerboad)")
+	root.Flags().StringVar(&fcSecurityPath, "spark-security", "",
+		"Spark security policy JSON: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
+	root.Flags().StringVar(&fcKernelPath, "spark-kernel", "",
+		"the C kernel, which Spark boots on macOS only (default: tools-dir/kernel.img)")
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
-		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (Spark on macOS, QEMU, and Firecracker on x86_64 Linux)")
+		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (default: "+jerboaKernelName+" beside jerboad); the only kernel Spark boots on Linux and Windows")
 	root.Flags().StringVar(&burrowPath, "burrow", "",
 		"burrow tool that makes images for the Rust kernel (default: burrow on the PATH)")
 	root.Flags().StringVar(&toolsDir, "tools-dir", "",
 		"directory holding the kernel build toolchain (mkfs, boot.img, kernel.img); empty downloads/caches under ~/.jerboa/tools")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
-		"private snapshot store (Firecracker on Linux, Spark on macOS)")
+		"private snapshot store")
 	root.Flags().IntVar(&snapshotCount, "snapshot-max-count", 16,
 		"maximum number of stored snapshots (0 disables the limit)")
 	root.Flags().Int64Var(&snapshotBytes, "snapshot-max-bytes", 32<<30,
@@ -228,7 +197,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().Int64Var(&vmLogMaxBytes, "vm-log-max-bytes", 0,
 		"max in-memory serial log bytes retained per VM (0 uses the 4 MiB default)")
 	root.Flags().BoolVar(&memoryReclaim, "memory-reclaim", true,
-		"return the memory guests free to the host (virtio-balloon free page reporting; Firecracker and QEMU on Linux)")
+		"return the memory Rust-kernel guests free to the host (virtio-balloon free page reporting)")
 	root.Flags().StringVar(&metricsAddr, "metrics-addr", "",
 		"HTTP address for Prometheus metrics (e.g. :9090); empty disables metrics")
 	root.Flags().StringVar(&uiAddr, "ui-addr", "",
@@ -243,11 +212,8 @@ func newRootCmd() *cobra.Command {
 	_ = root.Flags().MarkDeprecated("observability-token", "it exposes the token to other local users; use --observability-token-file or JERBOA_OBSERVABILITY_TOKEN")
 	root.Flags().StringVar(&obsTokenFile, "observability-token-file", "",
 		"file holding the observability token (mode 0600); alternative to JERBOA_OBSERVABILITY_TOKEN")
-	root.Flags().StringVar(&portPublish, "port-publish", network.PublishAuto,
-		"how published ports reach guests on Linux: auto (kernel NAT for clients on this host when available, else userspace proxy), "+
-			"nat, nat-lan (kernel NAT for clients on other hosts too, as Docker does; those connections skip the host's INPUT firewall rules) or proxy")
 	root.Flags().StringVar(&nativePeering, "native-peering", "auto",
-		"direct VM-to-VM links on macOS networks: auto (when the VMM supports them) or off (every frame crosses the switch)")
+		"direct VM-to-VM links on macOS networks: auto (when Spark supports them) or off (every frame crosses the switch)")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return removedFlagError(err) })
 	return root
 }
@@ -269,10 +235,7 @@ func removedFlagError(err error) error {
 	return err
 }
 
-// qemuJerboaKernel is --jerboa-kernel, for the QEMU manager serve makes.
-var qemuJerboaKernel string
-
-func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, hypervisor, fcBin, fcKernelPath, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
+func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, cKernelPath, jerboaKernel, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
 	setupLogger(logFormat)
 
 	// Where the kernel build toolchain (mkfs, boot.img, kernel.img) lives. An
@@ -282,63 +245,51 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		toolsDir = defaultToolsPath()
 	}
 
+	// Spark is the one hypervisor: a host that cannot run it has nothing to
+	// run VMs with, and the daemon says why instead of starting.
+	if problem := sparkHostProblem(); problem != "" {
+		return fmt.Errorf("jerboad: %s cannot run VMs on this host: %s", hypervisorpkg.Label, problem)
+	}
+	binDir := ""
+	if exe, err := os.Executable(); err == nil {
+		binDir = filepath.Dir(exe)
+	}
+	sparkBin, err := hypervisorpkg.Find(sparkBin, binDir)
+	if err != nil {
+		return fmt.Errorf("jerboad: %w", err)
+	}
+	// The kernel VMs boot. Only macOS boots the C kernel, from the toolset
+	// (whose version marker Daemon.Version reports) unless it was named by
+	// path; elsewhere Spark offers only the Rust kernel's profile.
+	kernelDir := ""
+	if runtime.GOOS == "darwin" {
+		if cKernelPath == "" {
+			cKernelPath = filepath.Join(toolsDir, "kernel.img")
+			kernelDir = toolsDir
+		}
+		if _, err := os.Stat(cKernelPath); err != nil {
+			slog.Warn("jerboad: no C kernel to boot; only images built with --kernel jerboa will run", "kernel", cKernelPath, "err", err)
+		}
+	} else {
+		if cKernelPath != "" {
+			return fmt.Errorf("jerboad: --spark-kernel names the C kernel, which Spark boots on macOS only; this host boots --jerboa-kernel")
+		}
+		if jerboaKernel == "" {
+			return fmt.Errorf("jerboad: %s on %s boots the jerboa kernel only: put %s beside jerboad or pass --jerboa-kernel PATH", hypervisorpkg.Label, runtime.GOOS, jerboaKernelName)
+		}
+		cKernelPath = jerboaKernel
+	}
+
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
 	if err != nil {
 		return fmt.Errorf("jerboad: vm store: %w", err)
 	}
 
-	// Created early (no dependencies beyond version) so hypervisor managers
-	// below can be wired with WithMetrics/WithFCMetrics for lifecycle counters.
+	// Created early (no dependencies beyond version) so the manager below can
+	// be wired with WithFCMetrics for lifecycle counters.
 	collectors := metrics.NewCollectors(version)
 
-	// chosenByHost: nobody asked for this hypervisor, so what the microVM
-	// backend still lacks (its kernel) sends the daemon to QEMU instead of
-	// failing.
-	chosenByHost := false
-	// Resolve hypervisor: flag > config file > whatever this host can run.
-	hypervisorReason := "chosen with --hypervisor"
-	if hypervisor == "" {
-		cfg, err := config.Load(config.DefaultPath())
-		if err != nil {
-			slog.Warn("jerboad: could not read config, choosing the hypervisor from the host", "err", err)
-		} else {
-			hypervisor = cfg.Hypervisor
-			hypervisorReason = "chosen in " + config.DefaultPath()
-		}
-	}
-	// "spark" on macOS (and "firecracker", which earlier releases wrote
-	// there) names the microVM backend.
-	parsed, err := hypervisorpkg.Parse(hypervisor)
-	if err != nil {
-		return fmt.Errorf("jerboad: unknown hypervisor %q (valid: %s)", hypervisor, hypervisorpkg.Values())
-	}
-	hypervisor = parsed
-	binDir := ""
-	if exe, err := os.Executable(); err == nil {
-		binDir = filepath.Dir(exe)
-	}
-	// What this host can run, whatever was chosen: a daemon held on QEMU
-	// says so when the microVM backend would run here.
-	hostChoice := hypervisorpkg.Default(fcBin, binDir)
-	firecrackerAvailable := hostChoice.Name == hypervisorpkg.Firecracker
-	if hypervisor == "" || hypervisor == hypervisorpkg.Auto {
-		// The microVM backend wherever it can run; QEMU where it cannot (no
-		// KVM, no VMM binary, an older macOS).
-		hypervisor = hostChoice.Name
-		if hostChoice.FCBin != "" {
-			fcBin = hostChoice.FCBin
-		}
-		hypervisorReason = hostChoice.Reason
-		slog.Info("jerboad: no hypervisor was chosen", "using", hypervisorpkg.Public(hypervisor), "because", hostChoice.Reason)
-		chosenByHost = true
-	} else if hypervisor == hypervisorpkg.QEMU && firecrackerAvailable {
-		// Releases before 0.59 wrote hypervisor = "qemu" into the config
-		// without being asked, so this may not be anyone's choice.
-		slog.Info("jerboad: this host can run "+hypervisorpkg.Label+", but QEMU was chosen; `jerboa config set hypervisor auto` selects "+hypervisorpkg.Label,
-			"qemu", hypervisorReason)
-	}
-
-	// Opened before the VM managers, which consult it to skip re-hashing
+	// Opened before the VM manager, which consults it to skip re-hashing
 	// store disks it has already verified, and early enough for the metrics
 	// updater below to poll the real image count. Nil-safe: the updater and
 	// Server.SetImageStore both tolerate a nil store.
@@ -350,71 +301,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 	}
 	trusted := func(path, digest string) bool { return imgStore != nil && imgStore.Trusted(path, digest) }
 
-	var mgr interface {
-		vm.Manager
-		Store() vm.Store
-	}
-	// The kernel VMs boot comes from toolsDir, whose version marker
-	// Daemon.Version reports, unless it was named by path.
-	kernelDir := toolsDir
-	if hypervisor == hypervisorpkg.Firecracker && fcKernelPath != "" {
-		kernelDir = ""
-	}
-	if hypervisor == hypervisorpkg.Firecracker {
-		var kerr error
-		if runtime.GOOS == "windows" {
-			// Spark on the Windows Hypervisor Platform boots the Rust
-			// kernel only: it is the one kernel there is, and images of
-			// the C kernel are refused with a reason when they are run.
-			if qemuJerboaKernel == "" {
-				kerr = fmt.Errorf("spark on Windows boots the jerboa kernel only: put %s beside jerboad.exe or pass --jerboa-kernel PATH", jerboaKernelName)
-			}
-			fcKernelPath = qemuJerboaKernel
-			kernelDir = ""
-		} else if runtime.GOOS == "darwin" && fcKernelPath == "" {
-			fcKernelPath = filepath.Join(toolsDir, "kernel.img")
-			if _, err := os.Stat(fcKernelPath); err != nil {
-				kerr = fmt.Errorf("spark needs the ARM64 ELF kernel: build kernel PLATFORM=virt and pass --spark-kernel or --tools-dir: %w", err)
-			}
-		}
-		if kerr == nil && fcKernelPath == "" {
-			slog.Info("jerboad: ensuring Firecracker kernel is available", "dir", toolsDir)
-			dlCtx, dlCancel := context.WithTimeout(ctx, 5*time.Minute)
-			defer dlCancel()
-			var err error
-			fcKernelPath, err = tools.EnsureFCKernel(dlCtx, toolsDir)
-			if err != nil {
-				kerr = fmt.Errorf("jerboad: download Firecracker kernel: %w", err)
-			}
-		}
-		switch {
-		case kerr != nil && chosenByHost:
-			slog.Warn("jerboad: "+hypervisorpkg.Label+" has no kernel to boot; using QEMU", "err", kerr)
-			hypervisor = "qemu"
-			hypervisorReason = hypervisorpkg.Label + " has no kernel to boot"
-			firecrackerAvailable = false
-		case kerr != nil:
-			return kerr
-		}
-	}
-	if runtime.GOOS == "windows" && hypervisor != hypervisorpkg.Firecracker {
-		// There is no QEMU on Windows: a daemon that cannot run Spark has
-		// nothing to run VMs with.
-		return fmt.Errorf("jerboad: Spark cannot run VMs on this Windows: %s", hypervisorReason)
-	}
-	switch hypervisor {
-	case hypervisorpkg.Firecracker:
-		slog.Info("jerboad: using the "+hypervisorpkg.Label+" hypervisor", "bin", fcBin, "kernel", fcKernelPath)
-		fcOpts = append(fcOpts, vm.WithFCStore(vmStore), vm.WithFCMetrics(collectors), vm.WithFCDiskDir(vmDiskDir), vm.WithFCTrustedImages(trusted))
-		mgr = vm.NewFirecrackerManager(fcBin, fcKernelPath, fcOpts...)
-	case "qemu":
-		// JERBOA_GUEST_HOST_ACCESS=1 restores guest access to the host's
-		// loopback and private addresses on macOS (Linux: the guard, below).
-		hostAccess := os.Getenv("JERBOA_GUEST_HOST_ACCESS") == "1"
-		mgr = vm.NewQEMUManager(qemuBin, vm.WithStore(vmStore), vm.WithMetrics(collectors), vm.WithKernel(filepath.Join(toolsDir, "kernel.img")), vm.WithDiskDir(vmDiskDir), vm.WithTrustedImages(trusted), vm.WithGuestHostAccess(hostAccess), vm.WithJerboaKernel(qemuJerboaKernel))
-	default:
-		return fmt.Errorf("jerboad: unknown hypervisor %q (valid: %s)", hypervisor, hypervisorpkg.Values())
-	}
+	slog.Info("jerboad: using "+hypervisorpkg.Label, "bin", sparkBin, "kernel", cKernelPath, "jerboa_kernel", jerboaKernel)
+	fcOpts = append(fcOpts, vm.WithFCStore(vmStore), vm.WithFCMetrics(collectors), vm.WithFCDiskDir(vmDiskDir), vm.WithFCTrustedImages(trusted))
+	mgr := vm.NewFirecrackerManager(sparkBin, cKernelPath, fcOpts...)
 
 	netStore, err := network.NewStore(networksDir())
 	if err != nil {
@@ -456,20 +345,13 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		}()
 	}
 
-	if qm, ok := mgr.(*vm.QEMUManager); ok {
-		dnsUpstream := "1.1.1.1:53"
-		if upstream, exists := os.LookupEnv("JERBOA_DNS_UPSTREAM"); exists {
-			dnsUpstream = upstream
-		}
-		vm.WithGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), dnsUpstream).Answer)(qm)
+	// Guests on a network resolve each other's names, answered in the
+	// switch; other names go to the upstream of Spark's DNS policy.
+	upstream, err := mgr.GuestDNSUpstream()
+	if err != nil {
+		return fmt.Errorf("spark DNS policy: %w", err)
 	}
-	if fm, ok := mgr.(*vm.FirecrackerManager); ok && hypervisorpkg.SparkHost {
-		upstream, err := fm.GuestDNSUpstream()
-		if err != nil {
-			return fmt.Errorf("spark DNS policy: %w", err)
-		}
-		vm.WithFCGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), upstream).Answer)(fm)
-	}
+	vm.WithFCGuestDNS(dnsserver.New(vmdns.NewResolver(mgr), upstream).Answer)(mgr)
 	store := mgr.Store()
 	if err := store.Restore(); err != nil {
 		slog.Warn("jerboad: failed to restore VMs from disk", "err", err)
@@ -478,38 +360,11 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 	// Interrupted snapshot lifecycles are resolved before host runtime
 	// adoption so a restored guest is adopted like any other running VM and a
 	// rolled-back one is never re-attached.
-	if snap, ok := mgr.(interface{ RecoverSnapshotOperations(context.Context) error }); ok {
-		if err := snap.RecoverSnapshotOperations(ctx); err != nil {
-			return fmt.Errorf("recover snapshot operations: %w", err)
-		}
+	if err := mgr.RecoverSnapshotOperations(ctx); err != nil {
+		return fmt.Errorf("recover snapshot operations: %w", err)
 	}
-	if runtime.GOOS == "linux" {
-		// Before the re-adopted VMs get their published ports back: kernel
-		// NAT publishes on 127.0.0.1 only while the guard is loaded.
-		if err := network.EnsureDNSAddress(netconst.DNSAnycastIP); err != nil {
-			slog.Warn("jerboad: guest dns address setup failed", "err", err)
-		}
-		// Isolate guest networks from the host's loopback, from each other
-		// and from address spoofing between guests. VMs on networks do not
-		// start while it is not loaded, unless the operator opted out.
-		guardOpts := network.GuardOptions{
-			AllowUnguarded: os.Getenv(network.AllowUnguardedEnv) == "1",
-			// As on macOS: guests reach the host and private networks
-			// only when the operator says so.
-			HostAccess: os.Getenv("JERBOA_GUEST_HOST_ACCESS") == "1",
-		}
-		if err := network.InstallGuard(netconst.DNSAnycastIP, guardOpts); err != nil {
-			if !network.CheckGuard().Enforced {
-				slog.Warn("jerboad: guest network guard not installed; guests on networks run without isolation (set by "+network.AllowUnguardedEnv+"=1, or not enforced on WSL)", "err", err)
-			} else {
-				slog.Error("jerboad: guest network guard not installed; VMs on networks will not start until it is (install nftables, or set "+network.AllowUnguardedEnv+"=1 to run them without isolation)", "err", err)
-			}
-		}
-	}
-	if native, ok := mgr.(interface{ RestoreHostRuntime(context.Context) error }); ok {
-		if err := native.RestoreHostRuntime(ctx); err != nil {
-			return fmt.Errorf("restore native runtime: %w", err)
-		}
+	if err := mgr.RestoreHostRuntime(ctx); err != nil {
+		return fmt.Errorf("restore native runtime: %w", err)
 	}
 	// Runs after restore and adoption so disks of re-adopted running VMs stay.
 	vm.SweepBootDisks(vmDiskDir, store)
@@ -528,7 +383,6 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		return fmt.Errorf("jerboad: vm server: %w", err)
 	}
 	vmSrv.SetCollectors(collectors)
-	vmSrv.SetHypervisor(api.DaemonHypervisor{Name: hypervisorpkg.Public(hypervisor), Reason: hypervisorReason, FirecrackerAvailable: firecrackerAvailable})
 	vmSrv.SetKernelDir(kernelDir)
 
 	// Require a token on every connection when one is configured. A TCP
@@ -614,73 +468,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 		return tools.ResolveVolumeSeeder(rctx, toolsDir, "")
 	})
 
-	if runtime.GOOS == "linux" {
-		// Start the guest DNS server so VMs can resolve each other by name on their
-		// network. The reserved address is bound to loopback and reached by guests
-		// through their default gateway; queries are scoped by source IP. Address
-		// setup is best-effort (it is idempotent and usually already in place from a
-		// prior run), and the server starts regardless so a benign "already
-		// assigned" never disables name resolution.
-		// (The address and the guard were set up before the VMs that
-		// outlived the previous daemon got their published ports back.)
-		// A firewall reload ("flush ruleset") removes the guard behind the
-		// daemon: reinstall it, and keep guests off the host's loopback
-		// while it cannot be.
-		go network.WatchGuard(ctx, network.GuardCheckInterval)
-		// Upstream resolver for names the daemon does not own. Overridable so
-		// restricted/offline environments can point at their own resolver (or set
-		// it empty to disable forwarding).
-		dnsUpstream := "1.1.1.1:53"
-		if v, set := os.LookupEnv("JERBOA_DNS_UPSTREAM"); set {
-			dnsUpstream = v
-		}
-		dnsSrv := dnsserver.New(vmdns.NewResolver(mgr), dnsUpstream)
-		// Close the listener on shutdown so ListenAndServe returns cleanly.
-		go func() {
-			<-ctx.Done()
-			_ = dnsSrv.Close()
-		}()
-		go func() {
-			addr := net.JoinHostPort(netconst.DNSAnycastIP, strconv.Itoa(netconst.DNSPort))
-			// A freshly restarted daemon can briefly race the previous process's
-			// UDP socket; retry the bind a few times before giving up.
-			var err error
-			for attempt := 0; attempt < 10; attempt++ {
-				err = dnsSrv.ListenAndServe(addr)
-				if err == nil {
-					return // clean shutdown (listener closed)
-				}
-				// Stop retrying once the daemon is shutting down.
-				if ctx.Err() != nil {
-					return
-				}
-				slog.Warn("jerboad: guest dns server bind failed; retrying", "attempt", attempt+1, "err", err)
-				time.Sleep(time.Second)
-			}
-			// Another process has the address: name it, since the daemon
-			// goes on without guest DNS and guests then fail to resolve
-			// names, far from this line.
-			heldBy := "not found"
-			if errors.Is(err, syscall.EADDRINUSE) {
-				if hs, herr := dnsserver.Holders(addr); herr != nil {
-					heldBy = herr.Error()
-				} else if len(hs) > 0 {
-					names := make([]string, len(hs))
-					for i, h := range hs {
-						names[i] = h.String()
-					}
-					heldBy = strings.Join(names, ", ")
-				}
-				slog.Error("jerboad: guest dns server not started: another process holds its address; guests on networks cannot resolve names until it is stopped and jerboad restarted",
-					"addr", addr, "held_by", heldBy, "err", err)
-				return
-			}
-			slog.Error("jerboad: guest dns server not started; guests on networks cannot resolve names", "addr", addr, "err", err)
-		}()
-
-	}
-
-	slog.Info("jerboad listening", "endpoint", endpoint, "hypervisor", hypervisor)
+	slog.Info("jerboad listening", "endpoint", endpoint)
 
 	if err := vmSrv.Serve(ctx); err != nil {
 		return fmt.Errorf("jerboad serve: %w", err)
@@ -688,6 +476,10 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, qemuBin, storePat
 	slog.Info("jerboad shutdown complete")
 	return nil
 }
+
+// sparkHostProblem is hypervisor.HostProblem, which tests of a daemon that
+// runs no VM replace.
+var sparkHostProblem = hypervisorpkg.HostProblem
 
 func defaultToolsPath() string {
 	home, err := os.UserHomeDir()
@@ -904,7 +696,7 @@ func guestSource(netStore *network.Store) func(net.IP) bool {
 }
 
 // burrowPath is --burrow: the tool that makes images for the Rust kernel.
-// A flag of the daemon read by serve, like the hypervisor's own.
+// A flag of the daemon read by serve.
 var burrowPath string
 
 // resolveBurrow returns the burrow tool to build images for the Rust
@@ -931,17 +723,13 @@ func resolveBurrow(named string) string {
 // exeSuffix ends the name of an executable on this host.
 var exeSuffix = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
 
-// jerboaKernelName is the Rust kernel's file in a Windows installation,
-// beside jerboad.exe.
+// jerboaKernelName is the Rust kernel's file in an installation, beside
+// jerboad.
 const jerboaKernelName = "jkernel"
 
 // besideDaemon returns the path of name in the daemon's own directory when a
-// regular file is there, as a Windows installation lays them out; empty
-// otherwise, and always off Windows, where the kernel and tools are named.
+// regular file is there, as an installation lays them out; empty otherwise.
 func besideDaemon(name string) string {
-	if runtime.GOOS != "windows" {
-		return ""
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return ""

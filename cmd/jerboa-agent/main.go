@@ -10,10 +10,10 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/agent"
 	"github.com/AitorConS/jerboa/internal/config"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
-	"github.com/spf13/cobra"
 )
 
 var version = "dev"
@@ -47,11 +47,6 @@ func newRootCmd() *cobra.Command {
 			if tok := config.ResolveToken(); tok != "" {
 				_ = os.Setenv("JERBOA_AUTH_TOKEN", tok)
 			}
-			if cfg.Hypervisor == "" {
-				if c, err := config.Load(config.DefaultPath()); err == nil {
-					cfg.Hypervisor = c.Hypervisor
-				}
-			}
 			return run(cmd.Context(), cfg)
 		},
 	}
@@ -60,7 +55,6 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.Distro, "distro", "", "WSL distro for daemon launch")
 	cmd.Flags().StringVar(&cfg.User, "user", "", "WSL user for daemon launch")
 	cmd.Flags().BoolVar(&cfg.Sudo, "sudo", false, "run jerboad through sudo inside WSL")
-	cmd.Flags().StringVar(&cfg.Hypervisor, "hypervisor", "", "hypervisor to run ("+hypervisorpkg.Values()+")")
 	cmd.Flags().StringVar(&cfg.JerboadPath, "jerboad-path", "", "jerboad binary path inside WSL")
 	if runtime.GOOS == "windows" && cfg.User == "" {
 		cfg.Distro = agent.DefaultWindowsDistro()

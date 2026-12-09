@@ -98,18 +98,9 @@ fails once `VERSION.md` is more than one minor version ahead of the newest
 Linux fixture, so the version bump of the release after a forgotten one does
 not pass CI.
 
-**A real upgrade, on the KVM runner.** The `Upgrade from stable` job of
-`validate.yml` (full validation: main, release candidates, and pull requests
-that touch the installer, the workflows or `tests/upgrade/`) boots a disposable
-virtual machine and, inside it, installs the current stable release with the
-public installer, creates an image, a VM with a volume and a compose project,
-upgrades to the build under test with that build's `scripts/install.sh`,
-checks that everything is still there and works, then goes back to stable and
-forward again (`tests/upgrade/guest.sh`). The build under test is served from a
-release origin made inside the machine, signed with a key generated for the
-run; the installer is used unchanged except for the key it trusts. Nothing is
-installed on the runner: `tests/upgrade/run.py` only writes inside its `--work`
-directory. A release candidate cannot be built while this job fails.
+There is no end-to-end upgrade test of an installed machine: Jerboa
+restarted at 0.1.0 with Spark as its only hypervisor, and nothing installed
+before that is upgraded in place.
 
 ## Prepare a candidate
 

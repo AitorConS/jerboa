@@ -59,7 +59,7 @@ def main():
         with socket.socket() as s:s.bind(('127.0.0.1',0));halfport=s.getsockname()[1]
         url=f'http://127.0.0.1:{port}'
         with (work/'daemon.log').open('w') as log:
-            args=[str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--hypervisor', 'spark', '--spark-bin',str(FC)]
+            args=[str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--spark-bin',str(FC)]
             daemon=subprocess.Popen(args,env=env,stdout=log,stderr=log)
             try:
                 wait(lambda:cli('status'),'daemon')

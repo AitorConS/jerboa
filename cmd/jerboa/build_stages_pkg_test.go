@@ -9,11 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
 	pkg "github.com/AitorConS/jerboa/internal/package"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // A multi-stage build, like a single-language one, takes the runtime the
@@ -47,7 +48,7 @@ func TestBuildStagesTakeTheRuntimeNamedWithPkg(t *testing.T) {
 	})
 	t.Run("--pkg names the runtime", func(t *testing.T) {
 		d := fdNew(t).on("Image.Build", func(n int, req api.Request) fdReply {
-			rep := fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096})(n, req)
+			rep := fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096, Kernel: lfBuildKernel()})(n, req)
 			rep.drain = true
 			return rep
 		})

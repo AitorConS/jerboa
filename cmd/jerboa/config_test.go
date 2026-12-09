@@ -6,9 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/config"
 )
 
 func TestConfigSetGetRoundTrip(t *testing.T) {
@@ -133,16 +134,16 @@ func TestConfigSetMetricsAddrCreatesTheObservabilityToken(t *testing.T) {
 
 func TestConfigUnsetAndList(t *testing.T) {
 	home := fdIsolate(t)
-	lfWrite(t, lfConfigPath(home), "hypervisor = \"qemu\"\n\n[daemon]\nendpoint = \"tcp://10.0.0.5:7890\"\nlog_format = \"json\"\n")
+	lfWrite(t, lfConfigPath(home), "[daemon]\nendpoint = \"tcp://10.0.0.5:7890\"\nlog_format = \"json\"\ntrace_addr = \"otel:4317\"\n")
 
 	res := fdExec(t, "", "config", "list")
 	require.NoError(t, res.err)
-	assert.Contains(t, res.stdout, "hypervisor = qemu\n")
+	assert.Contains(t, res.stdout, "daemon.log_format = json\n")
 	assert.Contains(t, res.stdout, "daemon.endpoint = tcp://10.0.0.5:7890\n")
 	assert.Contains(t, res.stdout, "daemon.token = (not set)\n")
 	assert.Equal(t, len(configKeys), strings.Count(res.stdout, "\n"))
 
-	for _, key := range []string{"hypervisor", "endpoint"} {
+	for _, key := range []string{"log_format", "endpoint"} {
 		res = fdExec(t, "", "config", "unset", key)
 		require.NoError(t, res.err)
 	}
@@ -152,13 +153,13 @@ func TestConfigUnsetAndList(t *testing.T) {
 
 	cfg, err := config.Load(lfConfigPath(home))
 	require.NoError(t, err)
-	assert.Empty(t, cfg.Hypervisor)
+	assert.Empty(t, cfg.Daemon.LogFormat)
 	assert.Empty(t, cfg.Daemon.Endpoint)
-	assert.Equal(t, "json", cfg.Daemon.LogFormat, "unset removed another key")
+	assert.Equal(t, "otel:4317", cfg.Daemon.TraceAddr, "unset removed another key")
 
-	res = fdExec(t, "", "config", "get", "hypervisor")
+	res = fdExec(t, "", "config", "get", "daemon.log_format")
 	require.NoError(t, res.err)
-	assert.Equal(t, "auto\n", res.stdout)
+	assert.Equal(t, "\n", res.stdout)
 	res = fdExec(t, "", "config", "get", "daemon.endpoint")
 	require.NoError(t, res.err)
 	assert.Equal(t, "\n", res.stdout)
@@ -169,7 +170,7 @@ func TestConfigUnsetAndList(t *testing.T) {
 func TestConfigSetOtherKeysDoNotCreateTheObservabilityToken(t *testing.T) {
 	home := fdIsolate(t)
 	lfWrite(t, lfConfigPath(home), "[daemon]\nmetrics_addr = \"127.0.0.1:9090\"\n")
-	res := fdExec(t, "", "config", "set", "hypervisor", "qemu")
+	res := fdExec(t, "", "config", "set", "daemon.endpoint", "tcp://10.0.0.5:7890")
 	require.NoError(t, res.err)
 	assert.Empty(t, res.stderr)
 	cfg, err := config.Load(lfConfigPath(home))

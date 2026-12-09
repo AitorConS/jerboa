@@ -1,4 +1,4 @@
-// Command jerboa-bench compares Jerboa hypervisor backends and Docker on the
+// Command jerboa-bench compares Jerboa daemons and Docker on the
 // same application binary with repeated, randomized, phase-separated runs.
 //
 // Every runtime boots the same static binary (built once and verified by
@@ -11,8 +11,7 @@
 // Example:
 //
 //	jerboa-bench \
-//	  --runtime qemu=jerboa,host=unix:///tmp/q.sock,network=bench \
-//	  --runtime fc=jerboa,host=unix:///tmp/fc.sock,network=bench,layout=compact \
+//	  --runtime spark=jerboa,host=unix:///tmp/spark.sock,network=bench \
 //	  --runtime docker=docker \
 //	  --runs 30 --warmup 3 --load-duration 10s --out bench.json
 package main

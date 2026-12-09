@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
 )
 
 func TestAutoRemoveWaitsForAttachResult(t *testing.T) {

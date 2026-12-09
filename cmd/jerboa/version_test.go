@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // versionReleases points the release client at a local server that has

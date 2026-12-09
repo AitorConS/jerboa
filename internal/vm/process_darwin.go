@@ -10,11 +10,9 @@ import (
 	"github.com/AitorConS/jerboa/internal/childproc"
 )
 
-func processOwnsVM(pid int, vmID string) bool {
-	data, err := darwinProcessCommand(pid)
-	return err == nil && ((bytes.Contains(data, []byte("qemu-system-aarch64")) && bytes.Contains(data, []byte("unix:"+qmpSocketPath(vmID)+",server,nowait"))) ||
-		nativeFCSupervisorCommand(data, vmID))
-}
+// processOwnsVM reports whether the live process pid is the Spark supervisor
+// of vmID, started with the VM's own API socket.
+func processOwnsVM(pid int, vmID string) bool { return processIsNativeFCSupervisor(pid, vmID) }
 
 func processIsNativeFCSupervisor(pid int, vmID string) bool {
 	data, err := darwinProcessCommand(pid)

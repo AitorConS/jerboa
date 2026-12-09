@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // sysEnv is a daemon's worth of stores in a temporary directory.
@@ -642,7 +642,6 @@ func TestSystemCheck_HealthyDaemonIsAllOK(t *testing.T) {
 	require.NoError(t, err)
 	e.vm("app", running, vm.Config{ImagePath: disk, NetworkName: "appnet", Volumes: []vm.VolumeMount{{DiskPath: vol.DiskPath}}})
 	require.NoError(t, os.WriteFile(filepath.Join(e.root, "tools", "kernel.img"), []byte("k"), 0o600))
-	e.s.SetHypervisor(api.DaemonHypervisor{Name: hypervisorpkg.MicroVM, Reason: "this host can run it", FirecrackerAvailable: true})
 
 	for _, deep := range []bool{false, true} {
 		findings := e.check(deep)
@@ -653,21 +652,9 @@ func TestSystemCheck_HealthyDaemonIsAllOK(t *testing.T) {
 			assert.NotEmpty(t, f.Message)
 			checks = append(checks, f.Check)
 		}
-		assert.Equal(t, []string{"hypervisor", "disk space", "images", "vms", "volumes", "networks", "kernel"}, checks)
+		assert.Equal(t, []string{"disk space", "images", "vms", "volumes", "networks", "kernel"}, checks)
 	}
 	assert.Contains(t, messages(e.check(true), "images"), "verified against their digests")
-}
-
-func TestSystemCheck_Hypervisor(t *testing.T) {
-	e := newSysEnv(t)
-	e.s.SetHypervisor(api.DaemonHypervisor{Name: "qemu", Reason: "chosen in config.toml", FirecrackerAvailable: true})
-	f := worst(e.check(false), "hypervisor")
-	assert.Equal(t, api.SeverityInfo, f.Severity)
-	assert.Contains(t, f.Message, "can run "+hypervisorpkg.Label)
-	assert.Contains(t, f.Hint, "hypervisor auto")
-
-	e.s.SetHypervisor(api.DaemonHypervisor{Name: "qemu", Reason: "no KVM"})
-	assert.Equal(t, api.SeverityOK, worst(e.check(false), "hypervisor").Severity, "QEMU is right where the microVM backend cannot run")
 }
 
 func TestSystemCheck_DiskSpace(t *testing.T) {

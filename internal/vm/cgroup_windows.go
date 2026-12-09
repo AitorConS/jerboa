@@ -7,7 +7,7 @@ import (
 )
 
 // CgroupManager has nothing to manage on Windows: Spark VMs take no host CPU
-// weight or memory limit (validateFCPlatform refuses both).
+// weight or memory limit (validateFCPlatform refuses both before a start).
 type CgroupManager struct{}
 
 func (c *CgroupManager) Remove() error { return nil }

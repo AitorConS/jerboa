@@ -13,9 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
 )
 
 func startHandshakeServer(t *testing.T, token string, timeout ...time.Duration) string {

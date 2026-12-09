@@ -58,15 +58,15 @@ Responsibilities:
 
 Path: `internal/vm/`
 
-Backends:
+Backend: Spark, Jerboa's own VMM, the only one on every platform. It speaks
+the Firecracker API, so its manager is `FirecrackerManager`, and runs on KVM
+(Linux), Hypervisor.framework (macOS) and the Windows Hypervisor Platform. The
+daemon refuses to start on a host where Spark cannot run, saying why. On Linux
+it needs only read and write access to `/dev/kvm`: no root and no network
+capabilities.
 
-- QEMU
-- Firecracker (Linux)
-- Spark (macOS): Jerboa's Hypervisor.framework fork of Firecracker. It shares
-  the Firecracker backend code; users see it as `spark`
-
-QEMU enables KVM automatically when `/dev/kvm` is accessible, and otherwise
-falls back to TCG emulation with a warning. Firecracker requires KVM.
+Spark boots the Rust kernel on every platform and the C kernel on macOS only,
+so Linux and Windows refuse C-kernel images.
 
 Capabilities:
 
@@ -103,19 +103,22 @@ Paths:
 
 Current model:
 
-- managed bridge networks
-- one TAP per VM
-- host-side IPAM
-- internal DNS records
-- port publishing through kernel NAT (nftables) where available, with a userspace proxy for other hosts by default (`jerboad --port-publish`)
+- a userspace Ethernet switch per network inside the daemon, to which each
+  VM connects through Spark's user-mode networking; the same on Linux, macOS
+  and Windows, with no bridge, TAP device, firewall rule or route on the host
+- daemon-side IPAM
+- internal DNS records, answered by the switch
+- port publishing through a userspace forwarder in the daemon, for TCP and UDP
+- outbound traffic limited by Spark's security policy (public addresses only
+  by default, `jerboad --spark-security` replaces it)
 
 Important constraints:
 
-- no SLIRP fallback
-- `-p` (or ports baked into the image) without `--network` puts the VM on the
-  daemon's `default` network, created on first use; a VM that publishes no
-  ports gets no network
-- the userspace proxy forwards UDP per client address: each client gets its own socket to the guest, so replies go back to it; flows end after 90 seconds without a datagram, and at most 1024 are open per VM
+- on Linux, `-p` (or ports baked into the image) without `--network` puts the
+  VM on the daemon's `default` network, created on first use; a VM that
+  publishes no ports gets no network
+- the forwarder handles UDP per client address: each client gets its own flow
+  to the guest, so replies go back to it
 
 ### Desktop Agent
 
@@ -168,9 +171,9 @@ By default the daemon runs natively, on the model of macOS rather than Linux:
   Unix socket in `%USERPROFILE%\.jerboa`; the CLI keeps the rendezvous token
   in `daemon.json` as on macOS;
 - the microVM backend is Spark on the Windows Hypervisor Platform, the same
-  `FirecrackerManager` code path as Spark on macOS (`sparkHost`): an API
-  supervisor per VM, published ports and outbound traffic through Spark's
-  user-mode network, volumes as disk files, no TAP, bridge or nftables;
+  `FirecrackerManager` code path as on Linux and macOS: an API supervisor per
+  VM, published ports and outbound traffic through Spark's user-mode network,
+  volumes as disk files;
 - only the Rust kernel boots there (`cKernelBoots` is false), so C kernel
   images are refused with a rebuild hint and builds default to it;
 - Jerboa networks use the same user switch as macOS; Spark reaches its
@@ -178,7 +181,7 @@ By default the daemon runs natively, on the model of macOS rather than Linux:
   sockets on Windows;
 - the data directory and the socket get an owner-only ACL
   (`api.RestrictToOwner`), since file modes mean nothing there;
-- what is macOS-only (QEMU on HVF, launchd, `ps`/libproc, codesign) stays in
+- what is macOS-only (launchd, `ps`/libproc, codesign) stays in
   `_darwin` files; process identity, stats and termination have `_windows`
   counterparts (command line through `NtQueryInformationProcess`, Toolhelp,
   `TerminateProcess` where Unix sends SIGTERM to a supervisor).
@@ -193,29 +196,28 @@ Path: `internal/config/`
 Supported config schema:
 
 ```toml
-hypervisor = "qemu"
-
 [daemon]
 endpoint = "unix:///var/run/jerboad.sock"
-distro = "jerboa"
 jerboad_path = "/usr/local/bin/jerboad"
 token = "..."
+log_format = "text"
 ```
 
-The `jerboa config` subcommand currently edits only `hypervisor`, but the code reads the full schema.
+`jerboa config` edits the `[daemon]` keys; see the
+[CLI reference]({% link cli-reference.md %}#config-commands).
 
 ## Guest Injection Paths
 
-Environment variables and static network configuration are injected through fw_cfg using:
+Environment variables, mounts and static network configuration reach the guest
+as firmware entries that Spark passes to the kernel:
 
 - `opt/uni/env`
+- `opt/uni/mounts`
 - `opt/uni/network`
 
-With QEMU, `opt/uni/env` is read from a file readable only by the daemon's
-user (mode 0600) in its private runtime directory, so the values given with
-`-e` (often secrets) never appear on QEMU's command line, where any local user
-could read them with `ps`. The file is deleted when the VM exits. The
-Firecracker and Spark backends already kept them in their 0600 VM configuration files.
+The daemon writes each to a file readable only by its own user (mode 0600)
+and hands Spark the path, so the values given with `-e` (often secrets) never
+appear on a command line, where any local user could read them with `ps`.
 
 Recent code and docs use the `opt/uni/*` keys; older `opt/jerboa/*` names are stale.
 
@@ -244,17 +246,20 @@ Windows, inside the WSL distro):
 - network store and address leases
 - volume store (`volumes/`, beside the image store)
 - compose project store (`compose-projects/`, one file per project)
-- snapshot store (macOS with Spark)
+- snapshot store (VMs of the C kernel, on macOS)
 
 VM persistence backends:
 
 - file
 - SQLite
 
-Volumes are raw TFS disk images that the daemon creates (sparse) in its own
+Volumes are raw disk images that the daemon creates (sparse) in its own
 store on `Volume.Create` and labels. They are referenced by name: `VM.Run`
 resolves a volume name to its disk in the store, and never accepts a disk path
-from the client. They are formatted lazily on first attach, or pre-populated up
+from the client. Their file system is the one of the kernel that mounts them: Burrow for the
+Rust kernel (every volume on Linux and Windows), TFS for the C kernel on
+macOS; `jerboa volume convert` turns a TFS volume into a Burrow one. They are
+formatted lazily on first attach, or pre-populated up
 front with `jerboa volume seed`: the client streams a package subtree to the
 daemon, which builds a children-only Nanos manifest and runs `mkfs` to write
 the files into the volume's filesystem. This lets a volume carry initialized
@@ -270,4 +275,4 @@ The repo currently contains:
 - e2e tests in `tests/e2e/`
 - kernel tests under `kernel/test/`
 
-CI also builds release binaries, a WSL distro rootfs artifact, and a nightly `jerboa-bench` run comparing QEMU, Firecracker (standard and compact layouts) and, when available, Docker on the same binary (see [Benchmarks]({% link benchmarks.md %})).
+CI also builds release binaries, a WSL distro rootfs artifact, and a nightly `jerboa-bench` run comparing an unprivileged Spark daemon running the Rust kernel with Docker on the same host (see [Benchmarks]({% link benchmarks.md %})).

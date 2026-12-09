@@ -3,8 +3,9 @@ package main
 import (
 	"fmt"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func newInspectCmd(socketPath *string) *cobra.Command {

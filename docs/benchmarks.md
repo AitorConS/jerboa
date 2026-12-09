@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Benchmarks
-description: "jerboa-bench compares jerboa's hypervisor backends with each other and with Docker, with one binary, shuffled repeated runs and separate phases."
+description: "jerboa-bench compares jerboa daemons with each other and with Docker, with one binary, shuffled repeated runs and separate phases."
 nav_order: 16
 ---
 
@@ -16,8 +16,8 @@ nav_order: 16
 
 ---
 
-`jerboa-bench` compares Jerboa hypervisor backends with each other and with
-Docker. It is built to give numbers you can defend:
+`jerboa-bench` compares Jerboa daemons (two builds, or two kernels) with each
+other and with Docker. It is built to give numbers you can defend:
 
 - **One binary everywhere.** A static test service (`cmd/jerboa-bench/testapp`)
   is built once. The harness packages it as a Jerboa image and as a
@@ -39,24 +39,26 @@ Docker. It is built to give numbers you can defend:
 ```sh
 go build -o dist/jerboa-bench ./cmd/jerboa-bench
 
-# Linux: two daemons with separate state, one network per daemon.
-HOME=/tmp/bq jerboad --host unix:///tmp/bq.sock &
-HOME=/tmp/bf jerboad --host unix:///tmp/bf.sock --hypervisor firecracker &
+# Linux: one daemon as your user (it needs only /dev/kvm), with its own state.
+HOME=/tmp/bq jerboad --host unix:///tmp/bq.sock \
+  --spark-bin "$SPARK_BIN" --jerboa-kernel "$JERBOA_KERNEL" --burrow "$BURROW" &
 HOME=/tmp/bq jerboa --host unix:///tmp/bq.sock network create benchq --subnet 10.231.0.0/24
-HOME=/tmp/bf jerboa --host unix:///tmp/bf.sock network create benchfc --subnet 10.232.0.0/24
 
 dist/jerboa-bench --jerboa dist/jerboa \
-  --runtime qemu=jerboa,host=unix:///tmp/bq.sock,network=benchq,store=/tmp/bq/.jerboa/images \
-  --runtime fc=jerboa,host=unix:///tmp/bf.sock,network=benchfc,store=/tmp/bf/.jerboa/images,layout=compact \
+  --runtime spark=jerboa,host=unix:///tmp/bq.sock,network=benchq,store=/tmp/bq/.jerboa/images \
   --runtime docker=docker \
   --runs 30 --warmup 3 --idle-sample 10s --load-duration 10s --load-direct \
   --out bench.json
 ```
 
 The run writes `bench.json` (metadata, image sizes, summaries and every run),
-`bench.csv` (one row per run) and prints a summary table. The nightly
-`image-benchmarks` job runs the same harness on the KVM runner and uploads
-these files as artifacts.
+`bench.csv` (one row per run) and prints a summary table.
+
+The nightly `image-benchmarks` job runs the same harness on the KVM runner
+through `scripts/nightly-image-bench.sh`: one `jerboad` built from the commit,
+running unprivileged on Spark with the Rust kernel and its own home, socket
+and network, against Docker when the runner has it. It uploads these files as
+artifacts.
 
 ### Runtime options
 
@@ -68,20 +70,20 @@ these files as artifacts.
 | `host` | jerboa | Daemon endpoint |
 | `network` | jerboa | Network to join (required on Linux for port publishing) |
 | `store` | jerboa | The daemon's `--store`, used to measure image sizes (default `~/.jerboa/images`) |
-| `layout` | jerboa | `standard` or `compact` |
+| `layout` | jerboa | `standard` or `compact`, for C-kernel images (macOS) |
 | `kernel` | jerboa | The kernel the test app's image is built for, as `jerboa build --kernel` takes it: `jerboa` for the Rust kernel, which the daemon needs `--jerboa-kernel` for |
 | `bin` | jerboa | A different `jerboa` CLI for this runtime |
 | `image` | both | Use a prebuilt image instead of the test app (sizes and binary verification are skipped) |
-| `args` | both | Extra, space-separated `run` flags, e.g. `args=--disk-io-engine async` or `args=-e POSTGRES_HOST_AUTH_METHOD=trust` |
+| `args` | both | Extra, space-separated `run` flags, e.g. `args=--memory 512M` or `args=-e POSTGRES_HOST_AUTH_METHOD=trust` |
 
 ## What the numbers mean
 
 | Metric | Jerboa | Docker |
 |---|---|---|
-| `create_ms` | `jerboa run` returns (image resolved, boot disk cloned and verified, hypervisor launched) | `docker run -d` returns |
+| `create_ms` | `jerboa run` returns (image resolved, boot disk cloned and verified, Spark launched) | `docker run -d` returns |
 | `ready_ms` | First 2xx from `--ready` (default `http:/ready`) through the published port, measured from the start of `create` | Same |
 | `stop_ms` / `remove_ms` | `jerboa stop` / `jerboa rm` | `docker stop` / `docker rm` |
-| `mem_*_mib` | Resident memory of the hypervisor process (guest RAM it has touched plus VMM overhead) | Container cgroup usage from `docker stats` |
+| `mem_*_mib` | Resident memory of the Spark process (guest RAM it has touched plus VMM overhead) | Container cgroup usage from `docker stats` |
 | Image `logical` | Disk image size | `docker image inspect` size |
 | Image `allocated` | Blocks the disk image occupies on the host | — |
 | Image `gzip` / `zstd` | Compressed disk image | Compressed `docker save` output |
@@ -91,7 +93,7 @@ guest kernel and page cache, while a container's cgroup excludes the shared host
 kernel. Report both definitions together, not as a single "memory" column.
 
 On macOS, Docker Desktop runs containers inside a Linux VM, and Jerboa's native
-backends are a development preview. Publish comparisons from Linux hosts.
+daemon is a development preview. Publish comparisons from Linux hosts.
 
 ## Service workloads
 
@@ -123,12 +125,8 @@ queries, so keep the initialization step (`pgbench -i`) in the command.
 
 ## Profiling storage
 
-- `jerboad --fc-metrics-dir DIR` (Linux Firecracker) writes each VM's device
-  metrics to `DIR/fc-<id>-metrics.json`. They include per-drive read and write
-  bytes and counts, flush counts, and latency aggregates.
-- Compare `--disk-io-engine sync` with `async`, and `--volume-cache writeback`
-  with `unsafe`, as separate runtimes (`args=...`) in one run. They then share
-  the same randomized schedule.
+- Compare settings as separate runtimes (`args=...`) in one run, for instance
+  two `--disk-iops` limits. They then share the same randomized schedule.
 - `jerboa build --size-report` shows which programs, packages, npm modules
   and Python distributions make up an interpreted-language image.
 

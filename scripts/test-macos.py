@@ -39,9 +39,9 @@ def main():
     if os.uname().sysname != 'Darwin' or os.uname().machine != 'arm64':
         raise SystemExit('Requires macOS ARM64 with HVF')
     go = shutil.which('go')
-    qemu = shutil.which('qemu-system-aarch64')
-    if not go or not qemu:
-        raise SystemExit('Put Go and qemu-system-aarch64 on PATH')
+    spark = os.getenv('JERBOA_SPARK_BIN') or shutil.which('spark') or str(BIN/'spark')
+    if not go or not os.access(spark, os.X_OK):
+        raise SystemExit('Put Go and spark on PATH (or set JERBOA_SPARK_BIN)')
     with tempfile.TemporaryDirectory(prefix='jerboa-hvf-', dir='/tmp') as td:
         work = Path(td)
         (work/'home').mkdir()
@@ -57,7 +57,7 @@ def main():
                 raise RuntimeError(f'{args}: {r.stdout}\n{r.stderr}')
             return r.stdout.strip()
         with (work/'daemon.log').open('w') as log:
-            daemon = subprocess.Popen([str(BIN/'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN/'tools'), '--qemu', qemu], env=env, stdout=log, stderr=log)
+            daemon = subprocess.Popen([str(BIN/'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN/'tools'), '--spark-bin', spark], env=env, stdout=log, stderr=log)
             vm = None
             try:
                 for _ in range(100):
@@ -124,10 +124,10 @@ def main():
                 r=subprocess.run([str(BIN/'jerboa'),'dns','resolve','peer','--network','separate'],env=env,text=True,capture_output=True,timeout=10)
                 assert r.returncode,r
                 cli('stop',other);cli('rm',other);cli('network','rm','separate')
-                # Abrupt replacement preserves QEMU; the next daemon restores links,
+                # Abrupt replacement preserves Spark; the next daemon restores links,
                 # forwarding and health checks to those same VM IDs.
                 daemon.kill();daemon.wait(10)
-                daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--qemu',qemu],env=env,stdout=log,stderr=log)
+                daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--spark-bin',spark],env=env,stdout=log,stderr=log)
                 wait_for(lambda:get(f'http://127.0.0.1:{port}/peer?target=peer'),'network recovery')
                 assert info('client')['id']==vm and info('peer')['id']==peer
                 wait_for(lambda:info('peer').get('health')=='healthy','recovered health checks')

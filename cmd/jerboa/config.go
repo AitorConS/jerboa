@@ -8,10 +8,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
-	"github.com/spf13/cobra"
 )
 
 // configKey is one setting of ~/.jerboa/config.toml that `jerboa config`
@@ -34,20 +34,6 @@ type configKey struct {
 // configKeys are the settings `jerboa config` manages. [daemon] distro is
 // left out: nothing reads it, the daemon always runs in the jerboa distro.
 var configKeys = []configKey{
-	{
-		name:  "hypervisor",
-		help:  "VM backend: auto (default: " + hypervisorpkg.Label + " where this host can run it, else QEMU), qemu or " + hypervisorpkg.MicroVM,
-		field: func(c *config.Config) *string { return &c.Hypervisor },
-		parse: func(v string) (string, error) {
-			name, err := hypervisorpkg.Parse(strings.ToLower(v))
-			if err != nil || name == "" {
-				return "", fmt.Errorf("hypervisor must be %s, got %q", hypervisorpkg.Values(), v)
-			}
-			// auto is stored as no choice: the daemon then runs the
-			// microVM backend wherever the host can.
-			return strings.TrimPrefix(hypervisorpkg.Public(name), "auto"), nil
-		},
-	},
 	{
 		name:  "daemon.endpoint",
 		help:  "daemon address the CLI dials: unix:///path/to.sock or tcp://host:port (JERBOA_HOST and --host override it)",
@@ -151,11 +137,9 @@ func lookupConfigKey(name string) (configKey, error) {
 }
 
 // display is how a stored value is shown: secrets masked, and an unset
-// hypervisor as the auto it means.
+// daemon backend as the native one it means.
 func (k configKey) display(v string) string {
 	switch {
-	case k.name == "hypervisor" && v == "":
-		return "auto"
 	case k.name == "daemon.backend" && v == "":
 		return config.BackendNative
 	case k.secret && v != "":

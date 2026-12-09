@@ -89,8 +89,6 @@ func TestRootfsPathUsesDiskDir(t *testing.T) {
 	dir := t.TempDir()
 	fc := NewFirecrackerManager("firecracker", "vmlinux", WithFCDiskDir(dir))
 	require.Equal(t, filepath.Join(dir, "fc-vm1-rootfs.img"), fc.rootfsPath("vm1"))
-	q := NewQEMUManager("qemu", WithDiskDir(dir))
-	require.Equal(t, filepath.Join(dir, "qemu-vm1-boot.img"), q.bootDiskPath("vm1"))
 	require.Equal(t, filepath.Clean(os.TempDir()), filepath.Dir(NewFirecrackerManager("firecracker", "vmlinux").rootfsPath("vm1")))
 }
 

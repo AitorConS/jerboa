@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -44,8 +44,12 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 	if mac == "" || mac != nativeGuestMAC(v.ID) {
 		return snapshotCapture{}, fmt.Errorf("shared network link is not prepared")
 	}
-	if s, err := readNativeFCState(ctx, socket); err != nil || s.State != "Running" {
-		return snapshotCapture{}, fmt.Errorf("guest is not Running (state %q, %v)", s.State, err)
+	s, err := readNativeFCState(ctx, socket)
+	if err != nil {
+		return snapshotCapture{}, fmt.Errorf("guest is not Running: %w", err)
+	}
+	if s.State != "Running" {
+		return snapshotCapture{}, fmt.Errorf("guest is not Running (state %q)", s.State)
 	}
 	mem, err := parseMiB(v.Cfg.Memory)
 	if err != nil {
@@ -56,7 +60,7 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 		mac:      mac,
 		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.bootKernel(cfg)) + 1<<20,
 		capture: func(ctx context.Context, dst string) error {
-			op, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/snapshot/create", map[string]string{"snapshot_path": dst})
+			op, err := nativeFCAccepted(ctx, socket, "/snapshot/create", map[string]string{"snapshot_path": dst})
 			if err != nil {
 				return err
 			}
@@ -70,7 +74,7 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 }
 
 func (m *FirecrackerManager) pauseSnapshotGuest(ctx context.Context, socket string) error {
-	if _, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/actions", map[string]string{"action_type": "Pause"}); err != nil {
+	if _, err := nativeFCAccepted(ctx, socket, "/actions", map[string]string{"action_type": "Pause"}); err != nil {
 		return err
 	}
 	if err := waitNativeFCState(ctx, socket, snapshotStateTimeout, "Paused"); err != nil {
@@ -80,7 +84,7 @@ func (m *FirecrackerManager) pauseSnapshotGuest(ctx context.Context, socket stri
 }
 
 func (m *FirecrackerManager) resumeSnapshotGuest(ctx context.Context, socket string) error {
-	if _, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/actions", map[string]string{"action_type": "Resume"}); err != nil {
+	if _, err := nativeFCAccepted(ctx, socket, "/actions", map[string]string{"action_type": "Resume"}); err != nil {
 		return err
 	}
 	return waitNativeFCState(ctx, socket, snapshotStateTimeout, "Running")
@@ -97,7 +101,7 @@ func (m *FirecrackerManager) settleSnapshotGuest(ctx context.Context, socket str
 		return nil
 	case "Paused":
 	default:
-		// A capture cancelled by our own timeout still settles to Paused.
+		// A capture canceled by our own timeout still settles to Paused.
 		if err := waitNativeFCState(ctx, socket, snapshotCaptureTimeout, "Paused", "Running"); err != nil {
 			return err
 		}
@@ -181,7 +185,7 @@ func (m *FirecrackerManager) configureRestoreSupervisor(ctx context.Context, v *
 }
 
 func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, _ *VM, socket, artifactPath string, _ snapshot.Artifact) error {
-	op, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/snapshot/load", map[string]string{"snapshot_path": artifactPath})
+	op, err := nativeFCAccepted(ctx, socket, "/snapshot/load", map[string]string{"snapshot_path": artifactPath})
 	if err != nil {
 		return err
 	}
@@ -203,7 +207,7 @@ func (m *FirecrackerManager) abandonRestoreHost(v *VM) {
 	// control socket beside it; the API socket belonged to the supervisor
 	// recovery just stopped.
 	_ = os.Remove(m.vmSockPath(v.ID))
-	stream := filepath.Join(qmpRuntimeDir(), "net-"+v.ID+".sock")
+	stream := filepath.Join(runtimeDirPath(), "net-"+v.ID+".sock")
 	_ = os.Remove(stream)
 	_ = os.Remove(network.PeerControlPath(stream))
 }
@@ -244,8 +248,8 @@ func nativeFCFault(path string, code int, data []byte) error {
 	return vmmFault("HVF", path, code, data)
 }
 
-func nativeFCAccepted(ctx context.Context, socket, method, path string, body any) (uint64, error) {
-	code, data, err := nativeFCDo(ctx, socket, method, path, body)
+func nativeFCAccepted(ctx context.Context, socket, path string, body any) (uint64, error) {
+	code, data, err := nativeFCDo(ctx, socket, http.MethodPut, path, body)
 	if err != nil {
 		return 0, fmt.Errorf("HVF %s: %w", path, err)
 	}
@@ -289,7 +293,10 @@ func waitNativeFCState(ctx context.Context, socket string, timeout time.Duration
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for %s (last %q, %v): %w", strings.Join(want, "/"), last.State, lastErr, ctx.Err())
+			if lastErr != nil {
+				return fmt.Errorf("waiting for %s (last error: %w): %w", strings.Join(want, "/"), lastErr, ctx.Err())
+			}
+			return fmt.Errorf("waiting for %s (last %q): %w", strings.Join(want, "/"), last.State, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -312,7 +319,7 @@ func waitNativeFCOperation(ctx context.Context, socket string, id uint64, timeou
 				switch op.Status {
 				case "succeeded":
 					return nil
-				case "failed", "cancelled":
+				case "failed", "cancelled": //nolint:misspell // Spark's operation status, spelled as the API sends it
 					var f struct {
 						Message string `json:"fault_message"`
 					}
@@ -334,7 +341,7 @@ func waitNativeFCOperation(ctx context.Context, socket string, id uint64, timeou
 func stopNativeGuest(socket string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/actions", map[string]string{"action_type": "ForceStop"}); err != nil {
+	if _, err := nativeFCAccepted(ctx, socket, "/actions", map[string]string{"action_type": "ForceStop"}); err != nil {
 		return
 	}
 	_ = waitNativeFCState(ctx, socket, 10*time.Second, "Exited", "NotStarted", "Failed")

@@ -15,13 +15,8 @@ import (
 
 // Config holds global jerboa configuration stored at ~/.jerboa/config.toml.
 type Config struct {
-	// Hypervisor is "qemu" or the microVM backend ("spark" on macOS,
-	// "firecracker" on Linux; see hypervisor.Parse). Empty leaves the choice to the
-	// daemon, which runs Firecracker wherever the host can (see
-	// internal/hypervisor).
-	Hypervisor string `toml:"hypervisor,omitempty"`
-	// Daemon is omitted when empty so writing an unrelated key (e.g.
-	// `config set hypervisor`) does not materialize a [daemon] table full of
+	// Daemon is omitted when empty so writing an unrelated key does not
+	// materialize a [daemon] table full of
 	// empty endpoint/token/distro strings — which read as "explicitly set to
 	// blank" and risked shadowing the real rendezvous in ~/.jerboa/daemon.json
 	//.
@@ -192,10 +187,6 @@ func Load(path string) (*Config, error) {
 	}
 	if err := toml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", path, err)
-	}
-	// "auto" may be written by hand: it is the same as leaving it out.
-	if strings.EqualFold(cfg.Hypervisor, "auto") {
-		cfg.Hypervisor = ""
 	}
 	return cfg, nil
 }

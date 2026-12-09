@@ -9,9 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/builder"
 	pkg "github.com/AitorConS/jerboa/internal/package"
-	"github.com/stretchr/testify/require"
 )
 
 func writeTestFile(t *testing.T, dir, rel string, n int) string {

@@ -78,7 +78,7 @@ def main():
 
         def start_daemon():
             return subprocess.Popen([str(BIN / "jerboad"), "--host", env["JERBOA_HOST"], "--tools-dir", str(BIN / "tools"),
-                                     "--hypervisor", "spark", "--spark-bin", str(FC)], env=env, stdout=log, stderr=log)
+                                     "--spark-bin", str(FC)], env=env, stdout=log, stderr=log)
 
         def host_tree(vm):
             actual_id = inspect(vm)["id"]

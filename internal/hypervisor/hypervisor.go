@@ -1,74 +1,51 @@
-// Package hypervisor picks the hypervisor a daemon runs when none was chosen.
+// Package hypervisor says whether this host can run Spark, the one hypervisor
+// Jerboa runs VMs on (KVM on Linux, the Hypervisor framework on macOS, the
+// Windows Hypervisor Platform on Windows), and where its executable is.
 package hypervisor
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 )
 
-const (
-	QEMU        = "qemu"
-	Firecracker = "firecracker"
-	// Auto is the configured value that leaves the choice to the daemon. It
-	// is also what an unset hypervisor means.
-	Auto = "auto"
-)
+// Name is the hypervisor's name in commands, logs and the daemon API.
+const Name = "spark"
 
-// Choice is the hypervisor to run and why.
-type Choice struct {
-	Name string
-	// FCBin is the microVM executable found, when Name is Firecracker.
-	FCBin string
-	// Reason says what decided it, for the daemon's log and for errors.
-	Reason string
+// Label is its name in sentences.
+const Label = "Spark"
+
+// DefaultBin is the Spark executable looked up when none is named.
+const DefaultBin = "spark"
+
+// HostProblem is why this host cannot run Spark, or "" when it can: what
+// `jerboa doctor` reports and the daemon refuses to start with.
+func HostProblem() string { return unsupported() }
+
+// Find returns the Spark executable: bin when it is a path, else bin on the
+// PATH, else bin beside the daemon in binDir (where a bundle keeps it).
+func Find(bin, binDir string) (string, error) {
+	return find(bin, binDir, exec.LookPath, isExecutable)
 }
 
-// Default picks the microVM backend (Firecracker on Linux, Spark on macOS
-// and Windows)
-// whenever this host can run it, and QEMU otherwise. fcBin is the microVM
-// executable to look for, by name or path;
-// binDir, when not empty, is also searched (the directory of the daemon in a
-// bundle).
-func Default(fcBin, binDir string) Choice {
-	return choose(fcBin, binDir, hostProbe())
+func find(bin, binDir string, lookPath func(string) (string, error), executable func(string) bool) (string, error) {
+	if path, err := lookPath(bin); err == nil {
+		return path, nil
+	}
+	if binDir != "" {
+		if beside := filepath.Join(binDir, exeName(filepath.Base(bin))); executable(beside) {
+			return beside, nil
+		}
+	}
+	return "", fmt.Errorf("no %s executable was found on the PATH or beside jerboad; install Spark or pass --spark-bin", bin)
 }
 
-// probe is what the choice depends on, so tests can state a host.
-type probe struct {
-	// unsupported is why this host cannot run the microVM backend at all, or "".
-	unsupported  string
-	lookPath     func(string) (string, error)
-	isExecutable func(string) bool
-}
-
-func choose(fcBin, binDir string, p probe) Choice {
-	if p.unsupported != "" {
-		return Choice{Name: QEMU, Reason: p.unsupported}
-	}
-	bin := ""
-	if path, err := p.lookPath(fcBin); err == nil {
-		bin = path
-	} else if beside := filepath.Join(binDir, exeName(filepath.Base(fcBin))); binDir != "" && p.isExecutable(beside) {
-		bin = beside
-	}
-	if bin == "" {
-		return Choice{Name: QEMU, Reason: "no " + fcBin + " binary was found"}
-	}
-	return Choice{Name: Firecracker, FCBin: bin, Reason: "this host can run " + Label}
-}
-
-func hostProbe() probe {
-	return probe{
-		unsupported: unsupported(),
-		lookPath:    exec.LookPath,
-		isExecutable: func(path string) bool {
-			info, err := os.Stat(path)
-			// Windows keeps no execute bit: an .exe is executable.
-			return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0)
-		},
-	}
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	// Windows keeps no execute bit: an .exe is executable.
+	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0)
 }
 
 // exeName is the file name of executable name on this host: name.exe on
@@ -79,11 +56,3 @@ func exeName(name string) string {
 	}
 	return name
 }
-
-// SparkHost reports whether this host's microVM backend is Spark: macOS on
-// the Hypervisor framework and Windows on the Windows Hypervisor Platform.
-const SparkHost = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-
-// HostProblem is why this host cannot run its microVM backend, or "" when it
-// can: what `jerboa doctor` reports and the daemon logs.
-func HostProblem() string { return unsupported() }

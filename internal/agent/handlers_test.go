@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // startNullRPCStub speaks just enough of the daemon JSON-RPC protocol to make

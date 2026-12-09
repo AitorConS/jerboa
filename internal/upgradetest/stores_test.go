@@ -382,7 +382,6 @@ func TestCredentialsAndSettingsSurvive(t *testing.T) {
 		cfg, err := config.Load(config.DefaultPath())
 		require.NoError(t, err)
 		want := f.Expected.Config
-		assert.Equal(t, want.Hypervisor, cfg.Hypervisor)
 		assert.Equal(t, want.Endpoint, cfg.Daemon.Endpoint)
 		assert.Equal(t, want.Token, cfg.Daemon.Token)
 		if want.Endpoint != "" {
@@ -390,11 +389,11 @@ func TestCredentialsAndSettingsSurvive(t *testing.T) {
 			assert.Equal(t, want.Token, config.ResolveToken())
 		}
 		// A setting changed after the upgrade does not drop the others.
-		cfg.Hypervisor = ""
+		cfg.Daemon.LogFormat = "json"
 		require.NoError(t, config.Save(config.DefaultPath(), cfg))
 		cfg, err = config.Load(config.DefaultPath())
 		require.NoError(t, err)
-		assert.Empty(t, cfg.Hypervisor)
+		assert.Equal(t, "json", cfg.Daemon.LogFormat)
 		assert.Equal(t, want.Endpoint, cfg.Daemon.Endpoint)
 		assert.Equal(t, want.Token, cfg.Daemon.Token)
 	})

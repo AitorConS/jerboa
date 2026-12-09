@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
-	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 // startAuthServer starts an in-process daemon requiring token (empty disables
@@ -21,7 +22,7 @@ import (
 func startAuthServer(t *testing.T, token string) string {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")

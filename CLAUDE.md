@@ -12,8 +12,7 @@ make build              # CLI and daemon
 make test               # unit tests, -race, every package outside kernel/
 make lint               # golangci-lint (.golangci.yml)
 make tidy-check         # go.mod and go.sum are tidy
-make test-integration   # needs Linux and /dev/kvm
-make e2e                # needs Linux and /dev/kvm
+make e2e                # needs Spark and a hypervisor (/dev/kvm on Linux)
 make test-kernel        # kernel host tests
 python3 -m unittest discover -s scripts/release -p 'test_*.py'   # release protocol
 python3 scripts/release/changelog.py check
@@ -29,7 +28,7 @@ A single fuzz target: `go test ./internal/<pkg> -run '^$' -fuzz '^FuzzName$' -fu
 - `internal/package`, `internal/ociblob`, `internal/ociregistry`, `internal/registry`, `internal/image`: everything that reads bytes someone else produced.
 - `internal/signing`, `internal/release`, `scripts/release/`, `.github/workflows/release.yml`, `promote.yml`: the release protocol.
 - `internal/hypervisor`, `internal/vm`, `internal/snapshot`, `internal/volume`: VM lifecycle and its state on disk.
-- `tests/`: integration, e2e, upgrade and registry suites. `docs/`: the public site.
+- `tests/`: integration, e2e and registry suites. `docs/`: the public site.
 
 ## Code review
 
@@ -76,7 +75,8 @@ Jerboa must survive a crash, a full disk and a killed daemon at any instant.
 
 - State files are written with `internal/durable`, never with a hand-made rename: `WriteFile` for state, `WriteFileNoSync` for a cache that can be rebuilt. `os.WriteFile` is for files nobody reads back after a crash.
 - After any interruption the state on disk is the old one or the new one, never a mix, and the daemon recovers on start without the user repairing anything. Temporary and staging files are cleaned up on recovery.
-- A format that is written to disk is read back by the next version and by the previous one: the upgrade and downgrade path is part of the change (`tests/upgrade`).
+- A format that is written to disk is read back by the next version and by the previous one: the upgrade and downgrade path is part of the change (`internal/upgradetest`).
+  Releases before 0.1.0 (the C kernel on QEMU and Firecracker) are not an upgrade source: the project restarted at 0.1.0 without backward compatibility, so there is no installer-level upgrade test.
 - Cleanup runs on every exit path, including the error ones. A resource acquired before a failure (process, tap device, lock, mount, temp directory) is released.
 
 ### 4. Design: clean and able to grow

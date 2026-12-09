@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package network
 
@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/containers/gvisor-tap-vsock/pkg/tap"
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -25,6 +24,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/icmp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+
+	"github.com/AitorConS/jerboa/internal/netconst"
 )
 
 type NativeNetwork struct {
@@ -54,7 +55,7 @@ func egressPermitted(subnet *net.IPNet, gateway string, allow func(string, strin
 	return func(id stack.TransportEndpointID, udp bool) bool {
 		if allow == nil {
 			ip := net.IP(id.LocalAddress.AsSlice())
-			return !linkLocalEgress.Contains(ip) && !(udp && ip.Equal(net.IPv4bcast))
+			return !linkLocalEgress.Contains(ip) && (!udp || !ip.Equal(net.IPv4bcast))
 		}
 		address := id.LocalAddress.String()
 		if address == gateway {
@@ -76,7 +77,7 @@ func NewNativeNetworkWithPolicy(cidr, gateway string, answer func([]byte, string
 	}
 	ep, err := tap.NewLinkEndpoint(false, netconst.NativeMTU, gatewayMAC.String(), gateway, []string{netconst.DNSAnycastIP, "10.0.2.3"})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create native link endpoint: %w", err)
 	}
 	sw := tap.NewSwitch(false)
 	ep.Connect(sw)
@@ -153,11 +154,11 @@ func NewNativeNetworkWithPolicy(cidr, gateway string, answer func([]byte, string
 func (n *NativeNetwork) DialContext(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse guest address %q: %w", addr, err)
 	}
 	p, err := net.LookupPort("tcp", port)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse guest port %q: %w", port, err)
 	}
 	ip := net.ParseIP(host).To4()
 	if ip == nil {
@@ -165,7 +166,7 @@ func (n *NativeNetwork) DialContext(ctx context.Context, _, addr string) (net.Co
 	}
 	c, err := gonet.DialContextTCP(ctx, n.stack, tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4Slice(ip), Port: uint16(p)}, ipv4.ProtocolNumber)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("dial guest %s: %w", addr, err)
 	}
 	return c, nil
 }
@@ -236,22 +237,22 @@ type countedConn struct {
 func (c *countedConn) Read(b []byte) (int, error) {
 	n, e := c.Conn.Read(b)
 	c.link.tx.Add(c.readFrames.count(b[:n]))
-	return n, e
+	return n, e //nolint:wrapcheck // passthrough of net.Conn: io.EOF must stay unwrapped
 }
 func (c *countedConn) Write(b []byte) (int, error) {
 	n, e := c.Conn.Write(b)
 	c.link.rx.Add(c.writeFrames.count(b[:n]))
-	return n, e
+	return n, e //nolint:wrapcheck // passthrough of net.Conn, like Read
 }
 func (n *NativeNetwork) Listen(path string) (*NativeLink, error) { return n.ListenVM(path, "", "") }
 func (n *NativeNetwork) ListenVM(path, ip, mac string) (*NativeLink, error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listen on VM network socket %s: %w", path, err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		ln.Close()
-		return nil, err
+		return nil, fmt.Errorf("restrict VM network socket %s: %w", path, err)
 	}
 	l := &NativeLink{listener: ln}
 	n.egress.activateSource(ip)
@@ -325,17 +326,19 @@ func (n *NativeNetwork) listenPeers(l *NativeLink, path, ip, mac string) error {
 	hw, err := net.ParseMAC(mac)
 	addr := net.ParseIP(ip).To4()
 	if n.peers == nil || err != nil || len(hw) != 6 || addr == nil {
-		return nil
+		// Peering is optional: a VM without a usable MAC or IP gets no
+		// direct links and still reaches its peers through the switch.
+		return nil //nolint:nilerr // an unparsable MAC disables peering, it is not a failure
 	}
 	control := PeerControlPath(path)
 	_ = os.Remove(control)
 	ln, err := net.Listen("unix", control)
 	if err != nil {
-		return err
+		return fmt.Errorf("listen on peer control socket %s: %w", control, err)
 	}
 	if err := os.Chmod(control, 0o600); err != nil {
 		ln.Close()
-		return err
+		return fmt.Errorf("restrict peer control socket %s: %w", control, err)
 	}
 	m := n.peers.register(hw, addr)
 	l.member = m

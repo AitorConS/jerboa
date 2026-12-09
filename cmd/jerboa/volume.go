@@ -8,11 +8,12 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/spf13/cobra"
 )
 
 func newVolumeCmd(endpoint *string, storePath *string, outputFmt *string, verbose *bool) *cobra.Command {

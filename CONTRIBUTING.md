@@ -34,7 +34,6 @@ make lint
 Additional suites:
 
 ```bash
-make test-integration
 make e2e
 make kernel
 make test-kernel

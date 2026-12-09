@@ -28,7 +28,6 @@ type Config struct {
 	Distro      string
 	User        string
 	Sudo        bool
-	Hypervisor  string
 	JerboadPath string
 }
 
@@ -296,7 +295,6 @@ func (s *Server) wslConfig(token string) wslboot.Config {
 		User:           s.cfg.User,
 		Token:          token,
 		JerboadPath:    s.cfg.JerboadPath,
-		Hypervisor:     s.cfg.Hypervisor,
 		Sudo:           s.cfg.Sudo,
 		// Cold WSL2 boots regularly exceed the 20s wslboot default; the
 		// desktop app shows progress, so waiting longer beats a false failure.

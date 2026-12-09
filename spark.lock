@@ -1,0 +1,14 @@
+# The Spark VMM this version of Jerboa runs, from the releases of
+# JerboaVM/Spark. Every archive is pinned by its SHA-256 (the release's
+# SHA256SUMS); scripts/spark.sh refuses any other bytes and, with gh and a
+# token, checks the build provenance of the release workflow at the tag.
+# To move to a new release, copy its SHA256SUMS after checking the
+# attestation, and run the CI.
+repo=JerboaVM/Spark
+version=0.1.0
+commit=bf4fecf15e4b3fbdc21e53ff7e91222310116472
+asset spark-aarch64-apple-darwin.tar.gz e970514c9045d44b783cc5e3cef29a8e82adadba600e10878ec61599218b2d0f
+asset spark-aarch64-pc-windows-msvc.tar.gz 518a304445764de810093084e597715da12bc9df4ad5a6e0ac2391208a72be00
+asset spark-aarch64-unknown-linux-musl.tar.gz 7be57f388d66b6348aba68451815b42146784685033c4af53463c0e180cba6ee
+asset spark-x86_64-pc-windows-msvc.tar.gz a1d9b45fe00f70a2dac2a98c0caf94fe400a9eb43c49a66ee9ae3718b128fb34
+asset spark-x86_64-unknown-linux-musl.tar.gz 988b6d62fef1ce47ba1b2bea43cb2f7f090aa3d974b57a8892f81b68a0e1c104

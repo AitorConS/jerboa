@@ -401,7 +401,7 @@ def main():
     daemon = subprocess.Popen(
         [str(arg) for arg in (
             BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--tools-dir", BIN / "tools",
-            "--hypervisor", "spark", "--spark-bin", FC,
+            "--spark-bin", FC,
         )],
         env=ENV, stdout=daemon_log, stderr=daemon_log,
     )

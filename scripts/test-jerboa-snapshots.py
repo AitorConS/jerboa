@@ -140,7 +140,7 @@ def main():
     log_path = work / 'daemon.log'
     log = log_path.open('a')
     base_args = [str(bindir / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(tools),
-                 '--hypervisor', 'spark', '--spark-bin', str(spark), '--snapshot-max-count', '4']
+                 '--spark-bin', str(spark), '--snapshot-max-count', '4']
     state = {'daemon': None}
 
     def cli(*argv, ok=True, timeout=240):

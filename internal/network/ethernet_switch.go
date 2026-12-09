@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package network
 
@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -173,24 +174,32 @@ func (e *ethernetConn) Close() error {
 	var err error
 	e.once.Do(func() {
 		close(e.done)
-		err = e.Conn.Close()
+		if cerr := e.Conn.Close(); cerr != nil {
+			err = fmt.Errorf("close Ethernet link: %w", cerr)
+		}
 		if e.closed != nil {
 			e.closed()
 		}
 	})
 	return err
 }
+
+// Read returns the errors of the underlying conn unwrapped: it implements
+// net.Conn, whose callers compare io.EOF by identity.
+//
+//nolint:wrapcheck // io.Reader semantics require io.EOF unwrapped.
 func (e *ethernetConn) Read(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
 	}
 	for len(e.pending) == 0 {
 		// Idle links may stay open indefinitely; incomplete frames have a deadline.
-		e.Conn.SetReadDeadline(time.Time{})
+		// A failed deadline surfaces as an error from the read that follows.
+		_ = e.SetReadDeadline(time.Time{})
 		if _, err := io.ReadFull(e.reader, e.frame[:1]); err != nil {
 			return 0, err
 		}
-		e.Conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_ = e.SetReadDeadline(time.Now().Add(5 * time.Second))
 		if _, err := io.ReadFull(e.reader, e.frame[1:4]); err != nil {
 			return 0, err
 		}
@@ -294,7 +303,7 @@ func (e *ethernetConn) Write(b []byte) (int, error) {
 	expired := func() (int, error) {
 		if e.sent.Load() == began {
 			_ = e.Close()
-			return 0, fmt.Errorf("Ethernet link write queue stalled")
+			return 0, errors.New("write queue of the Ethernet link stalled")
 		}
 		return len(b), nil // dropped
 	}
@@ -362,7 +371,8 @@ func (e *ethernetConn) writer() {
 			return
 		case b := <-e.writes:
 			size := int64(len(b))
-			e.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			// A failed deadline surfaces as an error from the write that follows.
+			_ = e.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			for len(b) > 0 {
 				n, err := e.Conn.Write(b)
 				if err != nil || n == 0 {

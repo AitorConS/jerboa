@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
-	"github.com/AitorConS/jerboa/internal/snapshot"
-	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/snapshot"
+	"github.com/AitorConS/jerboa/internal/vm"
 )
 
 // These tests start the daemon over state that is damaged or unusable: a
@@ -27,16 +27,34 @@ import (
 
 // daemon is one jerboad instance over a private home directory.
 type daemon struct {
-	t          *testing.T
-	home       string
-	endpoint   string
-	token      string
-	vmStore    string
-	hypervisor string
-	fcBin      string
-	store      string
-	tools      string
-	disks      string
+	t            *testing.T
+	home         string
+	endpoint     string
+	token        string
+	vmStore      string
+	sparkBin     string
+	jerboaKernel string
+	store        string
+	tools        string
+	disks        string
+}
+
+// fakeSparkHost makes this host one that runs Spark, for a daemon that runs
+// no VM: the host check passes, and the Spark executable and the Rust kernel
+// are files that exist but are never run.
+func fakeSparkHost(t *testing.T) (sparkBin, jerboaKernel string) {
+	t.Helper()
+	prev := sparkHostProblem
+	sparkHostProblem = func() string { return "" }
+	t.Cleanup(func() { sparkHostProblem = prev })
+	dir := t.TempDir()
+	sparkBin = filepath.Join(dir, "spark")
+	require.NoError(t, os.WriteFile(sparkBin, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	if runtime.GOOS != "darwin" {
+		jerboaKernel = filepath.Join(dir, "jkernel")
+		require.NoError(t, os.WriteFile(jerboaKernel, []byte("not run"), 0o600))
+	}
+	return sparkBin, jerboaKernel
 }
 
 // newDaemon prepares a private home and a short socket path (Unix socket
@@ -50,24 +68,23 @@ func newDaemon(t *testing.T) *daemon {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".jerboa"), 0o700))
+	sparkBin, jerboaKernel := fakeSparkHost(t)
 	return &daemon{
-		t:          t,
-		home:       home,
-		endpoint:   "unix://" + filepath.Join(sockDir, "d.sock"),
-		vmStore:    "file",
-		hypervisor: "qemu",
-		// Never on PATH, so a daemon left to choose settles on QEMU and
-		// does not go looking for a Firecracker kernel.
-		fcBin: "firecracker-that-does-not-exist",
-		store: filepath.Join(home, ".jerboa", "images"),
-		tools: filepath.Join(home, ".jerboa", "tools"),
-		disks: filepath.Join(home, ".jerboa", "vm-disks"),
+		t:            t,
+		home:         home,
+		endpoint:     "unix://" + filepath.Join(sockDir, "d.sock"),
+		vmStore:      "file",
+		sparkBin:     sparkBin,
+		jerboaKernel: jerboaKernel,
+		store:        filepath.Join(home, ".jerboa", "images"),
+		tools:        filepath.Join(home, ".jerboa", "tools"),
+		disks:        filepath.Join(home, ".jerboa", "vm-disks"),
 	}
 }
 
 func (d *daemon) serve(ctx context.Context) error {
-	return serve(ctx, d.endpoint, d.token, "", "qemu-that-does-not-exist", d.store, d.vmStore,
-		"", "", "text", "", d.hypervisor, d.fcBin, "", d.tools, d.disks)
+	return serve(ctx, d.endpoint, d.token, "", d.store, d.vmStore,
+		"", "", "text", "", d.sparkBin, "", d.jerboaKernel, d.tools, d.disks)
 }
 
 // fails runs a startup that must not get as far as serving and returns its error.
@@ -135,34 +152,42 @@ func TestFaults_ServeRejectsUnknownBackends(t *testing.T) {
 	require.ErrorContains(t, err, `unknown vm-store backend "etcd"`)
 	assert.Contains(t, err.Error(), "file or sqlite")
 	assert.NoFileExists(t, socketPath(d.endpoint), "nothing may be listening after a failed start")
+}
+
+// A host that cannot run Spark, a Spark that is not there, and outside macOS
+// a missing Rust kernel each stop startup with what is missing, before
+// anything listens.
+func TestFaults_ServeWithoutWhatSparkNeeds(t *testing.T) {
+	d := newDaemon(t)
+	sparkHostProblem = func() string { return "KVM is not available (/dev/kvm: no such file or directory)" }
+	err := d.fails()
+	require.ErrorContains(t, err, "Spark cannot run VMs on this host")
+	assert.Contains(t, err.Error(), "/dev/kvm")
+	assert.NoFileExists(t, socketPath(d.endpoint))
 
 	d = newDaemon(t)
-	d.hypervisor = "xen"
+	d.sparkBin = filepath.Join(t.TempDir(), "spark")
+	require.ErrorContains(t, d.fails(), "no "+d.sparkBin+" executable")
+	assert.NoFileExists(t, socketPath(d.endpoint))
+
+	if runtime.GOOS == "darwin" {
+		return
+	}
+	d = newDaemon(t)
+	d.jerboaKernel = ""
 	err = d.fails()
-	require.ErrorContains(t, err, `unknown hypervisor "xen"`)
-	assert.Contains(t, err.Error(), hypervisorpkg.Values())
+	require.ErrorContains(t, err, "boots the jerboa kernel only")
+	assert.Contains(t, err.Error(), "--jerboa-kernel")
 	assert.NoFileExists(t, socketPath(d.endpoint))
 }
 
-func TestFaults_ServeWithHypervisorFromDamagedConfig(t *testing.T) {
-	ctx := context.Background()
-
-	// A config that does not parse must not keep the daemon down: it chooses
-	// the hypervisor from the host, as if nothing had been configured.
+// A config that does not parse does not keep the daemon down: the daemon
+// needs nothing from it to start.
+func TestFaults_ServeWithDamagedConfig(t *testing.T) {
 	d := newDaemon(t)
-	d.hypervisor = ""
-	require.NoError(t, os.WriteFile(d.path("config.toml"), []byte("[daemon\nhypervisor = "), 0o600))
-	info, err := d.start().DaemonInfo(ctx)
+	require.NoError(t, os.WriteFile(d.path("config.toml"), []byte("[daemon\nendpoint = "), 0o600))
+	_, err := d.start().DaemonInfo(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, "qemu", info.Hypervisor.Name)
-	assert.NotEmpty(t, info.Hypervisor.Reason)
-
-	// One that parses but names a hypervisor that does not exist is an
-	// operator's mistake, and is reported rather than silently replaced.
-	d = newDaemon(t)
-	d.hypervisor = ""
-	require.NoError(t, os.WriteFile(d.path("config.toml"), []byte("hypervisor = \"hyperv\"\n"), 0o600))
-	require.ErrorContains(t, d.fails(), `unknown hypervisor "hyperv"`)
 }
 
 func TestFaults_ServeWithUnusableVMStore(t *testing.T) {
@@ -424,21 +449,6 @@ func TestFaults_ServeStopsWhileClientsAreConnected(t *testing.T) {
 	}
 	_, err := api.Dial(d.endpoint)
 	require.Error(t, err, "a stopped daemon must not accept new clients")
-}
-
-func TestFaults_FirecrackerWithoutAKernel(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("on Linux a missing kernel is downloaded")
-	}
-	// Asked for by name, Spark without its kernel is an error that says
-	// what is missing and how to provide it.
-	d := newDaemon(t)
-	d.hypervisor = hypervisorpkg.Spark
-	err := d.fails()
-	require.ErrorContains(t, err, "kernel")
-	assert.Contains(t, err.Error(), "--spark-kernel")
-	assert.Contains(t, err.Error(), filepath.Join(d.tools, "kernel.img"))
-	assert.NoFileExists(t, socketPath(d.endpoint))
 }
 
 func TestFaults_NewVMStore(t *testing.T) {

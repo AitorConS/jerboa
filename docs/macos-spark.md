@@ -1,21 +1,18 @@
 ---
 layout: default
 title: Spark on macOS
-description: "Run jerboa on Spark, the native Hypervisor.framework microVM backend for macOS (a Firecracker fork)."
+description: "Run jerboa on Spark, Jerboa's own Firecracker-compatible VMM, on Hypervisor.framework on macOS."
 parent: macOS Apple Silicon
 nav_order: 10
 ---
 
 # Spark on macOS
 
-Spark is Jerboa's microVM backend for macOS: a fork of Firecracker that runs on
-Apple's Hypervisor.framework instead of KVM. It is built from the sibling
-`../Spark` checkout. Spark requires macOS 26 and Apple Silicon; this
-integration was exercised on the local M5 host. The default engine, `auto`, is Spark wherever the `spark` executable is found beside the daemon, on `PATH` or at `JERBOA_SPARK_BIN`, and QEMU otherwise.
-
-Earlier releases called this backend `firecracker` on macOS. That value, the
-`--fc-*` daemon flags and the `JERBOA_FIRECRACKER_*` variables are still
-accepted.
+Spark is Jerboa's own VMM and the only hypervisor on every platform. It speaks
+the Firecracker API and runs on Apple's Hypervisor.framework on macOS (KVM on
+Linux, the Windows Hypervisor Platform on Windows). It is built from the
+sibling `../Spark` checkout. Spark requires macOS 26 and Apple Silicon; this
+integration was exercised on the local M5 host. The daemon runs the `spark` executable found at `JERBOA_SPARK_BIN`, beside the daemon, or on `PATH`.
 
 ## Install a published native release
 
@@ -33,8 +30,8 @@ and CLI wrappers. Homebrew supplies `jq` and `minisign` if they are missing.
 The installer detects macOS/ARM64, verifies the signed release manifest and
 package SHA-256, checks the Developer ID signature and Gatekeeper assessment,
 then installs the complete package at `/usr/local/libexec/jerboa`. Wrappers in
-`/usr/local/bin` preserve relative library and tool lookup. It selects
-Spark in the user's config and starts the user's launchd daemon.
+`/usr/local/bin` preserve relative library and tool lookup. It starts the
+user's launchd daemon.
 Stop running VMs before upgrading; the installer stops the managed daemon.
 
 This route requires a published release whose signed manifest contains the
@@ -52,14 +49,11 @@ tools already exist, rebuilding only the CLI and daemon is sufficient:
 ```sh
 go build -o dist/macos-arm64/ ./cmd/jerboa ./cmd/jerboad
 export JERBOA_SPARK_BIN="$PWD/../Spark/build/macos-arm64/spark"
-./dist/macos-arm64/jerboa config set hypervisor spark
 ./dist/macos-arm64/jerboa daemon start
 ./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --name hello
 ./dist/macos-arm64/jerboa run hello:latest --attach
 ```
 
-Stop existing VMs and the managed daemon before changing backends. To select
-Spark for a single managed launch, use `daemon start --hypervisor spark`.
 The launcher resolves `JERBOA_SPARK_BIN`, then a `spark` executable
 beside `jerboad`, then PATH or `/opt/homebrew/bin`. It records the absolute path
 in the launchd service. Keep Spark and its native dependencies in place.
@@ -68,24 +62,23 @@ Foreground operation permits explicit kernel and policy selection:
 
 ```sh
 ./dist/macos-arm64/jerboad \
-  --hypervisor spark \
   --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
   --tools-dir "$PWD/dist/macos-arm64/tools"
 ```
 
-On macOS the default kernel is `tools/kernel.img`, an ARM64 ELF. `--spark-kernel`
-overrides it. Jerboa does not download the Linux/x86 kernel used on Linux for this
-backend. The executable retains Spark's own code-signing and entitlement
+On macOS the C kernel is `tools/kernel.img`, an ARM64 ELF; `--spark-kernel`
+overrides it. macOS is the only platform where Spark boots the C kernel: Linux
+and Windows boot only the Rust kernel. The executable retains Spark's own code-signing and entitlement
 requirements; Jerboa does not rebuild or re-sign it.
 
 ## The Rust kernel (preview)
 
 Jerboa's new kernel, written in Rust, boots on Spark. An image is built for it
-with `--kernel jerboa`, and the daemon needs the kernel and the `burrow` tool:
+with `--kernel jerboa` (the default on Linux and Windows, where it is the only
+kernel), and the daemon needs the kernel and the `burrow` tool:
 
 ```sh
 ./dist/macos-arm64/jerboad \
-  --hypervisor spark \
   --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
   --tools-dir "$PWD/dist/macos-arm64/tools" \
   --jerboa-kernel /path/to/jkernel.boot \
@@ -132,23 +125,8 @@ conversion is not in it). A converted volume is not mounted by images of
 the C kernel. An empty volume mounted `:ro` is refused, as it is for the C
 kernel.
 
-QEMU boots these images too (`jerboad --hypervisor qemu --jerboa-kernel
-PATH`, on macOS and on Linux): the daemon answers the kernel's control
-channel itself, with the same environment, network, volumes, stop and exit
-status as on Spark. On an ARM64 Linux host it uses `qemu-system-aarch64`
-(from the same directory as the default `qemu-system-x86_64`), with KVM
-where `/dev/kvm` opens and emulation otherwise. Memory reclaim there needs a
-QEMU whose balloon has the `vectors` property (QEMU 10 does; Debian 12's 7.2
-does not, and the daemon logs that the VMs keep the memory they free).
-
-Firecracker boots them on x86_64 Linux (`jerboad --hypervisor firecracker
---jerboa-kernel PATH`, Firecracker 1.13 or later): the daemon starts it with
-`--enable-pci` and answers the control channel over the VM's vsock device,
-with the same environment, network, volumes, stop and exit status.
-
 Not yet supported for these images, and refused with that reason:
-snapshots, and Firecracker on ARM64 Linux, whose machine the kernel does not
-boot on. An older daemon that does not
+snapshots (`a VM of the jerboa kernel`). An older daemon that does not
 know `--kernel` builds for the C kernel; the CLI notices and says to update
 `jerboad`.
 
@@ -165,7 +143,7 @@ Without `--network`, existing private slirp configurations keep guest IP
 a published TCP port.
 
 With `--network`, Spark connects its generic Unix Ethernet transport to
-Jerboa's shared gVisor stack and Ethernet switch. QEMU is not required. Jerboa
+Jerboa's shared gVisor stack and Ethernet switch. Jerboa
 allocates guest IPs from the network subnet, accepts `--ip`, and provides direct
 VM-to-VM communication and DNS names/aliases within that network. Overlapping
 subnets and duplicate allocated IPs are rejected. TCP/HTTP health checks dial
@@ -202,7 +180,7 @@ By default a guest reaches the public Internet and nothing nearer:
   private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`),
   link-local (`169.254/16`), multicast and reserved addresses.
 
-This is the policy QEMU guests have. Joining a named network adds
+Joining a named network adds
 communication and service DNS inside that network; names of the network are
 answered locally and never forwarded.
 
@@ -262,14 +240,16 @@ connections.
   VMs with volumes are rejected; snapshots are local-development artifacts,
   not portable backups. Established TCP connections are not preserved. See
   [snapshot requirements and acceptance]({% link snapshots.md %}).
-- x86 emulation requires QEMU; Spark rejects `--emulate-x86`.
+- There is no x86 emulation; Spark rejects `--emulate-x86`.
 - Stop requests a VirtIO power-button shutdown. The updated Nanos kernel sends
   SIGTERM and synchronizes kernel-held writes before powering off. A compatible
   updated Spark binary is required alongside this kernel. The VMM forces exit
   after 35 seconds, with a separate 40-second Jerboa bound; force-stop/kill and
   timeout do not guarantee a flush. Application-only buffers still require
   application cleanup. See [shutdown behavior]({% link macos-shutdown.md %}).
-- Host CPU shares and memory watchdog limits are rejected. Disk limits map to
+- `--cpu-shares` maps to the Spark process's scheduler priority and
+  `--memory-max` to a 100 ms resident-memory watchdog that stops the VM; both
+  are approximations, not cgroup limits. Disk limits map to
   Spark's aggregate device limits: 1-1000000 IOPS and 1 MiB/s-1 TiB/s.
   Omitted values retain Spark's defaults, not unlimited I/O.
 - Spark statistics aggregate the live supervisor/VMM process

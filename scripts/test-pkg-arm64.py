@@ -74,7 +74,7 @@ for p in packages:
     else:assert p['provenance']['kind']=='local'
 (WORK/'packages.json').write_text(json.dumps(packages,indent=2))
 log=(WORK/'daemon.log').open('w')
-daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--hypervisor', 'spark', '--spark-bin',str(FC)],env=env,stdout=log,stderr=log)
+daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--spark-bin',str(FC)],env=env,stdout=log,stderr=log)
 active=[]
 try:
     wait(lambda:cli('status'),'daemon')

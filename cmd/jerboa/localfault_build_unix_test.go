@@ -8,9 +8,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/builder"
 )
 
 // A source tree is packaged file by file. Links that loop, dangle or lead

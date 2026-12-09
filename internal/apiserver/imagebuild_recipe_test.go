@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/recipe"
-	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
+	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
 func startRecipeServer(t *testing.T, store *image.Store, blobs *cas.Store) *api.Client {
@@ -26,7 +27,7 @@ func startRecipeServer(t *testing.T, store *image.Store, blobs *cas.Store) *api.
 	require.NoError(t, os.WriteFile(boot, []byte("boot"), 0o644))
 	require.NoError(t, os.WriteFile(kernel, []byte("kernel"), 0o644))
 	socketPath := filepath.Join(dir, "jerboad.sock")
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd(false)))
+	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
@@ -86,7 +87,10 @@ func TestImageRecipeDisabled(t *testing.T) {
 	store, err := image.NewStore(t.TempDir())
 	require.NoError(t, err)
 	client := startRecipeServer(t, store, nil)
-	buildImage(t, client, "demo", "v1")
+	// An image for the C kernel, the one recipes describe.
+	_, err = client.ImageBuild(context.Background(), api.BuildParams{Name: "demo", Tag: "v1", Program: "app"},
+		buildContextTar(t, map[string][]byte{"app": validBuildELF()}))
+	require.NoError(t, err)
 	_, err = client.ImageRecipe(context.Background(), "demo:v1")
 	require.ErrorContains(t, err, "recipes disabled")
 }

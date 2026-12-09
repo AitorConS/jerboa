@@ -148,7 +148,6 @@ func TestClaimRejectsVMRemovedAfterResolve(t *testing.T) {
 func TestRemoveVMLeavesRestartReplacementAlone(t *testing.T) {
 	newManagers := map[string]func(Store) Manager{
 		"firecracker": func(s Store) Manager { return NewFirecrackerManager("firecracker", "kernel", WithFCStore(s)) },
-		"qemu":        func(s Store) Manager { return NewQEMUManager("qemu", WithStore(s)) },
 	}
 	for name, newManager := range newManagers {
 		t.Run(name, func(t *testing.T) {

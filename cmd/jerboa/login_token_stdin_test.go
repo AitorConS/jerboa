@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/registry/credentials"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/registry/credentials"
 )
 
 // --token-stdin stores the token from the first line of standard input, so

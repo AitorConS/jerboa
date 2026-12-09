@@ -9,11 +9,12 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/childproc"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/wslboot"
 	"github.com/AitorConS/jerboa/internal/wsldistro"
-	"github.com/spf13/cobra"
 )
 
 var version = "dev"
@@ -217,10 +218,8 @@ func ensureDaemon(ctx context.Context, override string) (string, error) {
 		dial = d
 	}
 
-	var hypervisor string
 	var obs wslboot.Observability
 	if cfg, cerr := config.Load(config.DefaultPath()); cerr == nil {
-		hypervisor = cfg.Hypervisor
 		obs = observabilityFromConfig(cfg)
 	}
 	if err := wslboot.EnsureDaemon(ctx, wslboot.Config{
@@ -229,7 +228,6 @@ func ensureDaemon(ctx context.Context, override string) (string, error) {
 		Distro:         wsldistro.Name,
 		User:           daemonLaunchUser,
 		Token:          token,
-		Hypervisor:     hypervisor,
 		Observability:  obs,
 	}); err != nil {
 		return "", err

@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -121,7 +121,7 @@ func (m *nativeNetworkHost) prepareHostVM(v *VM) (func(), error) {
 	}
 	// The config is written under the VM's lock: a second Start of the same
 	// VM, on its way to losing the transition, reads it.
-	nativeSocket := filepath.Join(qmpRuntimeDir(), "net-"+v.ID+".sock")
+	nativeSocket := filepath.Join(runtimeDirPath(), "net-"+v.ID+".sock")
 	sum := sha256.Sum256([]byte(v.ID))
 	nativeMAC := fmt.Sprintf("02:%02x:%02x:%02x:%02x:%02x", sum[0], sum[1], sum[2], sum[3], sum[4])
 	_ = os.Remove(nativeSocket)

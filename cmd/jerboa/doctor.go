@@ -9,11 +9,12 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/registry/credentials"
-	"github.com/spf13/cobra"
 )
 
 // doctorEnv is what the client-side checks look at, replaceable in tests.

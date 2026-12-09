@@ -6,7 +6,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/durable"
@@ -14,8 +18,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The hypervisor refuses to register the VM: the address the daemon picked
@@ -116,26 +118,44 @@ func TestRunFault_UnusableVolume(t *testing.T) {
 	before, err := os.ReadFile(vol.DiskPath)
 	require.NoError(t, err)
 
-	_, rpcErr := e.run(api.RunParams{NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data", ReadOnly: true}}})
-	requireRPCError(t, rpcErr, -32000, "seed it first")
+	writable := api.RunParams{NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}}
+	readOnly := writable
+	readOnly.Volumes = []api.VolumeMountSpec{{Name: "data", GuestPath: "/data", ReadOnly: true}}
+	_, rpcErr := e.run(readOnly)
+	if runtime.GOOS == "darwin" {
+		// The C kernel's volumes, formatted with its toolchain.
+		requireRPCError(t, rpcErr, -32000, "seed it first")
 
-	// A writable one needs the formatter, and the toolchain cannot be had.
-	e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-		return nil, fmt.Errorf("download toolchain: no route to host")
-	})
-	_, rpcErr = e.run(api.RunParams{NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})
-	requireRPCError(t, rpcErr, -32000, "no route to host")
+		// A writable one needs the formatter, and the toolchain cannot be had.
+		e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
+			return nil, fmt.Errorf("download toolchain: no route to host")
+		})
+		_, rpcErr = e.run(writable)
+		requireRPCError(t, rpcErr, -32000, "no route to host")
 
-	// The formatter itself fails.
-	e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-		return func(context.Context, string, string, int64) error { return fmt.Errorf("mkfs exited 1") }, nil
-	})
-	_, rpcErr = e.run(api.RunParams{NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})
-	requireRPCError(t, rpcErr, -32000, "mkfs exited 1")
+		// The formatter itself fails.
+		e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
+			return func(context.Context, string, string, int64) error { return fmt.Errorf("mkfs exited 1") }, nil
+		})
+		_, rpcErr = e.run(writable)
+		requireRPCError(t, rpcErr, -32000, "mkfs exited 1")
+	} else {
+		// The jerboa kernel's volumes, formatted with burrow.
+		requireRPCError(t, rpcErr, -32000, "mount it writable once first")
+
+		// A writable one needs burrow, which this daemon does not have.
+		_, rpcErr = e.run(writable)
+		requireRPCError(t, rpcErr, -32000, "--burrow")
+
+		// burrow itself fails.
+		e.s.EnableBurrow(mkfsBurrow(true))
+		_, rpcErr = e.run(writable)
+		requireRPCError(t, rpcErr, -32000, "no space left")
+	}
 
 	// The disk went missing under the store.
 	require.NoError(t, os.Rename(vol.DiskPath, vol.DiskPath+".gone"))
-	_, rpcErr = e.run(api.RunParams{NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})
+	_, rpcErr = e.run(writable)
 	require.NotNil(t, rpcErr)
 	require.NoError(t, os.Rename(vol.DiskPath+".gone", vol.DiskPath))
 

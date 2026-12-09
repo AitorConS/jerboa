@@ -15,10 +15,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
-	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
+	"github.com/AitorConS/jerboa/internal/config"
 )
 
 // fdDaemon stands in for jerboad on a Unix socket. It speaks the daemon's

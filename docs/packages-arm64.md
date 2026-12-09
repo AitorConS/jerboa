@@ -92,8 +92,8 @@ manifests with no architecture retain their historical x86_64 interpretation;
 absent provenance means unknown. Contradictory platform/architecture fields are
 rejected. The daemon checks the received ELF and final guest tree independently
 of CLI metadata, including with `--no-preflight`. Incompatible image/hypervisor
-combinations fail before volume preparation or network reservation. x86_64 on
-macOS requires the existing explicit QEMU emulation path.
+combinations fail before volume preparation or network reservation. An image
+runs only on a host of its own architecture: there is no x86 emulation.
 
 ## Load a package directly
 

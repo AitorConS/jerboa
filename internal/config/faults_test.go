@@ -20,11 +20,11 @@ func TestFaults_SaveFailureKeepsPreviousConfig(t *testing.T) {
 	for _, f := range durabletest.Failures() {
 		t.Run(f.Name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "jerboa", "config.toml")
-			old := &Config{Hypervisor: "qemu", Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.1:7890", Token: "old-token"}}
+			old := &Config{Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.1:7890", Token: "old-token"}}
 			require.NoError(t, Save(path, old))
 
 			inj := durabletest.Inject(t, f, 0, nil)
-			err := Save(path, &Config{Hypervisor: "firecracker", Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.2:7890", Token: "new-token"}})
+			err := Save(path, &Config{Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.2:7890", Token: "new-token"}})
 			require.True(t, inj.Fired())
 			durable.SetFault(nil)
 
@@ -107,14 +107,14 @@ func TestFaults_SaveIntoUnwritableDirectory(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "jerboa", "config.toml")
-	require.NoError(t, Save(path, &Config{Hypervisor: "qemu"}))
+	require.NoError(t, Save(path, &Config{Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.1:7890"}}))
 	require.NoError(t, os.Chmod(filepath.Dir(path), 0o500))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0o700) })
 
 	// Save tightens the directory to 0700 itself, so the write goes through;
 	// what matters is that the result is whole either way.
-	_ = Save(path, &Config{Hypervisor: "firecracker"})
+	_ = Save(path, &Config{Daemon: DaemonConfig{Endpoint: "tcp://10.0.0.2:7890"}})
 	got, err := Load(path)
 	require.NoError(t, err)
-	assert.Contains(t, []string{"qemu", "firecracker"}, got.Hypervisor)
+	assert.Contains(t, []string{"tcp://10.0.0.1:7890", "tcp://10.0.0.2:7890"}, got.Daemon.Endpoint)
 }

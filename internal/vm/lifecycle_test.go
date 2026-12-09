@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || (darwin && arm64)
 
 package vm
 
@@ -36,9 +36,9 @@ func (m *mockProcess) signal(sig os.Signal) error {
 	return nil
 }
 
-func TestQEMUManager_Kill(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Kill(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	require.Equal(t, StateRunning, v.GetState())
@@ -52,25 +52,25 @@ func TestQEMUManager_Kill(t *testing.T) {
 	require.True(t, v.IsExplicitStop())
 }
 
-func TestQEMUManager_Kill_NotFound(t *testing.T) {
-	mgr := fakeManager(false)
+func TestManager_Kill_NotFound(t *testing.T) {
+	mgr := fakeManager(t, false)
 	err := mgr.Kill(context.Background(), "nonexistent")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "nonexistent")
 }
 
-func TestQEMUManager_Kill_WrongState(t *testing.T) {
-	mgr := fakeManager(false)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Kill_WrongState(t *testing.T) {
+	mgr := fakeManager(t, false)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	err = mgr.Kill(context.Background(), v.ID)
 	require.ErrorIs(t, err, ErrInvalidTransition,
 		"killing a VM in the wrong state must surface an invalid-transition error")
 }
 
-func TestQEMUManager_Kill_NoProcess(t *testing.T) {
-	mgr := fakeManager(false)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Kill_NoProcess(t *testing.T) {
+	mgr := fakeManager(t, false)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, v.transition(StateStarting))
 	require.NoError(t, v.transition(StateRunning))
@@ -82,9 +82,9 @@ func TestQEMUManager_Kill_NoProcess(t *testing.T) {
 	require.NoError(t, v.transition(StateStopped))
 }
 
-func TestQEMUManager_Signal(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Signal(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	err = mgr.Signal(context.Background(), v.ID, syscall.Signal(10))
@@ -93,30 +93,31 @@ func TestQEMUManager_Signal(t *testing.T) {
 	<-v.Done()
 }
 
-func TestQEMUManager_Signal_NotFound(t *testing.T) {
-	mgr := fakeManager(false)
+func TestManager_Signal_NotFound(t *testing.T) {
+	mgr := fakeManager(t, false)
 	err := mgr.Signal(context.Background(), "nonexistent", syscall.SIGTERM)
 	require.Error(t, err)
 }
 
-func TestQEMUManager_Signal_NoProcess(t *testing.T) {
-	mgr := fakeManager(false)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Signal_NoProcess(t *testing.T) {
+	mgr := fakeManager(t, false)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
+	// Spark is stopped through its API, so a signal to a VM that never
+	// started is a stop of a VM that is not running.
 	err = mgr.Signal(context.Background(), v.ID, syscall.SIGTERM)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "no process")
+	require.ErrorIs(t, err, ErrInvalidTransition)
 }
 
-func TestQEMUManager_Stop_NotFound(t *testing.T) {
-	mgr := fakeManager(false)
+func TestManager_Stop_NotFound(t *testing.T) {
+	mgr := fakeManager(t, false)
 	err := mgr.Stop(context.Background(), "nonexistent")
 	require.Error(t, err)
 }
 
-func TestQEMUManager_Stop_WrongState(t *testing.T) {
-	mgr := fakeManager(false)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Stop_WrongState(t *testing.T) {
+	mgr := fakeManager(t, false)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	err = mgr.Stop(context.Background(), v.ID)
 	require.Error(t, err)
@@ -125,9 +126,9 @@ func TestQEMUManager_Stop_WrongState(t *testing.T) {
 // Stopping (or killing) a VM that is already stopped must be a no-op, not an
 // "invalid transition stopped → stopping" error. Regression for the E2E finding
 // where `jerboa stop <id>` on a self-exited VM failed with exit 1.
-func TestQEMUManager_Stop_AlreadyStopped_NoOp(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Stop_AlreadyStopped_NoOp(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	require.NoError(t, mgr.Stop(context.Background(), v.ID))
@@ -140,9 +141,9 @@ func TestQEMUManager_Stop_AlreadyStopped_NoOp(t *testing.T) {
 	require.Equal(t, StateStopped, v.GetState())
 }
 
-func TestQEMUManager_Start_AlreadyRunning(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Start_AlreadyRunning(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	err = mgr.Start(context.Background(), v.ID)
@@ -151,15 +152,15 @@ func TestQEMUManager_Start_AlreadyRunning(t *testing.T) {
 	<-v.Done()
 }
 
-func TestQEMUManager_Start_NotFound(t *testing.T) {
-	mgr := fakeManager(false)
+func TestManager_Start_NotFound(t *testing.T) {
+	mgr := fakeManager(t, false)
 	err := mgr.Start(context.Background(), "nonexistent")
 	require.Error(t, err)
 }
 
-func TestQEMUManager_Remove_NotStopped(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Remove_NotStopped(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	err = mgr.Remove(context.Background(), v.ID)
@@ -170,7 +171,7 @@ func TestQEMUManager_Remove_NotStopped(t *testing.T) {
 
 func TestMockManager_Kill(t *testing.T) {
 	m := NewMockManager()
-	v, err := m.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+	v, err := m.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, m.Start(context.Background(), v.ID))
 	require.NoError(t, m.Kill(context.Background(), v.ID))
@@ -222,7 +223,7 @@ func TestMockManager_Start_NotFound(t *testing.T) {
 
 func TestMockManager_Remove_NotStopped(t *testing.T) {
 	m := NewMockManager()
-	v, _ := m.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+	v, _ := m.Create(context.Background(), faultCfg(t))
 	_ = m.Start(context.Background(), v.ID)
 	err := m.Remove(context.Background(), v.ID)
 	require.Error(t, err)

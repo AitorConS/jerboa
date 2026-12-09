@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (windows && amd64)
+//go:build linux || (darwin && arm64) || (windows && amd64)
 
 package vm
 
@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,14 +30,7 @@ const (
 	nativeFCControlTimeout       = 2 * time.Second
 )
 
-func platformInitFC(m *FirecrackerManager) {
-	m.vmSockPath = nativeFCSocketPath
-	m.shutdownAPI = nativeFCShutdown
-	m.shutdownPath = nativeFCSocketPath // the native VMM raises a power button Nanos handles
-	m.shutdownGrace = nativeFCStopGracePeriod
-}
-
-func nativeFCSocketPath(id string) string { return filepath.Join(qmpRuntimeDir(), "fc-"+id+".sock") }
+func nativeFCSocketPath(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+".sock") }
 
 func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
 	for _, v := range m.List() {
@@ -179,24 +173,30 @@ func (m *FirecrackerManager) checkFCConfig(ctx context.Context, path string) err
 func stripPeerControl(path string) (bool, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // our own config file
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read Spark config: %w", err)
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return false, err
+		return false, fmt.Errorf("decode Spark config %s: %w", path, err)
 	}
 	var security map[string]json.RawMessage
-	if err := json.Unmarshal(doc["security"], &security); err != nil || security["unix_control"] == nil {
-		return false, err
+	if err := json.Unmarshal(doc["security"], &security); err != nil {
+		return false, fmt.Errorf("decode security of Spark config %s: %w", path, err)
+	}
+	if security["unix_control"] == nil {
+		return false, nil
 	}
 	delete(security, "unix_control")
 	if doc["security"], err = json.Marshal(security); err != nil {
-		return false, err
+		return false, fmt.Errorf("encode security of Spark config: %w", err)
 	}
 	if data, err = json.MarshalIndent(doc, "", "  "); err != nil {
-		return false, err
+		return false, fmt.Errorf("encode Spark config: %w", err)
 	}
-	return true, os.WriteFile(path, data, 0o600)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return false, fmt.Errorf("write Spark config: %w", err)
+	}
+	return true, nil
 }
 
 func nativeFCStateClient(socket string) (*http.Client, *http.Transport) {
@@ -210,21 +210,23 @@ func readNativeFCStateWithClient(ctx context.Context, client *http.Client) (nati
 	var state nativeFCState
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
 	if err != nil {
-		return state, err
+		return state, fmt.Errorf("build HVF status request: %w", err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return state, err
+		return state, fmt.Errorf("HVF status: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return state, fmt.Errorf("HVF status: HTTP %d", resp.StatusCode)
 	}
-	err = json.NewDecoder(resp.Body).Decode(&state)
-	if err == nil {
-		_, err = io.Copy(io.Discard, resp.Body)
+	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
+		return state, fmt.Errorf("decode HVF status: %w", err)
 	}
-	return state, err
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return state, fmt.Errorf("read HVF status: %w", err)
+	}
+	return state, nil
 }
 
 func readNativeFCState(ctx context.Context, socket string) (nativeFCState, error) {
@@ -355,7 +357,7 @@ const supervisorQuitWait = 5 * time.Second
 func quitSupervisor(socket string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := nativeFCAccepted(ctx, socket, http.MethodPut, "/actions", map[string]string{"action_type": "Quit"})
+	_, err := nativeFCAccepted(ctx, socket, "/actions", map[string]string{"action_type": "Quit"})
 	return err == nil
 }
 
@@ -415,11 +417,8 @@ func (m *FirecrackerManager) validateImageKernel() error {
 }
 
 func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
-	if cfg.EmulateX86 {
-		return errFCX86Emulation()
-	}
 	if cfg.VolumeCache == VolumeCacheUnsafe {
-		return fmt.Errorf("Spark always forwards guest flushes to host storage; --volume-cache unsafe is not supported")
+		return fmt.Errorf("--volume-cache unsafe is not supported: Spark always forwards guest flushes to host storage")
 	}
 	if err := m.ValidateImageKernel(cfg.ImageKernel); err != nil {
 		return err
@@ -434,10 +433,10 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	// The bounds are the VMM's, not Jerboa's: a newer VMM raises them alone.
 	caps := m.fcCapabilities()
 	if cfg.CPUs > caps.MaxVCPUs || mem < caps.MemoryMiB[0] || mem > caps.MemoryMiB[1] {
-		return fmt.Errorf("Spark requires 1-%d CPUs and %d-%d MiB RAM", caps.MaxVCPUs, caps.MemoryMiB[0], caps.MemoryMiB[1])
+		return fmt.Errorf("a Spark VM needs 1-%d CPUs and %d-%d MiB RAM", caps.MaxVCPUs, caps.MemoryMiB[0], caps.MemoryMiB[1])
 	}
 	if len(cfg.Volumes) > caps.MaxDrives-1 {
-		return fmt.Errorf("Spark supports at most %d volumes plus the root disk", caps.MaxDrives-1)
+		return fmt.Errorf("a Spark VM supports at most %d volumes plus the root disk", caps.MaxDrives-1)
 	}
 	if cfg.NetworkName == "" && cfg.IPAddress != "" {
 		return fmt.Errorf("custom guest IP requires a named network")
@@ -453,16 +452,18 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 		}
 	}
 	if cfg.TapName != "" {
-		return fmt.Errorf("Spark does not support TAP")
+		return fmt.Errorf("a Spark VM cannot use a TAP device")
 	}
 	if len(cfg.PortMaps) > 64 {
-		return fmt.Errorf("Spark supports at most 64 port mappings")
+		return fmt.Errorf("a Spark VM supports at most 64 port mappings")
 	}
-	if cfg.CPUShares > 0 || cfg.MemoryMax > 0 {
-		return fmt.Errorf("Spark does not support Jerboa host CPU/memory limits")
+	// Limits are applied to the Spark process: a cgroup on Linux, a priority
+	// and a memory watchdog on macOS. Windows has neither.
+	if (cfg.CPUShares > 0 || cfg.MemoryMax > 0) && runtime.GOOS == "windows" {
+		return fmt.Errorf("host CPU weight and memory limits are not supported on Windows")
 	}
 	if cfg.DiskIOPS > 1000000 || cfg.DiskBPS < 0 || (cfg.DiskBPS > 0 && (cfg.DiskBPS < 1<<20 || cfg.DiskBPS > 1<<40)) {
-		return fmt.Errorf("Spark disk limits require 1-1000000 IOPS and 1 MiB/s-1 TiB/s")
+		return fmt.Errorf("disk limits of a Spark VM require 1-1000000 IOPS and 1 MiB/s-1 TiB/s")
 	}
 	if cfg.HealthCheck != nil && cfg.NetworkName == "" {
 		for _, p := range cfg.PortMaps {
@@ -470,7 +471,7 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("Spark health checks require a published TCP guest port")
+		return fmt.Errorf("a health check of a Spark VM requires a published TCP guest port")
 	}
 	return nil
 }
@@ -529,7 +530,7 @@ type nativeFCConfig struct {
 func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs string) (path string, err error) {
 	dir, err := os.MkdirTemp("", "jerboa-fc-"+id+"-")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("create Spark config directory: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -544,7 +545,7 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	}
 	c.BootSource.Kernel, err = filepath.Abs(m.bootKernel(cfg))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve kernel path: %w", err)
 	}
 	c.BootSource.Protocol = "elf"
 	c.Machine.CPUs = cfg.CPUs
@@ -564,7 +565,7 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	for i, vol := range cfg.Volumes {
 		p, err := filepath.Abs(vol.DiskPath)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("resolve volume path %s: %w", vol.DiskPath, err)
 		}
 		c.Drives = append(c.Drives, fcDrive{DriveID: fmt.Sprintf("vol%d", i), PathOnHost: p, IsReadOnly: vol.ReadOnly})
 	}
@@ -595,11 +596,11 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	}
 	for name, data := range map[string]string{"env": strings.Join(cfg.Env, "\n"), "mounts": strings.Join(mounts, "\n"), "network": netcfg} {
 		if len(data) > 65536 {
-			return "", fmt.Errorf("Spark firmware %s exceeds 64 KiB", name)
+			return "", fmt.Errorf("firmware file %s of the Spark config exceeds 64 KiB", name)
 		}
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
-			return "", err
+			return "", fmt.Errorf("write Spark firmware file %s: %w", name, err)
 		}
 		c.Firmware["opt/uni/"+name] = p
 	}
@@ -646,7 +647,7 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	if len(listeners) > 0 {
 		c.Security["listeners"], err = json.Marshal(listeners)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("encode Spark listeners: %w", err)
 		}
 	}
 	if cfg.NetworkName != "" {
@@ -666,11 +667,13 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	c.Limits.DiskIOPS = int64(cfg.DiskIOPS)
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode Spark config: %w", err)
 	}
 	path = filepath.Join(dir, "config.json")
-	err = os.WriteFile(path, data, 0600)
-	return path, err
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		return "", fmt.Errorf("write Spark config: %w", err)
+	}
+	return path, nil
 }
 
 func cleanupFCConfig(path string) { _ = os.RemoveAll(filepath.Dir(path)) }
@@ -687,7 +690,7 @@ func prepareNativeFCHealth(v *VM) {
 	v.healthDial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		_, port, err := net.SplitHostPort(address)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse health check address %q: %w", address, err)
 		}
 		for _, p := range ports {
 			if strconv.Itoa(int(p.GuestPort)) != port || p.Protocol == ProtocolUDP {

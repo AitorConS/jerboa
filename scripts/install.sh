@@ -202,8 +202,7 @@ install_macos() {
 		sudo install -d /usr/local/bin
 		sudo install -m 0755 "${tmp}/${binary}" "/usr/local/bin/${binary}"
 	done
-	/usr/local/libexec/jerboa/bin/jerboa config set hypervisor spark
-	/usr/local/libexec/jerboa/bin/jerboa daemon start --hypervisor spark
+	/usr/local/libexec/jerboa/bin/jerboa daemon start
 	[ -z "${FRESH_GENERATED:-}" ] || record_fresh "${state}"
 	log "done. Jerboa ${VERSION} with Spark is installed"
 	echo "    verify: /usr/local/bin/jerboa status"
@@ -554,7 +553,7 @@ ProtectSystem=full
 RestrictSUIDSGID=yes
 LockPersonality=yes
 EnvironmentFile=${ENV_FILE}
-ExecStart=${PREFIX}/jerboad --host ${endpoint} --hypervisor ${HYPERVISOR}
+ExecStart=${PREFIX}/jerboad --host ${endpoint}
 Restart=on-failure
 RestartSec=2
 
@@ -591,8 +590,6 @@ if [ -n "${target_home}" ]; then
 		install -d -o "${target_user}" -g "${target_group}" "${cfg_dir}"
 		umask 077
 		cat > "${cfg}" <<EOF
-hypervisor = "${HYPERVISOR}"
-
 [daemon]
 endpoint = "${endpoint}"
 token = "${token}"

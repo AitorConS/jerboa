@@ -8,10 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func TestRenderDF(t *testing.T) {

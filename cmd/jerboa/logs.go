@@ -6,8 +6,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 func newLogsCmd(socketPath *string) *cobra.Command {

@@ -8,9 +8,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	pkg "github.com/AitorConS/jerboa/internal/package"
-	"github.com/spf13/cobra"
 )
 
 func newPkgCmd(endpoint *string) *cobra.Command {

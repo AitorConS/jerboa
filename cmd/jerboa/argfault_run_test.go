@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/AitorConS/jerboa/internal/api"
 )
 
 // A mistake in the arguments of `jerboa run` is the user's most common

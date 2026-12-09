@@ -4,8 +4,7 @@
 # waits for the app to answer, stops it and removes it. Nothing touches the
 # caller's ~/.jerboa: the daemon gets a HOME of its own.
 #
-#   scripts/rust-kernel-e2e.sh --kernel KERNEL --burrow BURROW
-#       [--hypervisor qemu|firecracker|spark] [--fc-bin PATH]
+#   scripts/rust-kernel-e2e.sh --kernel KERNEL --burrow BURROW --spark SPARK
 #       [--bin DIR] [--app BINARY] [--work DIR] [--runs N]
 #
 # --bin holds jerboa and jerboad (default: make build into the work
@@ -14,13 +13,12 @@
 # first that fails, leaving the daemon's log in the work directory.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-kernel= burrow= hypervisor=qemu fcbin= bin= app= work= runs=3
+kernel= burrow= spark= bin= app= work= runs=3
 while [ $# -gt 0 ]; do
     case $1 in
     --kernel) kernel=$2; shift 2 ;;
     --burrow) burrow=$2; shift 2 ;;
-    --hypervisor) hypervisor=$2; shift 2 ;;
-    --fc-bin) fcbin=$2; shift 2 ;;
+    --spark) spark=$2; shift 2 ;;
     --bin) bin=$2; shift 2 ;;
     --app) app=$2; shift 2 ;;
     --work) work=$2; shift 2 ;;
@@ -28,9 +26,10 @@ while [ $# -gt 0 ]; do
     *) echo "rust-kernel-e2e.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
-[ -f "$kernel" ] && [ -x "$burrow" ] || { echo "rust-kernel-e2e.sh: --kernel and --burrow are required" >&2; exit 2; }
+[ -f "$kernel" ] && [ -x "$burrow" ] && [ -x "$spark" ] || { echo "rust-kernel-e2e.sh: --kernel, --burrow and --spark are required" >&2; exit 2; }
 kernel=$(cd "$(dirname "$kernel")" && pwd)/$(basename "$kernel")
 burrow=$(cd "$(dirname "$burrow")" && pwd)/$(basename "$burrow")
+spark=$(cd "$(dirname "$spark")" && pwd)/$(basename "$spark")
 [ -n "$work" ] || work=$(mktemp -d)
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
@@ -53,16 +52,15 @@ fi
 home=$work/home
 mkdir -p "$home" "$work/tools"
 export JERBOA_AUTH_TOKEN=rust-kernel-e2e
-daemon_args=(--host unix://d.sock --hypervisor "$hypervisor" --tools-dir "$work/tools"
+daemon_args=(--host unix://d.sock --spark-bin "$spark" --tools-dir "$work/tools"
              --jerboa-kernel "$kernel" --burrow "$burrow")
-[ -n "$fcbin" ] && daemon_args+=(--fc-bin "$fcbin")
 (cd "$home" && HOME=$home exec "$bin/jerboad" "${daemon_args[@]}" >"$work/daemon.log" 2>&1) &
 daemon=$!
 trap 'kill $daemon 2>/dev/null || true; wait $daemon 2>/dev/null || true' EXIT
 j() { (cd "$home" && HOME=$home "$bin/jerboa" --host unix://d.sock "$@"); }
 for _ in $(seq 1 100); do j images >/dev/null 2>&1 && break; sleep 0.1; done
 j images >/dev/null 2>&1 || fail "the daemon did not come up"
-ok "jerboad ($hypervisor) with $(basename "$kernel")"
+ok "jerboad ($("$spark" --version)) with $(basename "$kernel")"
 
 out=$(j build "$app" --name rk-e2e --tag 1 --port 8080 --memory 128M --kernel jerboa 2>&1) || fail "build: $out"
 ok "image built for the Rust kernel"

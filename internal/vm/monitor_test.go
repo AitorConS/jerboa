@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || (darwin && arm64)
 
 package vm
 
@@ -6,7 +6,6 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,9 +16,9 @@ import (
 	"go.uber.org/goleak"
 )
 
-func TestQEMUManager_Start_AttachMode(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M", Attach: true})
+func TestManager_Start_AttachMode(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), attachCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	require.Equal(t, StateRunning, v.GetState())
@@ -33,9 +32,9 @@ func TestQEMUManager_Start_AttachMode(t *testing.T) {
 	<-v.Done()
 }
 
-// With no private runtime dir to put the QMP socket in, Start refuses the VM
+// With no private runtime dir to put the API socket in, Start refuses the VM
 // instead of using a directory someone else controls.
-func TestQEMUManager_Start_NoPrivateRuntimeDir(t *testing.T) {
+func TestManager_Start_NoPrivateRuntimeDir(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root ignores the read-only temp dir this test relies on")
 	}
@@ -48,14 +47,17 @@ func TestQEMUManager_Start_NoPrivateRuntimeDir(t *testing.T) {
 		runtimeDir.path = saved
 		runtimeDir.mu.Unlock()
 	})
-	base := t.TempDir()
+	// A short base: the API socket in it must fit macOS's 104-byte limit.
+	base, err := os.MkdirTemp("/tmp", "jrt")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	require.NoError(t, os.Symlink(t.TempDir(), expectedRuntimeDir(base, os.Getuid())))
 	require.NoError(t, os.Chmod(base, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(base, 0o700) })
 	t.Setenv("TMPDIR", base)
 
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	err = mgr.Start(context.Background(), v.ID)
 	require.ErrorContains(t, err, "runtime dir")
@@ -70,12 +72,10 @@ func TestQEMUManager_Start_NoPrivateRuntimeDir(t *testing.T) {
 
 // An attach-mode VM whose console nobody reads is still reaped when the VMM
 // exits: the guest's output must not block the monitor.
-func TestQEMUManager_AttachWithoutReader_StillStops(t *testing.T) {
+func TestManager_AttachWithoutReader_StillStops(t *testing.T) {
 	// Far more output than any pipe buffer, then a clean exit.
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(func(context.Context, string, ...string) *exec.Cmd {
-		return exec.Command("sh", "-c", "head -c 4000000 /dev/zero; echo last-line; exit 0")
-	}))
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M", Attach: true})
+	mgr := newFakeSparkManager(t, fakeVMM("flood"))
+	v, err := mgr.Create(context.Background(), attachCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	select {
@@ -92,10 +92,10 @@ func TestQEMUManager_AttachWithoutReader_StillStops(t *testing.T) {
 	require.True(t, strings.HasSuffix(string(got), "last-line\n"))
 }
 
-func TestQEMUManager_Start_StoreSave(t *testing.T) {
+func TestManager_Start_StoreSave(t *testing.T) {
 	store := NewMemoryStore()
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeQEMUCmd(true)), WithStore(store))
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+	mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	require.Equal(t, StateRunning, v.GetState())
@@ -103,39 +103,23 @@ func TestQEMUManager_Start_StoreSave(t *testing.T) {
 	<-v.Done()
 }
 
-func TestQEMUManager_Kill_ProcessKillFails(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Kill_ProcessKillFails(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	v.mu.Lock()
-	v.proc = &mockProcess{killErr: os.ErrProcessDone}
-	v.mu.Unlock()
+	swapProc(t, v, &mockProcess{killErr: os.ErrProcessDone})
 	require.NoError(t, mgr.Kill(context.Background(), v.ID))
 }
 
-func TestQEMUManager_Kill_ProcessKillRealError(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Kill_ProcessKillRealError(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	v.mu.Lock()
-	v.proc = &mockProcess{killErr: syscall.ENOENT}
-	v.mu.Unlock()
+	swapProc(t, v, &mockProcess{killErr: syscall.ENOENT})
 	err = mgr.Kill(context.Background(), v.ID)
 	require.Error(t, err)
-}
-
-func TestQEMUManager_Stop_SIGTERMFails(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
-	require.NoError(t, err)
-	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	v.mu.Lock()
-	v.proc = &mockProcess{signalErr: syscall.ENOENT}
-	v.mu.Unlock()
-	err = mgr.Stop(context.Background(), v.ID)
-	_ = err
 }
 
 func TestMonitor_ExplicitStop_NoRestart(t *testing.T) {
@@ -145,13 +129,11 @@ func TestMonitor_ExplicitStop_NoRestart(t *testing.T) {
 	// leaking a perpetual chain of backoff-sleeping restart goroutines into
 	// later tests (which -shuffle=on then attributes to an unrelated test's
 	// goleak check).
-	mgr := fakeManager(true)
+	mgr := fakeManager(t, true)
 	ctx := context.Background()
-	v, err := mgr.Create(ctx, Config{
-		ImagePath: "test.img",
-		Memory:    "256M",
-		Restart:   RestartConfig{Policy: RestartAlways},
-	})
+	cfg := faultCfg(t)
+	cfg.Restart = RestartConfig{Policy: RestartAlways}
+	v, err := mgr.Create(ctx, cfg)
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(ctx, v.ID))
 	// Safety net: if the explicit Stop below errors or the Done wait times out,
@@ -181,103 +163,9 @@ func TestMonitor_ExplicitStop_NoRestart(t *testing.T) {
 	require.Equal(t, 0, v.GetRestartCount(), "explicitly stopped VM must not restart")
 }
 
-func TestMonitor_RestartAlways(t *testing.T) {
-	var callCount int
-	cmdFunc := func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		callCount++
-		if callCount <= 1 {
-			return exec.Command("false")
-		}
-		return exec.Command("sleep", "3600")
-	}
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(cmdFunc))
-	v, err := mgr.Create(context.Background(), Config{
-		ImagePath: "test.img",
-		Memory:    "256M",
-		Restart:   RestartConfig{Policy: RestartAlways, MaxRetries: 3},
-	})
-	require.NoError(t, err)
-	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	require.Eventually(t, func() bool {
-		for _, vm := range mgr.List() {
-			if vm.GetRestartCount() >= 1 && vm.GetState() == StateRunning {
-				return true
-			}
-		}
-		return false
-	}, 15*time.Second, 200*time.Millisecond)
-	var newV *VM
-	for _, vm := range mgr.List() {
-		if vm.GetRestartCount() >= 1 {
-			newV = vm
-			break
-		}
-	}
-	require.NotNil(t, newV)
-	require.NoError(t, mgr.Stop(context.Background(), newV.ID))
-	select {
-	case <-newV.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("replacement VM did not stop")
-	}
-}
-
-func TestMonitor_RestartOnFailure_CrashExit(t *testing.T) {
-	crashCount := 0
-	cmdFunc := func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		crashCount++
-		if crashCount <= 1 {
-			// A guest crash: with isa-debug-exit QEMU exits (guestCode<<1)|1, so a
-			// guest exit(3) surfaces as process status 7. on-failure must restart.
-			return guestExitCmd(3)
-		}
-		// A clean guest exit(0) surfaces as process status 1; on-failure must NOT
-		// restart again, so the chain settles after the single restart above.
-		return guestExitCmd(0)
-	}
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(cmdFunc))
-	v, err := mgr.Create(context.Background(), Config{
-		ImagePath: "test.img",
-		Memory:    "256M",
-		Restart:   RestartConfig{Policy: RestartOnFailure, MaxRetries: 1},
-	})
-	require.NoError(t, err)
-	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	require.Eventually(t, func() bool {
-		for _, vm := range mgr.List() {
-			if vm.GetRestartCount() >= 1 {
-				return true
-			}
-		}
-		return false
-	}, 10*time.Second, 200*time.Millisecond)
-}
-
-func TestMonitor_RestartMaxRetries(t *testing.T) {
-	cmdFunc := func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.Command("false")
-	}
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(cmdFunc))
-	v, err := mgr.Create(context.Background(), Config{
-		ImagePath: "test.img",
-		Memory:    "256M",
-		Restart:   RestartConfig{Policy: RestartAlways, MaxRetries: 2},
-	})
-	require.NoError(t, err)
-	require.NoError(t, mgr.Start(context.Background(), v.ID))
-	require.Eventually(t, func() bool {
-		for _, vm := range mgr.List() {
-			if vm.GetState() == StateStopped && vm.GetRestartCount() >= 2 {
-				return true
-			}
-		}
-		return false
-	}, 30*time.Second, 500*time.Millisecond)
-}
-
-func TestQEMUManager_Stop_ContextCancel(t *testing.T) {
-	mgr := fakeManager(true)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Stop_ContextCancel(t *testing.T) {
+	mgr := fakeManager(t, true)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 
@@ -291,21 +179,12 @@ func TestQEMUManager_Stop_ContextCancel(t *testing.T) {
 	}
 }
 
-func TestQEMUManager_Start_LogCapture(t *testing.T) {
-	mgr := fakeManager(false)
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
+func TestManager_Start_LogCapture(t *testing.T) {
+	mgr := fakeManager(t, false)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	<-v.Done()
-}
-
-func TestQEMUManager_Start_FailsLaunch(t *testing.T) {
-	mgr := NewQEMUManager("nonexistent-qemu-binary-xyz")
-	v, err := mgr.Create(context.Background(), Config{ImagePath: "test.img", Memory: "256M"})
-	require.NoError(t, err)
-	err = mgr.Start(context.Background(), v.ID)
-	require.Error(t, err)
-	require.Equal(t, StateStopped, v.GetState())
 }
 
 func TestHealthChecker_Run_DoneStops(t *testing.T) {
@@ -341,4 +220,26 @@ func TestHealthChecker_Run_DoneStops(t *testing.T) {
 	// timeout turns a stuck goroutine into a clear failure instead of a hang.
 	close(done)
 	waitOrTimeout(t, &wg, 2*time.Second)
+}
+
+func attachCfg(t *testing.T) Config {
+	t.Helper()
+	cfg := faultCfg(t)
+	cfg.Attach = true
+	return cfg
+}
+
+// swapProc stands p in for v's process and kills the real one when the test
+// ends, so the fake VMM it replaced does not outlive the test.
+func swapProc(t *testing.T, v *VM, p process) {
+	t.Helper()
+	v.mu.Lock()
+	real := v.proc
+	v.proc = p
+	v.mu.Unlock()
+	t.Cleanup(func() {
+		if real != nil {
+			_ = real.kill()
+		}
+	})
 }

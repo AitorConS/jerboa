@@ -57,8 +57,8 @@ func TestWindowsRefusesWhatSparkOnWHPCannotRun(t *testing.T) {
 	m := &FirecrackerManager{}
 	err := m.ValidateImageKernel("")
 	require.ErrorContains(t, err, "--kernel jerboa")
-	require.ErrorContains(t, validateHostConfig(Config{Architecture: "arm64"}, ""), "x86_64")
-	require.ErrorContains(t, validateHostConfig(Config{EmulateX86: true}, ""), "emulate-x86")
+	require.ErrorContains(t, validateHostConfig(Config{Architecture: "arm64"}, ""), "rebuild it with --platform linux/amd64")
+	require.ErrorContains(t, validateHostConfig(Config{EmulateX86: true}, ""), "x86 emulation is not available")
 	require.ErrorContains(t, validateHostConfig(Config{Architecture: "amd64"}, filepath.Join(t.TempDir(), "jkernel")), "--jerboa-kernel")
 }
 

@@ -3,18 +3,15 @@
 package vm
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/AitorConS/jerboa/internal/netconst"
-	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/snapshot"
 )
 
@@ -86,18 +81,14 @@ func WithFCDiskDir(dir string) FCOption {
 	return func(m *FirecrackerManager) { m.diskDir = dir }
 }
 
-// FirecrackerManager implements Manager by spawning firecracker processes
-// configured via a JSON config file and managed via the Firecracker REST API
-// over a per-VM Unix socket.
+// FirecrackerManager implements Manager by spawning one Spark process per VM,
+// configured through Spark's Firecracker-compatible REST API on a per-VM Unix
+// socket. It is the only VM manager, on Linux (KVM), macOS (HVF) and Windows
+// (WHP).
 //
-// Linux limitations vs. QEMUManager (macOS uses the separate HVF adapter):
-//   - TAP networking only (like QEMU now): port maps require a NetworkName and
-//     are rejected at Start otherwise. Publishing is done by the userspace
-//     forwarder, shared with QEMU.
+//   - Guest networks are the daemon's userspace switch: a port map needs a
+//     NetworkName and is published by the userspace forwarder.
 //   - DiskIOPS / DiskBPS map to the root drive's token bucket rate limiter.
-//   - On Windows, Firecracker runs inside WSL2; KVM must be available in WSL2.
-//   - The kernel image must be a flat ELF vmlinux compatible with Firecracker
-//     (different from the BIOS-bootable kernel.img used by QEMU).
 type FirecrackerManager struct {
 	nativeNetworkHost
 	trustedImage TrustedImageFunc
@@ -111,26 +102,25 @@ type FirecrackerManager struct {
 	fcDefaultDNS string
 	// noPeerControl records that the VMM rejected security.unix_control
 	// (an older build); direct VM-to-VM links are then never offered to it.
-	noPeerControl atomic.Bool //nolint:unused // only macOS VMMs take a peer control socket
-	// fcCaps is what the VMM declared it can run, asked once (macOS only).
-	fcCapsOnce sync.Once //nolint:unused // only macOS VMMs declare capabilities
-	fcCaps     any       //nolint:unused // only macOS VMMs declare capabilities
+	noPeerControl atomic.Bool
+	// fcCaps is what the VMM declared it can run, asked once.
+	fcCapsOnce sync.Once
+	fcCaps     any
 	// peerControlOK records that the VMM accepted a config offering it.
-	peerControlOK atomic.Bool //nolint:unused // only macOS VMMs take a peer control socket
+	peerControlOK atomic.Bool
 	mkCmd         CommandFunc
 	hchecker      *HealthChecker
 	// Platform hooks for the VMM control and runtime paths.
-	vmSockPath         func(id string) string            // socket path as seen by the firecracker process
-	cfgPathForProcess  func(path string) string          // translates config file path for the FC process
-	shutdownAPI        func(path string) error           // asks the guest to power down
-	shutdownPath       func(id string) string            // endpoint handed to shutdownAPI
-	rewriteConfigPaths func(cfg *fcVMConfig)             // rewrites paths inside the FC JSON config
-	vmmLogPath         func(id string) string            // path for Firecracker's --log-path arg
-	readVMMLog         func(path string) ([]byte, error) // reads VMM log (may use wsl on Windows)
-	shutdownGrace      time.Duration                     // outer bound after requesting guest shutdown
-	metrics            MetricsSink
-	diskDir            string
-	metricsDir         string
+	vmSockPath        func(id string) string            // socket path as seen by the firecracker process
+	cfgPathForProcess func(path string) string          // translates config file path for the FC process
+	shutdownAPI       func(path string) error           // asks the guest to power down
+	shutdownPath      func(id string) string            // endpoint handed to shutdownAPI
+	vmmLogPath        func(id string) string            // path for Firecracker's --log-path arg
+	readVMMLog        func(path string) ([]byte, error) // reads VMM log (may use wsl on Windows)
+	shutdownGrace     time.Duration                     // outer bound after requesting guest shutdown
+	metrics           MetricsSink
+	diskDir           string
+	metricsDir        string
 	// applyLimits places the firecracker process into a per-VM cgroup with the
 	// requested CPU/memory limits, returning an error the caller turns into a
 	// failed Start. Defaults to defaultApplyLimits; tests override it.
@@ -146,22 +136,21 @@ type FirecrackerManager struct {
 // kernelImage is the path to a Firecracker-compatible vmlinux ELF kernel.
 func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *FirecrackerManager {
 	m := &FirecrackerManager{
-		store:              NewMemoryStore(),
-		fcBin:              fcBin,
-		kernelImage:        kernelImage,
-		mkCmd:              defaultCommandFunc,
-		hchecker:           NewHealthChecker(),
-		vmSockPath:         fcSocketPath,
-		cfgPathForProcess:  func(p string) string { return p },
-		shutdownAPI:        fcRequestPowerdown,
-		shutdownPath:       fcVsockPath,
-		rewriteConfigPaths: func(*fcVMConfig) {},
-		vmmLogPath:         func(id string) string { return filepath.Join(qmpRuntimeDir(), "fc-"+id+"-vmm.log") },
-		readVMMLog:         os.ReadFile,
-		shutdownGrace:      fcStopGracePeriod,
-		applyLimits:        defaultApplyLimits,
+		store:             NewMemoryStore(),
+		fcBin:             fcBin,
+		kernelImage:       kernelImage,
+		mkCmd:             defaultCommandFunc,
+		hchecker:          NewHealthChecker(),
+		vmSockPath:        nativeFCSocketPath,
+		cfgPathForProcess: func(p string) string { return p },
+		shutdownAPI:       nativeFCShutdown,
+		// Spark raises a power button, which the guest handles.
+		shutdownPath:  nativeFCSocketPath,
+		vmmLogPath:    func(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+"-vmm.log") },
+		readVMMLog:    os.ReadFile,
+		shutdownGrace: nativeFCStopGracePeriod,
+		applyLimits:   defaultApplyLimits,
 	}
-	platformInitFC(m)
 	for _, o := range opts {
 		o(m)
 	}
@@ -194,9 +183,6 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if err := m.validateFCPlatform(v.Cfg); err != nil {
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
 	}
-	if err := validatePortNetwork(v.Cfg); err != nil {
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
-	}
 	// The API and vsock sockets, the config file and the VMM log live in the
 	// private runtime dir; without one the VM is not started.
 	if _, err := vmRuntimeDir(); err != nil {
@@ -204,22 +190,6 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	}
 	if err := v.transition(StateStarting); err != nil {
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
-	}
-
-	// Give this VM its own uniquely named TAP device. Several VMs can share a
-	// network (and its bridge), but a TAP can be enslaved to only one VM, so the
-	// device name must be per-VM rather than per-network.
-	if !sparkHost && v.Cfg.NetworkName != "" && v.Cfg.TapName == "" {
-		v.Cfg.TapName = tapDeviceName(v.ID)
-	}
-
-	// Firecracker, unlike QEMU, does not create the tap or wire the bridge: it
-	// opens an existing tap by name. Set up the persistent tap + bridge here,
-	// before launching, so the guest is reachable on the host network.
-	if !sparkHost && v.Cfg.NetworkName != "" {
-		if err := setupTAPNetwork(v.Cfg); err != nil {
-			slog.Warn(vmmName+" start: network setup failed", "vm_id", id, "err", err)
-		}
 	}
 
 	// Boot off a private per-VM clone of the base image. Firecracker opens the
@@ -246,7 +216,11 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		}
 	}()
 	sockPath := m.vmSockPath(id)
-	cfgPath, err := m.writeFCConfig(id, v.Cfg, rootfs)
+	// A daemon that crashed may have left this VM's socket behind, and a
+	// VMM cannot bind over it. The path is the VM's own, in the private
+	// runtime dir, and the start claim keeps any other user of it away.
+	_ = os.Remove(sockPath)
+	cfgPath, err := m.writeNativeFCConfig(id, v.Cfg, rootfs)
 	if err != nil {
 		_ = v.transition(StateStopped)
 		_ = os.Remove(rootfs)
@@ -259,36 +233,15 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		}
 	}()
 
-	// --log-path separates Linux Firecracker's VMM log lines from stdout so
-	// only the VM serial console reaches logBuf. The macOS adapter writes its
-	// diagnostics to stderr, which is captured below, and has no --log-path.
+	// Spark writes its diagnostics to stderr, which joins the console below.
 	vmmLog := m.vmmLogPath(id)
-	// Firecracker opens --log-path without O_CREAT and aborts if the file is
-	// missing ("Could not initialize logger: ... No such file or directory"),
-	// so create it before launching on Linux. The macOS adapter does not use it.
-	if !sparkHost {
-		if err := ensureFile(vmmLog); err != nil {
-			_ = v.transition(StateStopped)
-			_ = os.Remove(cfgPath)
-			_ = os.Remove(rootfs)
-			return fmt.Errorf(vmmName+" start %s: create vmm log: %w", id, err)
-		}
-	}
 	if err := m.preflightFCConfig(ctx, v.Cfg, cfgPath); err != nil {
 		_ = v.transition(StateStopped)
 		_ = os.Remove(rootfs)
 		_ = os.Remove(vmmLog)
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
 	}
-	args := []string{"--api-sock", sockPath, "--config-file", m.cfgPathForProcess(cfgPath), "--log-path", vmmLog}
-	if v.Cfg.ImageKernel == imageKernelJerboa {
-		// The Rust kernel finds its devices on PCI only.
-		args = append(args, "--enable-pci")
-	}
-	cmd := m.mkCmd(ctx, m.fcBin, args...)
-	if sparkHost {
-		cmd = m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
-	}
+	cmd := m.mkCmd(ctx, m.fcBin, "--api-sock", sockPath, "--config-file", cfgPath)
 
 	var stdout io.Writer = &v.logBuf
 	if v.Cfg.Attach {
@@ -301,24 +254,9 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		stdout = io.MultiWriter(&v.logBuf, pipe)
 	}
 	cmd.Stdout = stdout
-	cmd.Stderr = io.Discard
-	if sparkHost {
-		cmd.Stderr = &v.logBuf
-	}
+	cmd.Stderr = &v.logBuf
 
-	// The guest connects as it boots: the daemon listens first.
-	control, err := m.listenFCControl(v)
-	if err != nil {
-		_ = v.transition(StateStopped)
-		_ = os.Remove(rootfs)
-		_ = os.Remove(vmmLog)
-		return fmt.Errorf(vmmName+" start %s: %w", id, err)
-	}
 	if err := cmd.Start(); err != nil {
-		if control != nil {
-			control.Close()
-			_ = os.Remove(fcControlPath(v.ID))
-		}
 		_ = v.transition(StateStopped)
 		_ = os.Remove(cfgPath)
 		_ = os.Remove(rootfs)
@@ -333,7 +271,6 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	v.proc = &osProcess{cmd.Process}
 	v.pid = cmd.Process.Pid
 	v.StartedAt = &now
-	v.control = control
 	v.mu.Unlock()
 
 	// Wire per-VM runtime stats from the firecracker process PID + tap device,
@@ -389,20 +326,6 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		return fmt.Errorf(vmmName+" start %s: record running state: %w", id, err)
 	}
 
-	// A published port that never binds is a broken run, so a port-forwarder start
-	// failure FAILS the run instead of leaving a "running" VM whose published port
-	// silently does not work.
-	if len(v.Cfg.PortMaps) > 0 && runtime.GOOS == "linux" {
-		fwd, fwdErr := network.PublishPorts(v.Cfg.IPAddress, v.Cfg.bridge(), toNetworkPortForwards(v.Cfg.PortMaps))
-		if fwdErr != nil {
-			abort()
-			return fmt.Errorf(vmmName+" start %s: publish ports: %w", id, fwdErr)
-		}
-		v.mu.Lock()
-		v.portFwd = fwd
-		v.mu.Unlock()
-	}
-
 	prepareNativeFCHealth(v)
 	m.hchecker.Start(ctx, v)
 	go m.monitor(v, cmd, exit, sockPath, cfgPath, vmmLog, rootfs)
@@ -428,24 +351,23 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 	if v.GetState() == StateStopped {
 		return nil
 	}
-	if err := v.transition(StateStopping); err != nil {
+	progress, err := m.beginStopping(v)
+	if err != nil {
 		return fmt.Errorf(vmmName+" stop %s: %w", id, err)
 	}
-	_ = m.store.Save(v)
-	m.hchecker.Stop(v.ID)
-	v.SetExplicitStop()
+	if progress == stopDone {
+		return nil
+	}
 
 	v.mu.RLock()
 	proc := v.proc
-	control := v.control
 	v.mu.RUnlock()
 	if proc == nil {
 		return nil
 	}
-
-	// The Rust kernel is asked on its control channel: it signals the
-	// program, waits for it and settles the disks before it powers off.
-	if control != nil && control.Shutdown(fcJerboaGrace(m.shutdownGrace), uint8(syscall.SIGTERM)) {
+	if progress == stopUnderway {
+		// An earlier stop or kill already asked the VMM to exit: wait for
+		// that exit, within the same grace, instead of asking again.
 		select {
 		case <-v.Done():
 			return nil
@@ -458,11 +380,9 @@ func (m *FirecrackerManager) Stop(ctx context.Context, id string) error {
 		return nil
 	}
 
-	// Ask the guest to shut down: Nanos sends SIGTERM to its processes, waits
-	// for them, and syncs its filesystems before powering off. On Linux the
-	// request goes over vsock (upstream Firecracker has no power button and its
-	// SendCtrlAltDel only exists on x86); the macOS VMM raises a power button.
-	// If the guest cannot take the request, terminate the VMM directly instead
+	// Ask the guest to shut down: Spark raises a power button, on which the
+	// kernel signals the program, waits for it and settles its disks before
+	// powering off. If the guest cannot take the request, terminate the VMM directly instead
 	// of waiting out the grace period: the root disk is a per-VM clone
 	// discarded on exit, and volume writes the guest already flushed are on
 	// host storage (volumes default to cache_type Writeback).
@@ -499,12 +419,13 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	if v.GetState() == StateStopped {
 		return nil
 	}
-	if err := v.transition(StateStopping); err != nil {
+	progress, err := m.beginStopping(v)
+	if err != nil {
 		return fmt.Errorf(vmmName+" kill %s: %w", id, err)
 	}
-	_ = m.store.Save(v)
-	m.hchecker.Stop(v.ID)
-	v.SetExplicitStop()
+	if progress == stopDone {
+		return nil
+	}
 
 	v.mu.RLock()
 	proc := v.proc
@@ -517,23 +438,47 @@ func (m *FirecrackerManager) Kill(_ context.Context, id string) error {
 	return nil
 }
 
+// stopProgress is what beginStopping found.
+type stopProgress int
+
+const (
+	// stopStarted: v was running and is stopping now; the caller stops it.
+	stopStarted stopProgress = iota
+	// stopUnderway: an earlier stop or kill is stopping v already.
+	stopUnderway
+	// stopDone: v stopped before the caller got to it.
+	stopDone
+)
+
+// beginStopping moves v to stopping for a stop or kill holding its claim.
+// Stop and Kill release the claim once the VMM has been asked to exit, but
+// v stays stopping until the monitor sees that exit; a stop or kill that
+// claims v in between finds it stopping already, and the monitor may also
+// mark it stopped after the caller last looked. Both are reported instead
+// of failing on the transition: a state that has moved past running only
+// moves on to stopped while the caller holds the claim.
+func (m *FirecrackerManager) beginStopping(v *VM) (stopProgress, error) {
+	if err := v.transition(StateStopping); err != nil {
+		switch v.GetState() {
+		case StateStopping:
+			return stopUnderway, nil
+		case StateStopped:
+			return stopDone, nil
+		}
+		return stopStarted, err
+	}
+	_ = m.store.Save(v)
+	m.hchecker.Stop(v.ID)
+	v.SetExplicitStop()
+	return stopStarted, nil
+}
+
 // Signal sends sig to the VM. SIGKILL kills the host process immediately;
 // all other signals use the normal graceful Stop lifecycle, including its
 // exclusive claim, stopping state, timeout and OS-level fallback.
 func (m *FirecrackerManager) Signal(ctx context.Context, id string, sig os.Signal) error {
 	if sig == syscall.SIGKILL {
 		return m.Kill(ctx, id)
-	}
-	// The Rust kernel raises the signal on the program itself.
-	if n, ok := sig.(syscall.Signal); ok && n > 0 && n < 65 {
-		if v, err := m.store.Resolve(id); err == nil {
-			v.mu.RLock()
-			control := v.control
-			v.mu.RUnlock()
-			if control != nil && control.Signal(uint8(n)) {
-				return nil
-			}
-		}
 	}
 	return m.Stop(ctx, id)
 }
@@ -584,58 +529,6 @@ func (m *FirecrackerManager) List() []*VM {
 	return m.store.List()
 }
 
-// setupTAPNetwork creates the persistent tap device and (idempotently) the
-// bridge, attaching the tap so the guest's static IP is reachable from the
-// host. Both hypervisors must do this before the process launches: the tap has
-// to exist and be bridged before the guest brings its interface up. (QEMU is
-// told script=no,downscript=no so it consumes this pre-made tap instead of
-// running /etc/qemu-ifup.)
-func setupTAPNetwork(cfg Config) error {
-	if cfg.GatewayIP != "" {
-		// Fail closed: a guest is never put on a bridge the guard does not
-		// protect. Checked before anything is created on the host.
-		if err := network.RequireGuard(); err != nil {
-			return err
-		}
-	}
-	if err := network.CreateTAPDevice(cfg.tapDevice()); err != nil {
-		return err
-	}
-	if cfg.GatewayIP == "" {
-		return nil
-	}
-	bridgeName := cfg.bridge()
-	mask := cfg.SubnetMask
-	if mask == "" {
-		mask = "24"
-	}
-	if err := network.EnsureBridge(network.BridgeConfig{Name: bridgeName, CIDR: cfg.GatewayIP + "/" + mask}); err != nil {
-		return err
-	}
-	if cfg.IPAddress != "" {
-		// Bind the tap to the guest's MAC and IP before the guest can send.
-		if err := network.GuardTap(cfg.tapDevice(), guestMACFromIP(cfg.IPAddress), cfg.IPAddress); err != nil {
-			return err
-		}
-	}
-	return network.AttachTAP(cfg.tapDevice(), bridgeName)
-}
-
-// teardownTAPNetwork undoes setupTAPNetwork for one VM. The bridge is left in
-// place: it may be shared by other VMs and belongs to the network.
-func teardownTAPNetwork(cfg Config, vmID, who string) {
-	tap := cfg.tapDevice()
-	if err := network.DetachTAP(tap); err != nil {
-		slog.Debug(who+": detach tap", "vm_id", vmID, "err", err)
-	}
-	if err := network.DeleteTAPDevice(tap); err != nil {
-		slog.Debug(who+": delete tap", "vm_id", vmID, "err", err)
-	}
-	if cfg.IPAddress != "" {
-		network.UnguardTap(tap, guestMACFromIP(cfg.IPAddress), cfg.IPAddress)
-	}
-}
-
 // Preserve supervisor failures even after the guest has emitted normal output.
 // The attached stream must receive the diagnostic before its writer closes.
 func recordFCExit(log io.Writer, attached io.Writer, err error) {
@@ -668,13 +561,7 @@ func watchFCExit(cmd *exec.Cmd) *fcExit {
 func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPath, cfgPath, vmmLog, rootfs string) {
 	defer recoverGoroutine(vmmName+" monitor", v.ID)
 	exitErr := waitFCProcess(cmd, exit, sockPath)
-	// Whether the run failed: the VMM's own failure, or the program's status
-	// the Rust kernel says on its channel, where Firecracker ends with 0
-	// whatever it was.
 	failure := exitErr
-	if code, known := closeFCControl(v); known && code != 0 && failure == nil {
-		failure = fmt.Errorf("guest exited with code %d", code)
-	}
 	now := time.Now()
 	v.mu.Lock()
 	explicitStop := v.explicitStop
@@ -695,15 +582,7 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 			_ = v.logPipeWriter.CloseWithError(failure)
 		}
 	}
-	fwd := v.portFwd
-	v.portFwd = nil
 	v.mu.Unlock()
-	if fwd != nil {
-		fwd.Close()
-	}
-	if v.Cfg.NetworkName != "" {
-		teardownTAPNetwork(v.Cfg, v.ID, vmmName+" monitor")
-	}
 
 	// If the VM died with no serial output (e.g. Firecracker couldn't start the
 	// microVM), surface the VMM log so `jerboa logs` shows the actual error.
@@ -722,9 +601,6 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 		cleanup()
 	}
 	_ = os.Remove(sockPath)
-	if !sparkHost {
-		_ = os.Remove(fcVsockPath(v.ID))
-	}
 	cleanupFCConfig(cfgPath)
 	_ = os.Remove(vmmLog)
 	_ = os.Remove(rootfs)
@@ -745,12 +621,8 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	if v.Cfg.Restart.Policy == RestartNever || v.Cfg.Restart.Policy == "" {
 		return
 	}
-	// Firecracker has no isa-debug-exit channel, so there is no guest-exit-code
-	// encoding to recover (that decoding is QEMU-specific — applying it here would
-	// misread a plain Firecracker exit(1) as a clean guest exit(0)). The failure
-	// signal is simply the raw hypervisor result: any abnormal (non-nil) exit is a
-	// failure. QEMU, wired with isa-debug-exit, gets the precise clean-vs-crash
-	// decision from isFailureExit instead.
+	// Spark reports the guest's own exit code, so a failure is any exit that
+	// is not a clean guest exit(0).
 	shouldRestart := v.Cfg.Restart.Policy == RestartAlways ||
 		(v.Cfg.Restart.Policy == RestartOnFailure && failure != nil)
 	if !shouldRestart {
@@ -823,160 +695,6 @@ func (m *FirecrackerManager) restartVM(old *VM) {
 	}
 }
 
-// writeFCConfig generates and writes the Firecracker JSON config file for v.
-// Returns the path to the written file.
-func (m *FirecrackerManager) writeFCConfig(id string, cfg Config, rootfsPath string) (string, error) {
-	if sparkHost {
-		return m.writeNativeFCConfig(id, cfg, rootfsPath)
-	}
-	memMiB, err := parseMiB(cfg.Memory)
-	if err != nil {
-		return "", fmt.Errorf("parse memory %q: %w", cfg.Memory, err)
-	}
-	cpus := cfg.CPUs
-	if cpus <= 0 {
-		cpus = 1
-	}
-
-	kernel, bootArgs := m.kernelImage, buildFCBootArgs(cfg)
-	if cfg.ImageKernel == imageKernelJerboa {
-		// The Rust kernel takes its configuration on the control channel;
-		// it ignores what Firecracker puts on its command line.
-		kernel, bootArgs = m.jerboaKernel, "jerboa"
-	}
-
-	fcCfg := fcVMConfig{
-		BootSource: fcBootSource{
-			KernelImagePath: kernel,
-			BootArgs:        bootArgs,
-		},
-		Drives: []fcDrive{
-			{
-				DriveID:      "rootfs",
-				PathOnHost:   rootfsPath,
-				IsRootDevice: true,
-				IsReadOnly:   false,
-				// The root disk is a private per-VM clone deleted on exit, so
-				// guest flushes buy no durability there.
-				CacheType:   fcCacheUnsafe,
-				IoEngine:    fcIOEngine(cfg),
-				RateLimiter: fcRootRateLimiter(cfg),
-			},
-		},
-		MachineConfig: fcMachineConfig{
-			VcpuCount:  cpus,
-			MemSizeMib: memMiB,
-			HugePages:  fcHugePages(memMiB),
-		},
-		Balloon: fcBalloonConfig(),
-	}
-
-	for i, vol := range cfg.Volumes {
-		fcCfg.Drives = append(fcCfg.Drives, fcDrive{
-			DriveID:      fmt.Sprintf("vol%d", i),
-			PathOnHost:   vol.DiskPath,
-			IsRootDevice: false,
-			IsReadOnly:   vol.ReadOnly,
-			CacheType:    fcVolumeCacheType(cfg),
-			IoEngine:     fcIOEngine(cfg),
-		})
-	}
-
-	if cfg.NetworkName != "" {
-		fcCfg.NetworkInterfaces = []fcNetworkInterface{
-			{
-				IfaceID:     "eth0",
-				HostDevName: cfg.tapDevice(),
-				// Firecracker leaves the guest NIC MAC unset otherwise, and Nanos
-				// ends up with an all-zero MAC that bridges drop (ARP never
-				// resolves). Assign a stable locally-administered MAC, like ops.
-				GuestMAC: guestMACFromIP(cfg.IPAddress),
-			},
-		}
-	}
-
-	// The vsock device carries jerboa stop's power-down request to the guest,
-	// and the Rust kernel's control channel.
-	// Firecracker binds the socket itself and refuses an existing path, which a
-	// VMM that was killed leaves behind.
-	vsockPath := fcVsockPath(id)
-	if err := os.Remove(vsockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("remove stale "+vmmName+" vsock socket: %w", err)
-	}
-	fcCfg.Vsock = &fcVsock{GuestCID: fcGuestCID, UDSPath: vsockPath}
-
-	if m.metricsDir != "" {
-		// Firecracker opens an existing metrics file; it does not create one.
-		if err := os.MkdirAll(m.metricsDir, 0o700); err != nil {
-			return "", fmt.Errorf("create "+vmmName+" metrics dir: %w", err)
-		}
-		metricsPath := filepath.Join(m.metricsDir, "fc-"+id+"-metrics.json")
-		f, err := os.OpenFile(metricsPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
-			return "", fmt.Errorf("create "+vmmName+" metrics file: %w", err)
-		}
-		_ = f.Close()
-		fcCfg.Metrics = &fcMetrics{MetricsPath: metricsPath}
-	}
-
-	m.rewriteConfigPaths(&fcCfg)
-	data, err := json.MarshalIndent(fcCfg, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("marshal "+vmmName+" config: %w", err)
-	}
-	cfgPath := fcConfigPath(id)
-	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
-		return "", fmt.Errorf("write "+vmmName+" config: %w", err)
-	}
-	return cfgPath, nil
-}
-
-// buildFCBootArgs constructs the kernel boot_args string for Nanos on Firecracker.
-// Nanos reads environment variables and network config from kernel boot arguments
-// (unlike QEMU where fw_cfg is used).
-func buildFCBootArgs(cfg Config) string {
-	// Standard args required by Firecracker + Nanos.
-	args := "console=ttyS0 reboot=k panic=1 pci=off"
-
-	// Environment variables: Nanos reads "environment.KEY=VALUE" from boot args.
-	for _, kv := range cfg.Env {
-		args += " environment." + kv
-	}
-
-	// Static network config via boot args (TAP only), using the interface-scoped
-	// form ops uses: "en1.ipaddr=… en1.netmask=… en1.gateway=…". Nanos'
-	// cmdline_apply turns the "en1." prefix into a nested en1 tuple that
-	// init_network_iface looks up directly (the bare root-level form only hits a
-	// deprecated fallback that assigns the address but does not fully bring the
-	// interface up). The mask must be dotted-quad, not a CIDR suffix.
-	if cfg.NetworkName != "" && cfg.IPAddress != "" {
-		mask := cfg.SubnetMask
-		if mask == "" {
-			mask = "24"
-		}
-		args += fmt.Sprintf(" en1.ipaddr=%s en1.netmask=%s", cfg.IPAddress, cidrToNetmask(mask))
-		if cfg.GatewayIP != "" {
-			args += fmt.Sprintf(" en1.gateway=%s", cfg.GatewayIP)
-		}
-		// The bridge's MTU; Nanos sizes its RX buffers and TCP segments from it.
-		args += fmt.Sprintf(" en1.mtu=%d", netconst.BridgeMTU)
-	}
-
-	// Volume mount points: Nanos reads "mounts.LABEL=/path" from boot args and,
-	// via cmdline_apply, builds a nested "mounts" tuple that storage_set_mountpoints
-	// consumes (init.c, applied before the unix process starts). Each attached
-	// volume is matched to a mount by its TFS label. No fw_cfg is needed on
-	// Firecracker — the cmdline is delivered directly, unlike QEMU.
-	for _, vol := range cfg.Volumes {
-		if vol.Label == "" || vol.GuestPath == "" {
-			continue
-		}
-		args += fmt.Sprintf(" mounts.%s=%s", vol.Label, vol.GuestPath)
-	}
-
-	return args
-}
-
 // guestMACFromIP derives a stable, locally-administered unicast MAC from a
 // guest IPv4 address (e.g. 10.100.0.6 -> "AA:FC:0A:64:00:06"). The AA:FC prefix
 // is locally administered (matching ops' convention); the four IPv4 octets keep
@@ -995,20 +713,6 @@ func guestMACFromIP(ip string) string {
 		octets[i] = n
 	}
 	return fmt.Sprintf("AA:FC:%02X:%02X:%02X:%02X", octets[0], octets[1], octets[2], octets[3])
-}
-
-// cidrToNetmask converts a CIDR prefix string (e.g. "24") to a dotted-quad
-// netmask (e.g. "255.255.255.0"). Invalid input falls back to a /24 mask.
-func cidrToNetmask(cidr string) string {
-	n, err := strconv.Atoi(cidr)
-	if err != nil || n < 0 || n > 32 {
-		n = 24
-	}
-	var mask uint32 = 0xffffffff << (32 - n)
-	if n == 0 {
-		mask = 0
-	}
-	return fmt.Sprintf("%d.%d.%d.%d", byte(mask>>24), byte(mask>>16), byte(mask>>8), byte(mask))
 }
 
 // parseMiB converts a QEMU-style memory string ("256M", "1G", "512") to MiB.
@@ -1049,84 +753,8 @@ func parseMiB(mem string) (int, error) {
 	}
 }
 
-const (
-	// fcGuestCID is the guest's vsock context ID; 0-2 are reserved.
-	fcGuestCID = 3
-	// fcVsockPowerdownPort must match VIRTIO_SOCK_POWERDOWN_PORT in
-	// kernel/src/virtio/virtio_socket.c. A host connection to it makes Nanos
-	// run its power button shutdown path.
-	fcVsockPowerdownPort = 0x4a425057
-	// fcStopGracePeriod leaves room for Nanos' own 30-second SIGTERM grace
-	// period (UNIX_SHUTDOWN_TIMEOUT_SECS) plus the final filesystem sync before
-	// the VMM is killed, matching the macOS backend.
-	fcStopGracePeriod = 40 * time.Second
-)
-
-// fcVsockHandshakeTimeout bounds the power-down handshake. The guest answers
-// from its virtio interrupt handler, so only a guest without a running vsock
-// driver comes close to it. A variable so tests can shorten it.
-var fcVsockHandshakeTimeout = 3 * time.Second
-
-// fcVsockPath is the host socket backing the VM's vsock device.
-func fcVsockPath(id string) string {
-	return filepath.Join(qmpRuntimeDir(), "fc-"+id+"-vsock.sock")
-}
-
-// fcRequestPowerdown asks the guest to power down through Firecracker's vsock
-// device, using its host-initiated connection protocol: write "CONNECT <port>"
-// and read "OK <host port>" once the guest accepts. A kernel without the
-// handler resets the connection, which Firecracker reports by closing the
-// socket without a reply.
-func fcRequestPowerdown(udsPath string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), fcVsockHandshakeTimeout)
-	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", udsPath)
-	if err != nil {
-		return fmt.Errorf("fc power-down: connect vsock: %w", err)
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(fcVsockHandshakeTimeout)); err != nil {
-		return fmt.Errorf("fc power-down: %w", err)
-	}
-	if _, err := fmt.Fprintf(conn, "CONNECT %d\n", fcVsockPowerdownPort); err != nil {
-		return fmt.Errorf("fc power-down: send request: %w", err)
-	}
-	reply, err := bufio.NewReader(io.LimitReader(conn, 64)).ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("fc power-down: guest did not accept the request: %w", err)
-	}
-	if !strings.HasPrefix(reply, "OK ") {
-		return fmt.Errorf("fc power-down: unexpected reply %q", strings.TrimSpace(reply))
-	}
-	return nil
-}
-
-// ensureFile creates an empty file at path (and any missing parent dirs) if it
-// does not already exist.
-func ensureFile(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create dir for %s: %w", path, err)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|openNoFollow, 0o600) //nolint:gosec // daemon-owned runtime log path
-	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", path, err)
-	}
-	return nil
-}
-
-func fcSocketPath(id string) string {
-	return filepath.Join(qmpRuntimeDir(), "fc-"+id+".sock")
-}
-
-func fcConfigPath(id string) string {
-	return filepath.Join(qmpRuntimeDir(), "fc-"+id+"-config.json")
-}
-
-// rootfsPath returns the per-VM ephemeral root disk path. Firecracker has no
-// QEMU-style snapshot=on copy-on-write, so each VM boots off a private clone of
+// rootfsPath returns the per-VM ephemeral root disk path. Spark has no
+// copy-on-write disk, so each VM boots off a private clone of
 // the base image instead of the shared store image. This keeps the base image
 // pristine and lets several VMs run from the same image at once without both
 // guests writing to the same backing file (silent filesystem corruption).
@@ -1134,67 +762,10 @@ func (m *FirecrackerManager) rootfsPath(id string) string {
 	return filepath.Join(bootDiskDir(m.diskDir), fcRootfsPrefix+id+fcRootfsSuffix)
 }
 
-// Firecracker VM config JSON types.
-
-type fcVMConfig struct {
-	BootSource        fcBootSource         `json:"boot-source"`
-	Drives            []fcDrive            `json:"drives"`
-	MachineConfig     fcMachineConfig      `json:"machine-config"`
-	NetworkInterfaces []fcNetworkInterface `json:"network-interfaces,omitempty"`
-	Vsock             *fcVsock             `json:"vsock,omitempty"`
-	Metrics           *fcMetrics           `json:"metrics,omitempty"`
-	Balloon           *fcBalloon           `json:"balloon,omitempty"`
-}
-
-// fcVsock is the Linux guest's virtio-vsock device. Firecracker listens on
-// UDSPath for host-initiated connections ("CONNECT <port>\n").
-type fcVsock struct {
-	GuestCID uint32 `json:"guest_cid"`
-	UDSPath  string `json:"uds_path"`
-}
-
-type fcMetrics struct {
-	MetricsPath string `json:"metrics_path"`
-}
-
-type fcBootSource struct {
-	KernelImagePath string `json:"kernel_image_path"`
-	BootArgs        string `json:"boot_args,omitempty"`
-}
-
-// fcDrive is shared with the macOS VMM, whose schema rejects unknown fields:
-// the optional fields must stay omitempty and are only set on Linux.
+// fcDrive is a drive in Spark's config, whose schema rejects unknown fields.
 type fcDrive struct {
-	DriveID      string         `json:"drive_id"`
-	PathOnHost   string         `json:"path_on_host"`
-	IsRootDevice bool           `json:"is_root_device"`
-	IsReadOnly   bool           `json:"is_read_only"`
-	CacheType    string         `json:"cache_type,omitempty"`
-	IoEngine     string         `json:"io_engine,omitempty"`
-	RateLimiter  *fcRateLimiter `json:"rate_limiter,omitempty"`
-}
-
-// fcRateLimiter is Firecracker's per-drive token bucket rate limiter.
-type fcRateLimiter struct {
-	Bandwidth *fcTokenBucket `json:"bandwidth,omitempty"`
-	Ops       *fcTokenBucket `json:"ops,omitempty"`
-}
-
-// fcTokenBucket allows Size tokens (bytes or operations) per RefillTime ms.
-type fcTokenBucket struct {
-	Size       int64 `json:"size"`
-	RefillTime int64 `json:"refill_time"`
-}
-
-type fcMachineConfig struct {
-	VcpuCount  int    `json:"vcpu_count"`
-	MemSizeMib int    `json:"mem_size_mib"`
-	SMT        bool   `json:"smt"`
-	HugePages  string `json:"huge_pages,omitempty"`
-}
-
-type fcNetworkInterface struct {
-	IfaceID     string `json:"iface_id"`
-	HostDevName string `json:"host_dev_name"`
-	GuestMAC    string `json:"guest_mac,omitempty"`
+	DriveID      string `json:"drive_id"`
+	PathOnHost   string `json:"path_on_host"`
+	IsRootDevice bool   `json:"is_root_device"`
+	IsReadOnly   bool   `json:"is_read_only"`
 }

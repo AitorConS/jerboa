@@ -5,8 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/spf13/cobra"
+
+	"github.com/AitorConS/jerboa/internal/builder"
 )
 
 // newInitCmd scaffolds a commented unikernel.toml in a project directory, so

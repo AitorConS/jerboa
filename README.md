@@ -41,11 +41,10 @@ Docker imports, package provenance and Spark acceptance.
   - static ELF binaries
   - Go, Node.js, Python, Rust, and `raw` (package-driven) projects
 - **Run** VMs on:
-  - a microVM engine, the default wherever the machine can run it: Firecracker
-    on Linux and WSL2 with KVM, and on Apple Silicon with macOS 26
-    [Spark](https://github.com/AitorConS/Spark), our Hypervisor.framework fork
-    of Firecracker
-  - QEMU otherwise (KVM on Linux when available; HVF for native ARM64 guests on macOS)
+  - [Spark](https://github.com/JerboaVM/Spark), Jerboa's own microVM monitor
+    (Firecracker-API compatible) and the only hypervisor on every platform:
+    KVM on Linux, Hypervisor.framework on Apple Silicon with macOS 26, and the
+    Windows Hypervisor Platform on Windows
 - **Distribute** images through a registry (`registry.jerboa.dev` by default):
   - `push` uploads an image's recipe and only the files the registry lacks; `pull` rebuilds the disk locally and verifies it byte for byte
   - Sigstore signatures from trusted publishers, verified before anything is downloaded
@@ -53,8 +52,8 @@ Docker imports, package provenance and Spark acceptance.
   - `jerboa run` pulls an image it does not have yet
 - **Manage**:
   - images and volumes
-  - in-place VM snapshots (Firecracker on Linux, Spark on macOS)
-  - bridge networks with TAP-backed guest connectivity
+  - in-place VM snapshots (C-kernel VMs on macOS)
+  - userspace networks: a switch in the daemon and Spark's user-mode networking, with no bridges or TAP devices
   - internal DNS for service discovery
   - compose stacks
 - **Observe**:
@@ -68,10 +67,12 @@ Docker imports, package provenance and Spark acceptance.
 ### Runtime constraints worth knowing up front
 
 - Stable releases target Linux and Windows/WSL2; native macOS ARM64 is a development preview.
-- On Linux, guests reach neither the host nor private networks, and a VM on a network needs `nftables` for that isolation.
-- On Linux and Windows/WSL2, published ports reach a VM through a managed network. `jerboa run -p 8080:80 app` without `--network` puts the VM on the `default` network, which the daemon creates the first time it is needed; VMs that publish no ports get no network. There is no SLIRP fallback.
-- Linux publishes TCP and UDP ports through kernel NAT (nftables), the default where it is available. The userspace proxy, used with `jerboad --port-publish proxy`, on WSL2 and where kernel NAT is missing, forwards both TCP and UDP (UDP per client address, with a 90-second idle timeout).
-- macOS provides userspace networks, guest DNS, TCP/UDP forwarding and optional explicit x86 emulation.
+- On Linux, `jerboad` runs unprivileged: it needs no root and no `CAP_NET_ADMIN`, only read and write access to `/dev/kvm` (membership of the `kvm` group).
+- By default guests reach public addresses only, not the host or private networks; `jerboad --spark-security` replaces that policy.
+- On Linux, published ports reach a VM through a managed network. `jerboa run -p 8080:80 app` without `--network` puts the VM on the `default` network, which the daemon creates the first time it is needed; VMs that publish no ports get no network.
+- The daemon publishes TCP and UDP ports with a userspace forwarder on every platform.
+- Linux and Windows boot only the Rust kernel (`jerboa build --kernel jerboa`, the default there); the C kernel boots on macOS only. There is no x86 emulation: an image runs on a host of its own architecture.
+- macOS provides userspace networks, guest DNS and TCP/UDP forwarding.
 - macOS uses CPU priority and an RSS watchdog as resource controls; these do not provide Linux cgroup isolation guarantees.
 
 See [Architecture](docs/architecture.md) for the full component breakdown.
@@ -180,7 +181,6 @@ Artifacts are written to `dist/`. Useful targets:
 | `make -j2 build` | Build both binaries in parallel |
 | `make kernel` | Build the Nanos-derived kernel tree (see `kernel/Makefile`) |
 | `make test` | Run the unit test suite with race detection and coverage |
-| `make test-integration` | Run integration tests (`tests/integration/`) |
 | `make test-kernel` | Run kernel unit tests |
 | `make e2e` | Run end-to-end tests (`tests/e2e/`) |
 | `make smoke` | Build the CLI and run the smoke test binary against it |
@@ -201,9 +201,9 @@ cmd/jerboa-sign/    image signing tool
 cmd/jerboa-verify/  release manifest verification
 cmd/jerboa-manifest/manifest tooling
 cmd/jerboa-smoke/, cmd/jerboa-bench/, cmd/jerboa-determinism/   test and measurement tools
-internal/vm/        VM lifecycle: QEMU, Firecracker, stats, persistence
+internal/vm/        VM lifecycle: Spark, stats, persistence
 internal/image/     image store and build pipeline
-internal/network/   bridge, TAP, IPAM, port forwarder
+internal/network/   userspace switch, IPAM, port forwarder
 internal/compose/   compose parser and ordering
 internal/registry/, internal/ociregistry/, internal/ociblob/   image registry client
 internal/snapshot/, internal/volume/   snapshots and volumes
@@ -215,7 +215,7 @@ distro/             Windows WSL2 distro rootfs build
 scripts/            installers, package build scripts and release tooling (scripts/release/)
 examples/           sample projects (Go, Node, Python, Ruby, databases, ...)
 docs/               documentation source consumed by Jerboa_Public_Docs
-tests/integration/, tests/e2e/, tests/upgrade/   higher-level test suites
+tests/integration/, tests/e2e/                   higher-level test suites
 ```
 
 ## Documentation

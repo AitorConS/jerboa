@@ -40,8 +40,8 @@ jerboa doctor --deep   # also re-reads every image disk against its digest
 ```
 
 It reports on the CLI's config and credentials files, hardware virtualization,
-whether the daemon answers and runs the same version as the CLI, the
-hypervisor, free disk space, and the consistency of images, VMs, volumes,
+whether the daemon answers and runs the same version as the CLI, free disk
+space, and the consistency of images, VMs, volumes,
 networks and snapshots. Each finding comes with the command that fixes it.
 When the daemon does not answer, the local checks still run and the daemon is
 reported as the problem, with the command that starts it on this platform.
@@ -442,9 +442,8 @@ caller owns.
 
 ### `--port requires --network`
 
-On Linux and Windows, port publishing goes through a managed network's bridge
-(kernel NAT or the userspace proxy, see `jerboad --port-publish` in the CLI
-reference); there is no SLIRP fallback. Current versions put a VM that
+On Linux, a published port reaches the VM through a managed network. Current
+versions put a VM that
 publishes ports without `--network` on the
 [`default` network]({% link cli-reference.md %}#the-default-network); this
 error comes from an older `jerboa` or `jerboad`.
@@ -474,82 +473,27 @@ jerboa network rm default
 
 ### UDP port mapping does not forward
 
-Every port publishing mode forwards UDP: kernel NAT where nftables is
-available, and the userspace proxy with `--port-publish proxy`, on WSL2 or
-when kernel NAT is unavailable. Daemons before this change skipped UDP
-mappings on the proxy with the warning `UDP needs kernel NAT`; upgrade if the
-daemon log shows it.
+The daemon's userspace forwarder publishes UDP as it does TCP. It keeps one
+flow per client address and ends it 30 seconds after the guest last replied;
+the next datagram from that client opens a new one. The guest sees the host's
+gateway as the source, not the client's own address. Publish UDP ports that
+only local clients need on `127.0.0.1`, and firewall the others to the
+clients that use them. See
+[Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux).
 
-The proxy keeps one flow per client address and ends it after 90 seconds
-without a datagram either way; the next datagram opens a new one, from another
-source port toward the guest. It serves at most 1024 clients per VM at a time
-and drops datagrams from further ones until a flow ends (the daemon logs
-`too many udp clients`, at most once a minute). A sender that uses many source
-addresses or ports can hold all of those flows, and keep them by resending,
-which locks real clients out: publish UDP ports that only local clients need on
-`127.0.0.1`, and firewall the others to the clients that use them. A guest that must see the client's own address
-needs kernel NAT with `--port-publish nat-lan`: through the proxy the source is
-the host.
+### Guest DNS fails while connections by IP work
 
-On Windows, see [Published ports on Linux]({% link cli-reference.md %}#published-ports-on-linux)
-for where a UDP port can be reached.
+Guests send DNS queries to `10.53.0.53:53`, which the daemon's network switch
+answers itself: no host socket, capability or firewall rule is involved. It
+answers the names of VMs on the network and forwards other names to
+`JERBOA_DNS_UPSTREAM` (default `1.1.1.1:53`), or to the `dns` entry of a
+`jerboad --spark-security` policy, which replaces it. A policy without a
+`dns` entry leaves guests without external DNS.
 
-### Published port unreachable from other hosts with `--port-publish nat-lan`
-
-jerboad accepts the forwarded connections in iptables and in the forward
-chains of nftables tables it finds when ports are published. A firewall
-reload (for example `firewall-cmd --reload`) removes those rules until the
-next port is published or the daemon restarts. Check that they are present:
-
-```sh
-sudo iptables -S | grep 'jerboa published ports'
-sudo nft list ruleset | grep 'jerboa published ports'
-```
-
-Restart the daemon to restore them, or switch back to
-`--port-publish auto`, where other hosts use the proxy and the host's INPUT
-rules apply.
-
-### Guest DNS fails on Linux while connections by IP work
-
-The guest resolver sends UDP queries to `10.53.0.53:53`, an address assigned
-to the host's loopback interface. Check the daemon journal first:
-
-```sh
-sudo journalctl -u jerboad --since '10 minutes ago'
-systemctl show jerboad -p AmbientCapabilities -p CapabilityBoundingSet
-```
-
-If the bind fails with `permission denied`, the service needs
-`CAP_NET_BIND_SERVICE` in both capability lists, alongside `CAP_NET_ADMIN`
-and `CAP_NET_RAW`. Older published installers omitted that capability. Update
-the service definition from the current installer and restart the daemon when
-its guests can be stopped.
-
-If it fails with `address already in use`, another process holds
-`10.53.0.53:53` (or port 53 on every address), and the daemon runs without
-guest DNS. The error line's `held_by` field names it, for example
-`pid 4242 (/usr/local/bin/jerboad)`: most often a second `jerboad` that
-was started by hand or survived a stop. Stop that process, then restart the
-daemon. `sudo ss -lunp 'sport = :53'` lists the same sockets.
-
-A successful bind does not prove the host firewall permits guest queries.
-Check `sudo journalctl -k` for blocked UDP traffic to `10.53.0.53`, and use
-`jerboa network inspect <name>` to find the network's `bridge` field. For
-example, if UFW blocks queries arriving on `jerboa-br-app`, permit only DNS
-from that bridge:
-
-```sh
-sudo ufw allow in on jerboa-br-app to 10.53.0.53 port 53 proto udp
-```
-
-Use the actual bridge name from inspection and repeat a guest lookup. This is
-host-input traffic, so a forwarding rule alone does not allow it. Remove the
-corresponding rule when the network is removed:
-
-```sh
-sudo ufw delete allow in on jerboa-br-app to 10.53.0.53 port 53 proto udp
-```
+**Fix**: check that the upstream is reachable from the host, and that a
+policy given to the daemon has the `dns` entry it needs. The daemon log
+(`journalctl -u jerboad` on an installed Linux machine) shows a policy it
+refused.
 
 ### `pre-existing shared memory block ... is still in use` (PostgreSQL)
 
@@ -560,13 +504,9 @@ start.
 
 The lock is left behind whenever the guest is not told to shut down:
 
-- **QEMU** (Linux and macOS), **Firecracker** (Linux) and **Spark** (macOS) deliver a
-  shutdown to the guest, so `jerboa stop` lets PostgreSQL checkpoint and clear
-  its lock. A `stop --force`, a `kill` or a host reboot still leaves the lock
-  behind.
-- **Firecracker on Linux** delivers the shutdown over the VM's vsock device,
-  which needs a guest kernel that handles the request. With an older kernel
-  every stop is ungraceful and the lock is always left behind.
+- Spark delivers a shutdown to the guest as a power button, so `jerboa stop`
+  lets PostgreSQL checkpoint and clear its lock.
+- A `stop --force`, a `kill` or a host reboot still leaves the lock behind.
 
 **Your data is safe.** Volumes forward the guest's flushes to host storage, so
 PostgreSQL's crash recovery replays the write-ahead log on the next start,
@@ -663,67 +603,43 @@ the window or write to the clipboard of your terminal.
 
 **Fix**: pass `--raw` to print the output unfiltered when you trust the guest.
 
-### `guest network isolation is not available, so VMs on networks do not start` (Linux)
+### `jerboad: Spark cannot run VMs on this host: ...` (Linux)
 
-A VM on a network starts only while the daemon's nftables rules that isolate
-guests are loaded (see
-[Network isolation]({% link getting-started.md %}#network-isolation-linux)).
-The message carries why they are not: usually `nft not found`, on a host set
-up before the installer added the `nftables` package, or an `nft` error when
-the kernel or another firewall refuses the `jerboa_guard` tables.
+The daemon runs every VM on Spark, which needs KVM, and refuses to start
+without it. The message says which part is missing:
 
-**Fix**: install nftables and run the VM again; the daemon loads the rules on
-its own:
+- `this user may not use KVM (/dev/kvm: permission denied)`: the daemon's user
+  cannot open `/dev/kvm`. Add it to the `kvm` group and log in again
+  (`sudo usermod -aG kvm "$USER"`).
+- `KVM is not available (/dev/kvm: no such file or directory)`: turn on
+  virtualization in the firmware, or nested virtualization if the host is
+  itself a VM. `jerboa doctor` reports the same under `virtualization`.
 
-```sh
-sudo apt-get install nftables
-jerboa doctor            # network isolation: guest network guard loaded
-```
+The daemon needs nothing else: no root and no network capabilities.
 
-Running the installer again also installs it. If `nft` is present, the error
-names what it refused. To run guests without isolation instead (not
-recommended: a guest can then spoof other guests and reach the host's
-services), set `JERBOA_ALLOW_UNGUARDED_NETWORK=1` for the daemon:
+### `the image is for the C kernel, which Spark does not boot on this host`
 
-```sh
-sudo systemctl edit jerboad     # add: [Service]
-                                #      Environment=JERBOA_ALLOW_UNGUARDED_NETWORK=1
-sudo systemctl restart jerboad
-```
+Spark boots the C kernel on macOS only; Linux and Windows boot only the Rust
+kernel. The image was built for the C kernel, on a Mac or by an older
+`jerboa`.
 
-### A guest cannot reach a service on the host or the LAN (Linux)
+**Fix**: rebuild it with `jerboa build --kernel jerboa` (the default on Linux
+and Windows). A volume written by the C kernel needs `jerboa volume convert`
+before the new image can mount it.
+
+### A guest cannot reach a service on the host or the LAN
 
 Connections time out from inside the guest to an address of the host (its
 gateway included), to the LAN, a VPN, a Docker network or `169.254.169.254`,
 while public addresses and other guests of its network answer. That is the
-default since the guest network guard keeps guests off the host and off
-private networks (see
+default: guests reach public addresses only (see
 [Network isolation]({% link getting-started.md %}#network-isolation-linux)).
 
 **Fix**: reach other guests by their address or name on a shared network
 instead of through a port published on the host. If the guest must reach the
-host or private networks, start the daemon with
-`JERBOA_GUEST_HOST_ACCESS=1`:
-
-```sh
-sudo systemctl edit jerboad     # add: [Service]
-                                #      Environment=JERBOA_GUEST_HOST_ACCESS=1
-sudo systemctl restart jerboad
-```
-
-### Published ports stop answering on `127.0.0.1` (Linux)
-
-The daemon log shows `guard: not loaded; route_localnet turned off on jerboa
-bridges`. Kernel NAT for published ports needs `route_localnet` on the bridge,
-which is only safe while the daemon's nftables rule that keeps guests away
-from the host's loopback is loaded. When a firewall reload removed the tables
-and they cannot be reinstalled, the daemon turns `route_localnet` off rather
-than leave guests a path to `127.0.0.1`.
-
-**Fix**: find why `nft` fails (the log line carries its error; a missing `nft`
-binary or a ruleset that rejects the `jerboa` tables are the usual causes).
-The daemon rechecks every few seconds and restores the ports on its own
-(`guard: route_localnet restored`).
+host or private networks, start the daemon with a `--spark-security` policy
+that allows those exact destinations; see
+[Restricting or widening outbound access]({% link macos-guide.md %}#restricting-or-widening-outbound-access).
 
 ### `release: stable manifest generated at ... is older than ... allows`
 
@@ -778,17 +694,6 @@ sees none of your images or VMs.
 right endpoint with `-H`/`JERBOA_HOST`. `jerboa daemon status` shows the
 endpoint the managed distro actually uses.
 
-### Firecracker fails inside WSL
-
-Firecracker requires KVM (`/dev/kvm`) inside the WSL2 distro, which needs
-nested virtualization support on the host.
-
-**Fix**: use QEMU, which falls back to TCG emulation without KVM, or enable
-nested virtualization for WSL2. With `hypervisor` left at `auto`, the default,
-the daemon picks QEMU by itself on a host that cannot run Firecracker; this
-error means Firecracker was selected explicitly
-(`jerboa config set hypervisor auto`, then `jerboa daemon restart`).
-
 ---
 
 ## macOS Errors
@@ -825,33 +730,22 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o myapp .
 jerboa build ./myapp --name myapp
 ```
 
-### `spark cannot emulate x86 images`
+### `native macOS requires an ARM64 image` / `x86 emulation is not available`
 
-The image is x86_64 (or you passed `--emulate-x86`), and Spark can only
-run ARM64 images.
+The image is x86_64 (or you passed `--emulate-x86`), and Spark runs only
+images of the host's own architecture: ARM64 on the Mac. There is no x86
+emulation.
 
-**Fix**: rebuild the image with `--platform linux/arm64`. If you need the x86
-version, switch the daemon to QEMU:
+**Fix**: rebuild the image with `--platform linux/arm64`, or run the x86
+version on a Linux x86_64 machine.
 
-```sh
-brew install qemu
-jerboa config set hypervisor qemu
-jerboa daemon restart
-jerboa run myimage:latest --emulate-x86
-```
+### `native Spark executable missing`
 
-### `native qemu executable missing` / `native spark executable missing`
+`jerboa daemon start` did not find Spark beside `jerboad` (in the app bundle),
+on `PATH` or in `/opt/homebrew/bin`.
 
-The daemon is configured for an engine that is not installed. This usually
-means `hypervisor` was set to `qemu` but QEMU is not installed. The default,
-`auto`, uses Spark on a Mac that has it.
-
-**Fix**: select Spark, which ships with the app, or install QEMU:
-
-```sh
-jerboa config set hypervisor auto   # or: brew install qemu
-jerboa daemon start
-```
+**Fix**: reinstall the Jerboa Desktop app, which ships Spark, or point
+`JERBOA_SPARK_BIN` at a Spark executable.
 
 ### `native daemon did not start`
 
@@ -869,9 +763,9 @@ start it from a logged-in desktop session (not from a plain SSH login).
 manage the local daemon. To talk to a remote daemon, use regular commands with
 `--host` instead.
 
-### A VM cannot reach the Mac, the local network or the internet (Spark)
+### A VM cannot reach the Mac, the local network or the internet
 
-By default a Spark VM reaches the public internet and resolves external
+By default a VM reaches the public internet and resolves external
 DNS names, but not the Mac itself nor private, shared and link-local
 addresses: a connection to your router, to another machine of your network or
 to a service on the Mac through the VM's gateway is refused. If the internet
@@ -882,7 +776,7 @@ always work.
 
 **Fix**: allow the exact destinations in a policy file and restart the daemon
 with it, or start it without one to go back to the default. See
-[Restricting or widening outbound access]({% link macos-guide.md %}#restricting-or-widening-outbound-access-spark).
+[Restricting or widening outbound access]({% link macos-guide.md %}#restricting-or-widening-outbound-access).
 
 ### Cannot connect to the VM's IP from the Mac
 
@@ -898,23 +792,14 @@ curl http://127.0.0.1:8080
 
 ### `UNSUPPORTED_CAPABILITY` on `jerboa snapshot`
 
-Snapshots require Firecracker (Linux) or Spark (macOS), a VM on a named
-network (`--network`) and no volumes. On Linux a VM whose memory is backed by
-huge pages is refused too.
+Snapshots require a VM of the C kernel, on a named network (`--network`) and
+without volumes. Spark does not snapshot VMs of the Rust kernel yet
+(`a VM of the jerboa kernel`), and the Rust kernel is the only one Linux and
+Windows boot, so snapshots work on macOS only for now.
 
-**Fix**: use the Firecracker or Spark engine, run the VM with
-`--network <name>` and without `-v`, then create the snapshot. Restore only
-works on the same VM, while it is stopped.
-
-### Snapshot restore refused on this host (Linux)
-
-Firecracker restores a snapshot only on the software and hardware it was
-taken on. The error names what differs: the Firecracker version, the CPU
-vendor or a CPU feature, the host kernel series, or the directory of the VM
-disks (`jerboad --disk-dir`).
-
-**Fix**: restore on the host and setup that took the snapshot, or take a new
-snapshot. See [VM snapshots]({% link snapshots.md %}).
+**Fix**: on macOS, run a C-kernel image with `--network <name>` and without
+`-v`, then create the snapshot. Restore only works on the same VM, while it is
+stopped.
 
 ### `vm lifecycle operation in progress`
 

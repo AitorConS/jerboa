@@ -10,10 +10,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/config"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
 	"github.com/AitorConS/jerboa/internal/wslboot"
-	"github.com/spf13/cobra"
 )
 
 const nativeService = "dev.jerboa.daemon"
@@ -96,10 +97,6 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	if cfg.Daemon.ObservabilityToken != "" {
 		obsEnv = "<key>JERBOA_OBSERVABILITY_TOKEN</key><string>" + xmlText(cfg.Daemon.ObservabilityToken) + "</string>"
 	}
-	// Opt-in guest access to the Mac's localhost and private addresses.
-	if os.Getenv("JERBOA_GUEST_HOST_ACCESS") == "1" {
-		obsEnv += "<key>JERBOA_GUEST_HOST_ACCESS</key><string>1</string>"
-	}
 
 	token := config.ResolveToken()
 	if token == "" {
@@ -126,24 +123,7 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	if _, err := os.Stat(bin); err != nil {
 		return fmt.Errorf("native jerboad missing: %w", err)
 	}
-	hypervisor := opts.hypervisor
-	if hypervisor == "" {
-		hypervisor = cfg.Hypervisor
-	}
-	hypervisor, err = hypervisorpkg.Parse(hypervisor)
-	if err != nil {
-		return err
-	}
-	if hypervisor == "" || hypervisor == hypervisorpkg.Auto {
-		// Spark wherever this Mac can run it: the VMM beside the daemon in
-		// a bundle, or the one JERBOA_SPARK_BIN names.
-		spark := hypervisorpkg.DefaultBin
-		if env := sparkEnv("BIN"); env != "" {
-			spark = env
-		}
-		hypervisor = hypervisorpkg.Default(spark, filepath.Dir(bin)).Name
-	}
-	hypervisorArgs, err := nativeHypervisorArgs(hypervisor, filepath.Dir(bin))
+	sparkArgs, err := nativeSparkArgs(filepath.Dir(bin))
 	if err != nil {
 		return err
 	}
@@ -154,7 +134,7 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	log := filepath.Join(dir, "jerboad.log")
 	plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
  <key>Label</key><string>` + nativeService + `</string>
- <key>ProgramArguments</key><array><string>` + xmlText(bin) + `</string><string>--host</string><string>` + xmlText(endpoint) + `</string>` + hypervisorArgs + toolsArgs + observabilityArgs + `</array>
+ <key>ProgramArguments</key><array><string>` + xmlText(bin) + `</string><string>--host</string><string>` + xmlText(endpoint) + `</string>` + sparkArgs + toolsArgs + observabilityArgs + `</array>
  <key>EnvironmentVariables</key><dict><key>JERBOA_AUTH_TOKEN</key><string>` + xmlText(token) + `</string>` + obsEnv + `<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
  <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(log) + `</string><key>StandardErrorPath</key><string>` + xmlText(log) + `</string></dict></plist>`
 	plistPath := filepath.Join(dir, nativeService+".plist")
@@ -191,23 +171,17 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	return nil
 }
 
-func nativeHypervisorArgs(hypervisor, binDir string) (string, error) {
-	name, flag := "qemu-system-aarch64", "--qemu"
-	if hypervisor == hypervisorpkg.Firecracker {
-		name, flag = hypervisorpkg.DefaultBin, "--spark-bin"
-	} else if hypervisor != "qemu" {
-		return "", fmt.Errorf("unknown macOS hypervisor %q", hypervisor)
-	}
-	bin := ""
-	if hypervisor == hypervisorpkg.Firecracker {
-		bin = sparkEnv("BIN")
-	}
+// nativeSparkArgs names the Spark executable for the launchd job: the one
+// JERBOA_SPARK_BIN names, else the one beside the daemon in a bundle, else
+// the one on PATH or in Homebrew.
+func nativeSparkArgs(binDir string) (string, error) {
+	bin := sparkEnv("BIN")
 	if bin == "" {
-		bin = filepath.Join(binDir, name)
+		bin = filepath.Join(binDir, hypervisorpkg.DefaultBin)
 		if _, err := os.Stat(bin); err != nil {
-			bin, err = exec.LookPath(name)
+			bin, err = exec.LookPath(hypervisorpkg.DefaultBin)
 			if err != nil {
-				bin = filepath.Join("/opt/homebrew/bin", name)
+				bin = filepath.Join("/opt/homebrew/bin", hypervisorpkg.DefaultBin)
 			}
 		}
 	}
@@ -216,26 +190,18 @@ func nativeHypervisorArgs(hypervisor, binDir string) (string, error) {
 		return "", err
 	}
 	if info, err := os.Stat(bin); err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		return "", fmt.Errorf("native %s executable missing at %s", hypervisorpkg.Public(hypervisor), bin)
+		return "", fmt.Errorf("native %s executable missing at %s", hypervisorpkg.Label, bin)
 	}
-	args := "<string>--hypervisor</string><string>" + xmlText(hypervisorpkg.Public(hypervisor)) + "</string><string>" + flag + "</string><string>" + xmlText(bin) + "</string>"
-	if hypervisor == hypervisorpkg.Firecracker {
-		if policy := sparkEnv("SECURITY"); policy != "" {
-			policy, err = filepath.Abs(policy)
-			if err != nil {
-				return "", err
-			}
-			args += "<string>--spark-security</string><string>" + xmlText(policy) + "</string>"
+	args := "<string>--spark-bin</string><string>" + xmlText(bin) + "</string>"
+	if policy := sparkEnv("SECURITY"); policy != "" {
+		policy, err = filepath.Abs(policy)
+		if err != nil {
+			return "", err
 		}
+		args += "<string>--spark-security</string><string>" + xmlText(policy) + "</string>"
 	}
 	return args, nil
 }
 
-// sparkEnv reads JERBOA_SPARK_<name>, or JERBOA_FIRECRACKER_<name>, the
-// variable's name before the macOS VMM was renamed to Spark.
-func sparkEnv(name string) string {
-	if v := os.Getenv("JERBOA_SPARK_" + name); v != "" {
-		return v
-	}
-	return os.Getenv("JERBOA_FIRECRACKER_" + name)
-}
+// sparkEnv reads JERBOA_SPARK_<name>.
+func sparkEnv(name string) string { return os.Getenv("JERBOA_SPARK_" + name) }

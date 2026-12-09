@@ -7,12 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/naming"
 	"github.com/AitorConS/jerboa/internal/registry/attest"
 	"github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/credentials"
-	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/require"
 )
 
 func signCmd(t *testing.T, args ...string) (*cobra.Command, *bool, *bytes.Buffer) {

@@ -236,7 +236,7 @@ func toSnapshotInfo(i snapshot.Info) api.SnapshotInfo {
 // restore checks; that backend is Spark.
 func publicSnapshotBackend(backend string) string {
 	if backend == "firecracker-hvf" {
-		return hypervisorpkg.Spark
+		return hypervisorpkg.Name
 	}
 	return backend
 }

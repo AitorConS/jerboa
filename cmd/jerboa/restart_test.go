@@ -5,9 +5,10 @@ package main
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/stretchr/testify/require"
 )
 
 func TestParseRestartPolicy(t *testing.T) {

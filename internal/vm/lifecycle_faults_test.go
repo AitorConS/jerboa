@@ -6,13 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,61 +30,6 @@ import (
 // remove in the middle of a start or of a restart backoff. Whatever happens
 // the VM must end in a definite state, its process must be reaped, and nothing
 // may come back that the user removed.
-
-// fakeVMMEnv selects the behavior of the fake hypervisor process: this test
-// binary re-executed. A real process (rather than a mock) is what lets the
-// manager's wait, signal and kill paths run for real.
-const fakeVMMEnv = "JERBOA_VM_FAKE_VMM"
-
-// fakeVMM returns a CommandFunc whose processes behave as mode says:
-//
-//	block          run until signaled
-//	ignore-term    ignore SIGTERM, run until killed
-//	exit:N         exit at once with status N
-//	stderr:N:TEXT  print TEXT on stderr, then exit with status N
-//
-// Every process prints "ready" on stdout once its signal handling is set up.
-func fakeVMM(mode string) CommandFunc {
-	return func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperFakeVMM$")
-		cmd.Env = append(os.Environ(), fakeVMMEnv+"="+mode)
-		return cmd
-	}
-}
-
-func TestHelperFakeVMM(t *testing.T) {
-	mode := os.Getenv(fakeVMMEnv)
-	if mode == "" {
-		t.Skip("helper process standing in for a hypervisor")
-	}
-	kind, rest, _ := strings.Cut(mode, ":")
-	switch kind {
-	case "ignore-term":
-		signal.Ignore(syscall.SIGTERM)
-	case "exit":
-		code, _ := strconv.Atoi(rest)
-		os.Exit(code)
-	case "stderr":
-		status, text, _ := strings.Cut(rest, ":")
-		code, _ := strconv.Atoi(status)
-		fmt.Fprintln(os.Stderr, text)
-		os.Exit(code)
-	}
-	fmt.Println("ready")
-	time.Sleep(time.Hour)
-	os.Exit(0)
-}
-
-// faultCfg is a minimal config both hosts accept: Linux boots it directly,
-// macOS needs the explicit x86 emulation path, which requires no kernel file.
-func faultCfg() Config {
-	cfg := Config{ImagePath: "test.img", Memory: "256M"}
-	if runtime.GOOS == "darwin" {
-		cfg.EmulateX86 = true
-		cfg.Architecture = "amd64"
-	}
-	return cfg
-}
 
 func waitDone(t *testing.T, v *VM) {
 	t.Helper()
@@ -110,7 +52,12 @@ type spawnCounter struct {
 	next func(n int32) CommandFunc
 }
 
+// cmd counts supervisors only: the manager also asks Spark for its
+// capabilities, which the fake answers whatever the mode.
 func (c *spawnCounter) cmd(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if !slices.Contains(args, "--api-sock") {
+		return fakeVMM("block")(ctx, name, args...)
+	}
 	return c.next(c.n.Add(1))(ctx, name, args...)
 }
 
@@ -119,8 +66,12 @@ func always(mode string) *spawnCounter {
 	return &spawnCounter{next: func(int32) CommandFunc { return fakeVMM(mode) }}
 }
 
-// missingVMM is a hypervisor binary that does not exist.
-func missingVMM(context.Context, string, ...string) *exec.Cmd {
+// missingVMM is a hypervisor whose supervisor cannot be launched: the
+// binary is gone by the time the VM starts.
+func missingVMM(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if !slices.Contains(args, "--api-sock") {
+		return fakeVMM("block")(ctx, name, args...)
+	}
 	return exec.Command(filepath.Join(os.TempDir(), "jerboa-no-such-hypervisor"))
 }
 
@@ -144,8 +95,8 @@ func vmPID(v *VM) int {
 
 func TestFaults_HypervisorCannotBeLaunched(t *testing.T) {
 	store := NewMemoryStore()
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(missingVMM), WithStore(store))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, missingVMM, WithFCStore(store))
+	cfg := faultCfg(t)
 	cfg.Restart = RestartConfig{Policy: RestartAlways}
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
@@ -153,7 +104,7 @@ func TestFaults_HypervisorCannotBeLaunched(t *testing.T) {
 	require.Error(t, mgr.Start(context.Background(), v.ID))
 	assert.Equal(t, StateStopped, v.GetState(), "a VM that never launched must not stay in starting")
 	waitDone(t, v)
-	assert.NoFileExists(t, qmpSocketPath(v.ID))
+	assert.NoFileExists(t, nativeFCSocketPath(v.ID))
 
 	// It is a dead VM, not a fresh one: it cannot be started again, but it
 	// can be removed, and the failed launch is not retried by the restart
@@ -165,10 +116,10 @@ func TestFaults_HypervisorCannotBeLaunched(t *testing.T) {
 }
 
 func TestFaults_HypervisorExitsDuringStart(t *testing.T) {
-	for _, mode := range []string{"exit:0", "exit:1", "exit:3", "exit:2", "stderr:1:fake-qemu: could not open disk image"} {
+	for _, mode := range []string{"exit:0", "exit:1", "exit:3", "exit:2"} {
 		t.Run(mode, func(t *testing.T) {
-			mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM(mode)))
-			v, err := mgr.Create(context.Background(), faultCfg())
+			mgr := newFakeSparkManager(t, fakeVMM(mode))
+			v, err := mgr.Create(context.Background(), faultCfg(t))
 			require.NoError(t, err)
 			// The process may be gone before Start returns; Start itself
 			// succeeded in launching it, so it reports no error.
@@ -190,6 +141,20 @@ func TestFaults_HypervisorExitsDuringStart(t *testing.T) {
 	}
 }
 
+// A Spark that refuses the VM exits before its API is up. Start says so, the
+// VM is stopped, and what Spark printed is in the VM's log.
+func TestFaults_HypervisorFailsBeforeItsAPIIsUp(t *testing.T) {
+	mgr := newFakeSparkManager(t, fakeVMM("stderr:1:spark: could not open disk image"))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
+	require.NoError(t, err)
+	require.ErrorContains(t, mgr.Start(context.Background(), v.ID), "exited before the guest started")
+	waitDone(t, v)
+	assert.Equal(t, StateStopped, v.GetState())
+	assert.Contains(t, string(v.Logs()), "could not open disk image")
+	assert.NoFileExists(t, nativeFCSocketPath(v.ID))
+	require.NoError(t, mgr.Remove(context.Background(), v.ID))
+}
+
 func probeCountFor(hc *HealthChecker) int {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
@@ -199,17 +164,17 @@ func probeCountFor(hc *HealthChecker) int {
 func TestFaults_StaleSocketFromAPreviousRunIsCleared(t *testing.T) {
 	var sawStale atomic.Bool
 	var sock string
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if _, err := os.Stat(sock); err == nil {
+	mgr := newFakeSparkManager(t, func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if _, err := os.Stat(sock); err == nil && slices.Contains(args, "--api-sock") {
 			sawStale.Store(true)
 		}
 		return fakeVMM("block")(ctx, name, args...)
-	}))
-	v, err := mgr.Create(context.Background(), faultCfg())
+	})
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	// A daemon that crashed left the socket of this VM behind; a hypervisor
 	// cannot bind over it.
-	sock = qmpSocketPath(v.ID)
+	sock = nativeFCSocketPath(v.ID)
 	require.NoError(t, os.WriteFile(sock, nil, 0o600))
 	t.Cleanup(func() { _ = os.Remove(sock) })
 
@@ -217,7 +182,7 @@ func TestFaults_StaleSocketFromAPreviousRunIsCleared(t *testing.T) {
 	assert.False(t, sawStale.Load(), "the hypervisor was launched with the stale socket still in place")
 
 	// The socket the hypervisor bound is removed when it exits.
-	require.NoError(t, os.WriteFile(sock, nil, 0o600))
+	require.FileExists(t, sock)
 	require.NoError(t, mgr.Kill(context.Background(), v.ID))
 	waitDone(t, v)
 	require.Eventually(t, func() bool {
@@ -229,9 +194,9 @@ func TestFaults_StaleSocketFromAPreviousRunIsCleared(t *testing.T) {
 func TestFaults_LimitsThatCannotBeAppliedAbortTheStart(t *testing.T) {
 	spawns := always("block")
 	store := NewMemoryStore()
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd), WithStore(store))
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store))
 	mgr.applyLimits = func(*VM, int) error { return errors.New("cgroup: read-only file system") }
-	cfg := faultCfg()
+	cfg := faultCfg(t)
 	cfg.CPUShares = 100
 	cfg.Restart = RestartConfig{Policy: RestartAlways}
 	v, err := mgr.Create(context.Background(), cfg)
@@ -254,9 +219,9 @@ func TestFaults_LimitsThatCannotBeAppliedAbortTheStart(t *testing.T) {
 // registered, and keeps its volumes referenced until the daemon restarts.
 func TestFaults_AbortedStartCanBeRemovedAtOnce(t *testing.T) {
 	store := NewMemoryStore()
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(always("block").cmd), WithStore(store))
+	mgr := newFakeSparkManager(t, always("block").cmd, WithFCStore(store))
 	mgr.applyLimits = func(*VM, int) error { return errors.New("cgroup: read-only file system") }
-	cfg := faultCfg()
+	cfg := faultCfg(t)
 	cfg.CPUShares = 100
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
@@ -270,8 +235,8 @@ func TestFaults_AbortedStartCanBeRemovedAtOnce(t *testing.T) {
 
 func TestFaults_ConcurrentStartLaunchesOneHypervisor(t *testing.T) {
 	spawns := always("block")
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd))
-	v, err := mgr.Create(context.Background(), faultCfg())
+	mgr := newFakeSparkManager(t, spawns.cmd)
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 
 	const callers = 8
@@ -288,7 +253,7 @@ func TestFaults_ConcurrentStartLaunchesOneHypervisor(t *testing.T) {
 			ok++
 			continue
 		}
-		require.ErrorIs(t, err, ErrInvalidTransition)
+		require.ErrorIs(t, err, ErrVMBusy)
 	}
 	assert.Equal(t, 1, ok, "exactly one Start may win")
 	assert.Equal(t, int32(1), spawns.n.Load(), "more than one hypervisor was launched for one VM")
@@ -300,9 +265,10 @@ func TestFaults_ConcurrentStartLaunchesOneHypervisor(t *testing.T) {
 }
 
 func TestFaults_ConcurrentStopAndKill(t *testing.T) {
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, fakeVMM("block"))
+	cfg := faultCfg(t)
 	cfg.HealthCheck = &HealthCheckConfig{Type: "tcp", Port: 80, Interval: time.Hour}
+	cfg.PortMaps = []PortMap{{HostPort: 18080, GuestPort: 80, Protocol: ProtocolTCP}}
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
@@ -331,8 +297,8 @@ func TestFaults_ConcurrentStopAndKill(t *testing.T) {
 			ok++
 			continue
 		}
-		// A caller that lost the race is told the VM is already stopping.
-		require.ErrorIs(t, err, ErrInvalidTransition)
+		// A caller that lost the race is told another stop or kill owns the VM.
+		require.ErrorIs(t, err, ErrVMBusy)
 	}
 	assert.Positive(t, ok)
 	waitDone(t, v)
@@ -342,9 +308,61 @@ func TestFaults_ConcurrentStopAndKill(t *testing.T) {
 	require.NoError(t, mgr.Remove(context.Background(), v.ID))
 }
 
+// Stop and Kill release their claim once the VMM has been asked to exit, and
+// the VM stays stopping until the monitor sees the exit. A stop or kill that
+// claims it in that window finishes the same stop instead of failing on a
+// stopping → stopping transition. The VMM here ignores SIGTERM, so only the
+// second operation can end it.
+func TestFaults_StopOrKillOfAVMAlreadyStopping(t *testing.T) {
+	for _, op := range []string{"stop", "kill"} {
+		t.Run(op, func(t *testing.T) {
+			mgr := newFakeSparkManager(t, fakeVMM("ignore-term"))
+			mgr.shutdownGrace = 50 * time.Millisecond
+			v, err := mgr.Create(context.Background(), faultCfg(t))
+			require.NoError(t, err)
+			require.NoError(t, mgr.Start(context.Background(), v.ID))
+			waitReady(t, v)
+			// What an earlier stop leaves behind once it has released its claim.
+			progress, err := mgr.beginStopping(v)
+			require.NoError(t, err)
+			require.Equal(t, stopStarted, progress)
+
+			if op == "stop" {
+				err = mgr.Stop(context.Background(), v.ID)
+			} else {
+				err = mgr.Kill(context.Background(), v.ID)
+			}
+			require.NoError(t, err)
+			waitDone(t, v)
+			assert.Equal(t, StateStopped, v.GetState())
+			requireReaped(t, vmPID(v))
+			require.NoError(t, mgr.Remove(context.Background(), v.ID))
+		})
+	}
+}
+
+// A stop or kill can find the VM stopped by the time it moves it to
+// stopping: the monitor saw the exit after the caller last read the state.
+// That is the end the caller wanted, not an invalid transition.
+func TestFaults_BeginStoppingAVMThatHasJustStopped(t *testing.T) {
+	mgr := newFakeSparkManager(t, fakeVMM("ignore-term"))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
+	require.NoError(t, err)
+	require.NoError(t, mgr.Start(context.Background(), v.ID))
+	waitReady(t, v)
+	require.NoError(t, mgr.Kill(context.Background(), v.ID))
+	waitDone(t, v)
+
+	progress, err := mgr.beginStopping(v)
+	require.NoError(t, err)
+	assert.Equal(t, stopDone, progress)
+	assert.Equal(t, StateStopped, v.GetState())
+	require.NoError(t, mgr.Remove(context.Background(), v.ID))
+}
+
 func TestFaults_HypervisorThatIgnoresStopIsKilled(t *testing.T) {
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("ignore-term")))
-	v, err := mgr.Create(context.Background(), faultCfg())
+	mgr := newFakeSparkManager(t, fakeVMM("ignore-term"))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	waitReady(t, v) // SIGTERM is ignored from here on
@@ -354,7 +372,7 @@ func TestFaults_HypervisorThatIgnoresStopIsKilled(t *testing.T) {
 	defer cancel()
 	begin := time.Now()
 	require.NoError(t, mgr.Stop(ctx, v.ID))
-	assert.Less(t, time.Since(begin), gracePeriod/2, "Stop waited the whole grace period although its context expired")
+	assert.Less(t, time.Since(begin), nativeFCStopGracePeriod/2, "Stop waited the whole grace period although its context expired")
 	waitDone(t, v)
 	assert.Equal(t, StateStopped, v.GetState())
 	requireReaped(t, vmPID(v))
@@ -363,8 +381,8 @@ func TestFaults_HypervisorThatIgnoresStopIsKilled(t *testing.T) {
 
 func TestFaults_StopRacingAHypervisorThatExitsByItself(t *testing.T) {
 	for range 8 {
-		mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("exit:0")))
-		v, err := mgr.Create(context.Background(), faultCfg())
+		mgr := newFakeSparkManager(t, fakeVMM("exit:0"))
+		v, err := mgr.Create(context.Background(), faultCfg(t))
 		require.NoError(t, err)
 		require.NoError(t, mgr.Start(context.Background(), v.ID))
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -382,10 +400,10 @@ func TestFaults_StopRacingAHypervisorThatExitsByItself(t *testing.T) {
 func TestFaults_ControlCallsWhileStarting(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")))
+	mgr := newFakeSparkManager(t, fakeVMM("block"))
 	// Hold the start between launching the process and declaring it running.
 	mgr.applyLimits = func(*VM, int) error { close(entered); <-release; return nil }
-	cfg := faultCfg()
+	cfg := faultCfg(t)
 	cfg.CPUShares = 100
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
@@ -402,9 +420,9 @@ func TestFaults_ControlCallsWhileStarting(t *testing.T) {
 	require.Error(t, mgr.Remove(context.Background(), v.ID), "a VM was removed while its hypervisor was being started")
 	_, err = mgr.Get(v.ID)
 	require.NoError(t, err)
-	require.ErrorIs(t, mgr.Start(context.Background(), v.ID), ErrInvalidTransition)
-	require.ErrorIs(t, mgr.Stop(context.Background(), v.ID), ErrInvalidTransition)
-	require.ErrorIs(t, mgr.Kill(context.Background(), v.ID), ErrInvalidTransition)
+	require.ErrorIs(t, mgr.Start(context.Background(), v.ID), ErrVMBusy)
+	require.ErrorIs(t, mgr.Stop(context.Background(), v.ID), ErrVMBusy)
+	require.ErrorIs(t, mgr.Kill(context.Background(), v.ID), ErrVMBusy)
 	assert.False(t, v.IsExplicitStop(), "a refused stop marked the VM as explicitly stopped")
 
 	close(release)
@@ -417,7 +435,7 @@ func TestFaults_ControlCallsWhileStarting(t *testing.T) {
 }
 
 func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")))
+	mgr := newFakeSparkManager(t, fakeVMM("block"))
 	ctx := context.Background()
 	for _, call := range []func(string) error{
 		func(id string) error { return mgr.Start(ctx, id) },
@@ -429,7 +447,7 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 		require.Error(t, call("no-such-vm"))
 	}
 
-	v, err := mgr.Create(ctx, faultCfg())
+	v, err := mgr.Create(ctx, faultCfg(t))
 	require.NoError(t, err)
 	// Never started: there is no process to signal or stop.
 	require.Error(t, mgr.Signal(ctx, v.ID, syscall.SIGTERM))
@@ -442,8 +460,8 @@ func TestFaults_ControlCallsOnVMsThatAreNotRunning(t *testing.T) {
 }
 
 func TestFaults_SignalAfterTheProcessIsGone(t *testing.T) {
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("exit:0")))
-	v, err := mgr.Create(context.Background(), faultCfg())
+	mgr := newFakeSparkManager(t, fakeVMM("exit:0"))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	waitDone(t, v)
@@ -458,8 +476,8 @@ func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
 	spawns := always("exit:3") // status 3: the guest exited with code 1
 	store := NewMemoryStore()
 	sink := &countingSink{}
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd), WithStore(store), WithMetrics(sink))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store), WithFCMetrics(sink))
+	cfg := faultCfg(t)
 	cfg.Name = "crasher"
 	cfg.Restart = RestartConfig{Policy: RestartOnFailure, MaxRetries: 1}
 	v, err := mgr.Create(context.Background(), cfg)
@@ -487,11 +505,12 @@ func TestFaults_CrashLoopIsBoundedByMaxRetries(t *testing.T) {
 func TestFaults_OnFailureRestartsOnlyFailures(t *testing.T) {
 	// Both VMs run under one manager so the wait for "no restart happened"
 	// is paid once.
+	// Spark reports the guest's own exit code: 0 is a clean exit, anything
+	// else a failure.
 	clean := always("exit:0")
-	guestZero := always("exit:1") // status 1 with a silent hypervisor: guest exit(0)
-	hypervisorError := &spawnCounter{next: func(n int32) CommandFunc {
+	crash := &spawnCounter{next: func(n int32) CommandFunc {
 		if n == 1 {
-			return fakeVMM("stderr:1:qemu-system-x86_64: could not open disk image")
+			return fakeVMM("exit:3")
 		}
 		return fakeVMM("block")
 	}}
@@ -500,13 +519,13 @@ func TestFaults_OnFailureRestartsOnlyFailures(t *testing.T) {
 		spawns  *spawnCounter
 		restart bool
 	}
-	runs := []run{{"clean", clean, false}, {"guest-zero", guestZero, false}, {"hypervisor-error", hypervisorError, true}}
+	runs := []run{{"clean", clean, false}, {"crash", crash, true}}
 	stores := map[string]*MemoryStore{}
 	for _, r := range runs {
 		store := NewMemoryStore()
 		stores[r.name] = store
-		mgr := NewQEMUManager("fake-qemu", WithCommandFunc(r.spawns.cmd), WithStore(store))
-		cfg := faultCfg()
+		mgr := newFakeSparkManager(t, r.spawns.cmd, WithFCStore(store))
+		cfg := faultCfg(t)
 		cfg.Restart = RestartConfig{Policy: RestartOnFailure, MaxRetries: 1}
 		v, err := mgr.Create(context.Background(), cfg)
 		require.NoError(t, err)
@@ -519,12 +538,12 @@ func TestFaults_OnFailureRestartsOnlyFailures(t *testing.T) {
 		})
 	}
 	require.Eventually(t, func() bool {
-		vms := stores["hypervisor-error"].List()
-		return hypervisorError.n.Load() == 2 && len(vms) == 1 && vms[0].GetState() == StateRunning
-	}, 30*time.Second, 10*time.Millisecond, "a hypervisor that failed on its own was not restarted")
+		vms := stores["crash"].List()
+		return crash.n.Load() == 2 && len(vms) == 1 && vms[0].GetState() == StateRunning
+	}, 30*time.Second, 10*time.Millisecond, "a guest that crashed was not restarted")
 	// The backoff of the first restart has long passed by now.
 	time.Sleep(200 * time.Millisecond)
-	for _, r := range runs[:2] {
+	for _, r := range runs[:1] {
 		assert.Equal(t, int32(1), r.spawns.n.Load(), "%s: a clean exit was treated as a failure", r.name)
 		require.Len(t, stores[r.name].List(), 1)
 		assert.Equal(t, StateStopped, stores[r.name].List()[0].GetState())
@@ -534,8 +553,8 @@ func TestFaults_OnFailureRestartsOnlyFailures(t *testing.T) {
 func TestFaults_VMRemovedDuringRestartBackoffStaysRemoved(t *testing.T) {
 	spawns := always("exit:3")
 	store := NewMemoryStore()
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd), WithStore(store))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store))
+	cfg := faultCfg(t)
 	cfg.Restart = RestartConfig{Policy: RestartAlways, MaxRetries: 5}
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
@@ -558,8 +577,8 @@ func TestFaults_ReplacementThatCannotLaunchEndsTheLoop(t *testing.T) {
 	}}
 	store := NewMemoryStore()
 	sink := &countingSink{}
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(spawns.cmd), WithStore(store), WithMetrics(sink))
-	cfg := faultCfg()
+	mgr := newFakeSparkManager(t, spawns.cmd, WithFCStore(store), WithFCMetrics(sink))
+	cfg := faultCfg(t)
 	cfg.Restart = RestartConfig{Policy: RestartAlways}
 	v, err := mgr.Create(context.Background(), cfg)
 	require.NoError(t, err)
@@ -581,8 +600,8 @@ func TestFaults_ReplacementThatCannotLaunchEndsTheLoop(t *testing.T) {
 func TestFaults_LifecycleIsPersistedAtEachStep(t *testing.T) {
 	dir := t.TempDir()
 	store := restored(t, dir)
-	mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")), WithStore(store))
-	v, err := mgr.Create(context.Background(), faultCfg())
+	mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
+	v, err := mgr.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
 	require.NoError(t, mgr.Start(context.Background(), v.ID))
 	waitReady(t, v)
@@ -614,8 +633,8 @@ func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
 		t.Run(f.Name, func(t *testing.T) {
 			dir := t.TempDir()
 			store := restored(t, dir)
-			mgr := NewQEMUManager("fake-qemu", WithCommandFunc(fakeVMM("block")), WithStore(store))
-			v, err := mgr.Create(context.Background(), faultCfg())
+			mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
+			v, err := mgr.Create(context.Background(), faultCfg(t))
 			require.NoError(t, err)
 			stopRecorded := func() bool {
 				data, err := os.ReadFile(filepath.Join(dir, v.ID, "state.json"))

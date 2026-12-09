@@ -17,8 +17,7 @@ const sparkV1 = `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles"
 // daemon given the Rust kernel at a file that exists.
 func sparkWithJerboaKernel(t *testing.T, capabilities string) (*FirecrackerManager, string) {
 	t.Helper()
-	kernel := filepath.Join(t.TempDir(), "jkernel")
-	require.NoError(t, os.WriteFile(kernel, []byte("ELF"), 0o644))
+	kernel := fakeKernel(t)
 	m := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(kernel), WithFCCommandFunc(func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `echo "$CAPS"`, "fc"}, args...)...)
 		cmd.Env = append(os.Environ(), "CAPS="+capabilities)
@@ -40,7 +39,7 @@ func TestSparkBootsTheKernelTheImageIsFor(t *testing.T) {
 		{"", "/c-kernel", ""},
 		{imageKernelJerboa, kernel, "v1"},
 	} {
-		p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: tc.image, Env: []string{"A=b"}}, "/private-root.img")
+		p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: tc.image, Env: []string{"A=b"}}, "/private-root.img")
 		require.NoError(t, err)
 		t.Cleanup(func() { cleanupFCConfig(p) })
 		data, err := os.ReadFile(p)
@@ -76,23 +75,20 @@ func TestSparkRefusesTheRustKernelWithAReason(t *testing.T) {
 
 	gone := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(filepath.Join(t.TempDir(), "missing")))
 	require.ErrorContains(t, gone.ValidateImageKernel(imageKernelJerboa), "not at")
-
-	require.ErrorContains(t, NewQEMUManager("qemu").ValidateImageKernel(imageKernelJerboa), "--jerboa-kernel")
 }
 
 // A VM of the Rust kernel takes volumes: the daemon has readied them as
 // Burrow, and Spark tells the kernel to mount each by its label, read-only
 // where asked.
 func TestSparkGivesTheRustKernelItsVolumes(t *testing.T) {
-	m, kernel := sparkWithJerboaKernel(t, sparkV1)
-	require.NoError(t, os.WriteFile(kernel, arm64ELFHeader(), 0o644))
+	m, _ := sparkWithJerboaKernel(t, sparkV1)
 	cfg := Config{Memory: "256M", CPUs: 1, Architecture: "arm64", ImageKernel: imageKernelJerboa,
 		Volumes: []VolumeMount{
 			{DiskPath: "/v/data.img", Label: "data", GuestPath: "/data"},
 			{DiskPath: "/v/seeds.img", Label: "seeds", GuestPath: "/seeds", ReadOnly: true},
 		}}
 	require.NoError(t, m.validateFCPlatform(cfg))
-	p, err := m.writeFCConfig("test", cfg, "/private-root.img")
+	p, err := m.writeNativeFCConfig("test", cfg, "/private-root.img")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)
@@ -112,7 +108,7 @@ func TestSparkMemoryReclaimFollowsTheDaemon(t *testing.T) {
 	m, _ := sparkWithJerboaKernel(t, sparkV1)
 	SetMemoryReclaim(false)
 	t.Cleanup(func() { SetMemoryReclaim(true) })
-	p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
+	p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)
@@ -124,7 +120,7 @@ func TestSparkMemoryReclaimFollowsTheDaemon(t *testing.T) {
 // it, so its VMs of the Rust kernel boot without one.
 func TestSparkWithoutTheBalloonIsNotAskedForIt(t *testing.T) {
 	m, _ := sparkWithJerboaKernel(t, `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles":["v1","legacy"]}`)
-	p, err := m.writeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
+	p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa}, "/private-root.img")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupFCConfig(p) })
 	data, err := os.ReadFile(p)

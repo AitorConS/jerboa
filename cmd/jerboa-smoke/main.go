@@ -5,12 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/vm"
+	"github.com/AitorConS/jerboa/internal/vm/vmtest"
 )
 
 type result struct {
@@ -78,7 +81,12 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "smoke setup failed (create network store): %v\n", err)
 		return 2
 	}
-	mgr := vm.NewQEMUManager("fake-qemu", vm.WithCommandFunc(fakeQEMUCmd()))
+	kernel, err := vmtest.WriteKernel(baseDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "smoke setup failed (write kernel): %v\n", err)
+		return 2
+	}
+	mgr := vm.NewFirecrackerManager("fake-spark", "", vm.WithFCCommandFunc(vmtest.Command("block")), vm.WithFCJerboaKernel(kernel), vm.WithFCDiskDir(baseDir))
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "smoke")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "smoke setup failed (start api server): %v\n", err)
@@ -201,25 +209,22 @@ func seedImageStore(storePath string) error {
 		return fmt.Errorf("open image store: %w", err)
 	}
 	disk := filepath.Join(storePath, "hello-disk.img")
-	if err := os.WriteFile(disk, []byte("fake-disk"), 0o600); err != nil {
+	content := []byte("fake-disk")
+	if err := os.WriteFile(disk, content, 0o600); err != nil {
 		return fmt.Errorf("write disk image: %w", err)
 	}
 	m := image.Manifest{
-		SchemaVersion: image.SchemaVersion,
+		SchemaVersion: image.SchemaKernel,
 		Name:          "hello",
 		Tag:           "latest",
 		Config:        image.Config{Memory: "256M", CPUs: 1},
-		DiskDigest:    "sha256:abc123",
-		DiskSize:      int64(len("fake-disk")),
+		Architecture:  runtime.GOARCH,
+		Kernel:        image.KernelJerboa,
+		DiskDigest:    fmt.Sprintf("sha256:%x", sha256.Sum256(content)),
+		DiskSize:      int64(len(content)),
 		Created:       time.Now(),
 	}
 	return store.Put("hello", "latest", m, disk)
-}
-
-func fakeQEMUCmd() vm.CommandFunc {
-	return func(_ context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.Command("sleep", "3600")
-	}
 }
 
 func waitForSocket(socketPath string, timeout time.Duration) error {

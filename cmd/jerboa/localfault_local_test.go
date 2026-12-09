@@ -5,14 +5,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/durable"
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 	"github.com/AitorConS/jerboa/internal/volume"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // --- jerboa config ---
@@ -23,11 +24,11 @@ func lfConfigPath(home string) string { return filepath.Join(home, ".jerboa", "c
 // file. set must not write a fresh file over it: the file may hold the
 // daemon endpoint and token, which the damage does not make worthless.
 func TestLocalFault_ConfigFileDamaged(t *testing.T) {
-	for name, content := range map[string]string{"not toml": "[daemon\nendpoint = ", "binary": "\x00\xff\xfe", "wrong type": "hypervisor = [1, 2]\n"} {
+	for name, content := range map[string]string{"not toml": "[daemon\nendpoint = ", "binary": "\x00\xff\xfe", "wrong type": "[daemon]\nlog_format = [1, 2]\n"} {
 		t.Run(name, func(t *testing.T) {
 			home := fdIsolate(t)
 			path := lfWrite(t, lfConfigPath(home), content)
-			for _, args := range [][]string{{"config", "get", "hypervisor"}, {"config", "set", "hypervisor", "qemu"}} {
+			for _, args := range [][]string{{"config", "get", "daemon.log_format"}, {"config", "set", "daemon.log_format", "json"}} {
 				res := fdExec(t, "", args...)
 				fdRequireCleanFailure(t, res, path)
 				assert.Empty(t, res.stdout)
@@ -47,8 +48,8 @@ func TestLocalFault_ConfigSetKeepsOtherSettings(t *testing.T) {
 	path := lfWrite(t, lfConfigPath(home), original)
 
 	for _, args := range [][]string{
-		{"config", "set", "hypervisor", "xen"},
-		{"config", "set", "hypervisor", ""},
+		{"config", "set", "daemon.log_format", "xml"},
+		{"config", "set", "daemon.log_format", ""},
 		{"config", "set", "nosuchkey", "1"},
 		{"config", "set", "", ""},
 		{"config", "get", "nosuchkey"},
@@ -68,23 +69,17 @@ func TestLocalFault_ConfigSetKeepsOtherSettings(t *testing.T) {
 	require.NoError(t, res.err)
 	assert.Equal(t, "********\n", res.stdout)
 
-	res = fdExec(t, "", "config", "set", "Hypervisor", "QEMU")
+	res = fdExec(t, "", "config", "set", "Log_Format", "JSON")
 	require.NoError(t, res.err)
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, "qemu", cfg.Hypervisor)
+	assert.Equal(t, "json", cfg.Daemon.LogFormat)
 	assert.Equal(t, "tcp://10.0.0.5:7890", cfg.Daemon.Endpoint)
 	assert.Equal(t, "daemon-token", cfg.Daemon.Token)
 
-	res = fdExec(t, "", "config", "get", "hypervisor")
+	res = fdExec(t, "", "config", "get", "log_format")
 	require.NoError(t, res.err)
-	assert.Equal(t, "qemu\n", res.stdout)
-
-	// auto is the absence of a choice, and reads back as auto.
-	require.NoError(t, fdExec(t, "", "config", "set", "hypervisor", "auto").err)
-	res = fdExec(t, "", "config", "get", "hypervisor")
-	require.NoError(t, res.err)
-	assert.Equal(t, "auto\n", res.stdout)
+	assert.Equal(t, "json\n", res.stdout)
 }
 
 // The disk fills up, errors or the process dies while the config is saved:
@@ -94,9 +89,9 @@ func TestLocalFault_ConfigSetSaveFailures(t *testing.T) {
 	for _, f := range durabletest.Failures() {
 		t.Run(f.Name, func(t *testing.T) {
 			home := fdIsolate(t)
-			path := lfWrite(t, lfConfigPath(home), "hypervisor = \"firecracker\"\n\n[daemon]\ntoken = \"daemon-token\"\n")
+			path := lfWrite(t, lfConfigPath(home), "[daemon]\ntoken = \"daemon-token\"\nlog_format = \"text\"\n")
 			inj := durabletest.Inject(t, f, 0, func(p string) bool { return filepath.Base(p) == "config.toml" })
-			res := fdExec(t, "", "config", "set", "hypervisor", "qemu")
+			res := fdExec(t, "", "config", "set", "daemon.log_format", "json")
 			require.True(t, inj.Fired())
 			durable.SetFault(nil)
 			require.Nil(t, res.panicked)
@@ -105,10 +100,10 @@ func TestLocalFault_ConfigSetSaveFailures(t *testing.T) {
 			require.NoError(t, err, "a failed save left a config file that does not parse")
 			assert.Equal(t, "daemon-token", cfg.Daemon.Token)
 			if res.err != nil && f.Step != durable.StepSyncDir {
-				assert.Equal(t, "firecracker", cfg.Hypervisor)
-				assert.NotContains(t, res.stdout, "hypervisor = qemu", "a save that failed was reported as done")
+				assert.Equal(t, "text", cfg.Daemon.LogFormat)
+				assert.NotContains(t, res.stdout, "daemon.log_format = json", "a save that failed was reported as done")
 			} else {
-				assert.Equal(t, "qemu", cfg.Hypervisor)
+				assert.Equal(t, "json", cfg.Daemon.LogFormat)
 			}
 		})
 	}

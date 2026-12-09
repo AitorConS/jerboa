@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/AitorConS/jerboa/internal/release"
 	"github.com/AitorConS/jerboa/internal/tools"
-	"github.com/spf13/cobra"
 )
 
 // kernelRemoteVersion resolves the latest kernel version from the signed release
