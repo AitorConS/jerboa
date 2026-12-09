@@ -328,6 +328,8 @@ class WorkflowContracts(unittest.TestCase):
    self.assertRegex(lock,r'(?m)^asset \S+ [0-9a-f]{64}$',path)
   for script in ['scripts/spark.sh','scripts/rust-kernel.sh']:
    self.assertIn('REQUIRE_PROVENANCE',(ROOT/script).read_text(),script)
+   # The same rule as assembly: built by the release workflow at the pinned tag.
+   self.assertIn('--source-ref "refs/tags/v$version"',(ROOT/script).read_text(),script)
   source=(ROOT/'scripts/release/candidate.py').read_text()
   self.assertIn("'--signer-workflow'",source)
   self.assertIn("'--source-ref'",source)
