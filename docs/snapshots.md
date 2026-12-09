@@ -1,7 +1,7 @@
 ---
 layout: default
 title: VM snapshots
-description: "Capture a running VM and restore it in place with jerboa snapshot, with Spark on macOS: commands, limits, host compatibility and the JSON-RPC methods."
+description: "Capture a running VM and restore it in place with jerboa snapshot, with Spark on macOS and Linux: commands, limits, host compatibility and the JSON-RPC methods."
 nav_order: 13
 ---
 
@@ -47,8 +47,8 @@ requirements below say, and then:
   does not contain, so its consistency with guest RAM cannot be guaranteed;
   such VMs are rejected.
 - Restore targets the VM the snapshot was taken from, while it is stopped.
-- Apple Silicon, the supported macOS 26 build, and a snapshot-capable Spark
-  build.
+- A Spark build whose supervisor offers snapshots (`"snapshots": true` in
+  its API's `/capabilities`), the one `spark.lock` pins.
 
 ## CLI and API
 
