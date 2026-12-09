@@ -129,7 +129,8 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     for key in ['AmbientCapabilities', 'CapabilityBoundingSet']:
         capabilities=next(line.split('=',1)[1].split() for line in unit.splitlines() if line.startswith(key+'='))
         assert capabilities==['CAP_NET_BIND_SERVICE'],capabilities
-    for line in ['NoNewPrivileges=yes','PrivateTmp=yes','ProtectSystem=full','SupplementaryGroups=kvm','User=jerboa']:
+    # VM resource limits are cgroups in the subtree delegated to the service.
+    for line in ['NoNewPrivileges=yes','PrivateTmp=yes','ProtectSystem=full','SupplementaryGroups=kvm','User=jerboa','Delegate=cpu memory']:
         assert line in unit.splitlines(),line
     libexec=root/'usr/local/libexec/jerboa'
     start=next(line for line in unit.splitlines() if line.startswith('ExecStart='))
@@ -285,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     assert (root/'usr/local/bin').is_dir()
     run('--uninstall')
     print('PASS: uninstall with and without data, twice, root required.')
-    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, KVM required, Spark/kernel/burrow pinned, unprivileged unit, upgrades, token preservation, signature/checksum/download failures, channel and freshness, license texts checked against the signed inventory.')
+    print('PASS: version parsing, latest/pinned URLs, signed historical manifests, zstd variants with fallback, platform checks, KVM required, Spark/kernel/burrow pinned, unprivileged unit with delegated cgroups, upgrades, token preservation, signature/checksum/download failures, channel and freshness, license texts checked against the signed inventory.')
 
     manifest['components']['macos']={'version':'v0.51.2','platforms':{'darwin-arm64':{
         'sha256':digest,'url':'https://releases.jerboa.dev/macos/v0.51.2/jerboa-0.51.2-macos-arm64.pkg'}}}
