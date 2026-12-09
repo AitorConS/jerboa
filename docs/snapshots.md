@@ -167,6 +167,11 @@ snapshot's manifest records; only when every writable volume's copy matches
 are they renamed over the volumes, and the directory flushed. A failure
 before that leaves every volume as it was; a daemon killed meanwhile leaves
 a temporary `.disk.img.tmp-restore`, which the daemon removes when it starts.
+Each rename is atomic, but a VM's volumes are renamed one after another: if
+a rename fails, or the daemon is killed, after the first volume was put back,
+some volumes hold the snapshot's content and the rest do not. The error names
+the volumes already put back; running the restore again with
+`--discard-volume-changes` puts back all of them.
 The copy keeps the volume sparse, but needs as much free space on the
 volume's file system as the snapshot's copy takes, and a restore is refused
 up front when it plainly does not fit.

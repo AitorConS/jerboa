@@ -387,6 +387,7 @@ func snapshotVolumeComponent(i int) string { return "disk-" + strconv.Itoa(i+1) 
 // and the restore is refused if it changed.
 func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a snapshot.Artifact) (err error) {
 	var staged []*volume.StagedDisk
+	var names []string
 	defer func() {
 		for _, s := range staged {
 			s.Abort()
@@ -406,12 +407,12 @@ func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a 
 			return fmt.Errorf("discard changes to volume %q: %w", vol.Name(), err)
 		}
 		staged = append(staged, s)
+		names = append(names, vol.Name())
 	}
-	for len(staged) > 0 {
-		if err := staged[0].Commit(); err != nil {
-			return fmt.Errorf("discard volume changes: %w", err)
-		}
-		staged = staged[1:]
+	err = commitStagedVolumes(staged, names)
+	staged = nil
+	if err != nil {
+		return err
 	}
 	for _, vol := range c.Volumes {
 		if !vol.ReadOnly {
@@ -419,6 +420,35 @@ func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a 
 		}
 	}
 	return nil
+}
+
+// commitStagedVolumes renames each staged copy over its volume, in order.
+// Each rename is atomic, but the set is not: a failure (or a crash) after the
+// first leaves some volumes back at the snapshot's content and the rest as
+// they were. The error names the volumes already replaced; running the
+// restore again with --discard-volume-changes stages and replaces them all
+// again, which completes the discard. The copies not committed are removed.
+func commitStagedVolumes(staged []*volume.StagedDisk, names []string) error {
+	for i, s := range staged {
+		if err := s.Commit(); err != nil {
+			for _, rest := range staged[i+1:] {
+				rest.Abort()
+			}
+			if i == 0 {
+				return fmt.Errorf("discard changes to volume %q: %w; no volume was replaced", names[i], err)
+			}
+			return fmt.Errorf("discard changes to volume %q: %w; volumes %s were already put back to the snapshot's content and the others were not: run the restore again with --discard-volume-changes to put back all of them", names[i], err, quoteNames(names[:i]))
+		}
+	}
+	return nil
+}
+
+func quoteNames(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = strconv.Quote(n)
+	}
+	return strings.Join(q, ", ")
 }
 
 // sparkDriveChanged is how Spark says a drive opened in place no longer
