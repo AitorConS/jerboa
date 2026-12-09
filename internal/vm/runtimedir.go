@@ -3,7 +3,9 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,7 +39,7 @@ func vmRuntimeDir() (string, error) {
 		if err == nil {
 			return runtimeDir.path, nil
 		}
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			_ = os.Mkdir(runtimeDir.path, 0o700)
 			if again := checkPrivateDir(runtimeDir.path); again == nil {
 				slog.Warn("vm runtime dir was removed, made it again", "dir", runtimeDir.path)

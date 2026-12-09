@@ -229,6 +229,22 @@ func TestFaults_RuntimeDirRemovedIsMadeAgain(t *testing.T) {
 	require.NoError(t, l.Close())
 }
 
+// A removed fallback directory (chosen because the expected path was not
+// ours) is made again at its own path, not replaced by yet another one.
+func TestFaults_RemovedFallbackRuntimeDirKeepsItsPath(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	require.NoError(t, os.Symlink(t.TempDir(), expectedRuntimeDir(base, os.Getuid())))
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NotEqual(t, expectedRuntimeDir(base, os.Getuid()), dir)
+	require.NoError(t, os.RemoveAll(dir))
+
+	again, err := vmRuntimeDir()
+	require.NoError(t, err)
+	assert.Equal(t, dir, again)
+	assert.DirExists(t, again)
+}
+
 // Naming a path in the runtime dir neither checks nor makes it, so a stop or
 // cleanup of a VM names the directory it was started in.
 func TestRuntimeDirPath_NamesTheChosenDirWithoutMakingIt(t *testing.T) {
