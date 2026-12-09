@@ -69,6 +69,11 @@ func StageDisk(ctx context.Context, disk, src string, size int64, sha256Hex stri
 	}
 	// The copy sits beside the volume until it is renamed over it, and is as
 	// sparse as the snapshot's: it needs the space the snapshot's copy takes.
+	// The check is made as each volume is staged, so for a second volume on
+	// the same file system it already counts the first one's staged copy; it
+	// refuses before this copy is written, not before the first one was. A
+	// copy that runs out of space anyway fails with the write's error, and
+	// the caller removes every staged copy.
 	dir := filepath.Dir(disk)
 	if free, ok := freeSpace(dir); ok && free < allocated(srcInfo) {
 		return nil, fmt.Errorf("stage volume %s: its file system has %d bytes free, and the snapshot's copy of the volume takes %d", disk, free, allocated(srcInfo))

@@ -173,8 +173,10 @@ some volumes hold the snapshot's content and the rest do not. The error names
 the volumes already put back; running the restore again with
 `--discard-volume-changes` puts back all of them.
 The copy keeps the volume sparse, but needs as much free space on the
-volume's file system as the snapshot's copy takes, and a restore is refused
-up front when it plainly does not fit.
+volume's file system as the snapshot's copy takes. Each volume's copy is
+refused before it is written when it does not fit (counting the copies of
+the VM's other volumes already staged on that file system); the copies
+already written are then removed and no volume is changed.
 
 A read-only volume is never overwritten, not even with
 `--discard-volume-changes`: the VM mounts it read-only, so whoever writes to
