@@ -581,11 +581,16 @@ Flags:
   route the host already has, nor hold the guest DNS address 10.53.0.53. The
   gateway is the subnet's first address. Without `--subnet`, a free /24 in
   10.100.0.0/16 is chosen.
-- `--driver` (currently `bridge`)
 
-The name `none` is reserved: `jerboa run --network none` means no network.
+Every network is the daemon's own userspace switch, on every platform, so
+there is no driver to choose. The name `none` is reserved: `jerboa run
+--network none` means no network.
 
 ### `jerboa network ls`
+
+Prints `NAME`, `SUBNET` and `GATEWAY`; `--output json` prints `name`,
+`subnet`, `gateway` and `created_at` for each network.
+
 ### `jerboa network inspect <name>`
 ### `jerboa network rm <name>`
 
@@ -594,7 +599,7 @@ The name `none` is reserved: `jerboa run --network none` means no network.
 On Linux, a VM reaches its published ports through a
 managed network. `jerboa run -p 8080:80 app` without `--network`, and a run of
 an image with `[run] ports`, put the VM on a network called `default`, as
-Docker's default bridge does. The daemon creates it the first time a VM needs
+Docker's default bridge network does. The daemon creates it the first time a VM needs
 it, with a free /24 in 10.100.0.0/16 chosen like `network create` without
 `--subnet`, and reuses it afterwards. The daemon makes this choice, so it
 holds for every client of the daemon, not only the CLI.

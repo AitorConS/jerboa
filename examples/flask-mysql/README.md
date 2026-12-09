@@ -6,7 +6,7 @@ A two-service Jerboa compose stack:
 - **web** — a Flask app that reads rows from MySQL and renders them as a simple
   HTML table
 
-Both services join the `app` bridge network and reach each other by service
+Both services join the `app` network and reach each other by service
 name over the daemon's guest DNS: the web app connects to MySQL at host `db`
 (`MYSQL_HOST=db` in `stack.yaml`).
 

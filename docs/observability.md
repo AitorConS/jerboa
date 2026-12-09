@@ -52,7 +52,6 @@ The repo currently exports daemon/VM/image/network counters and gauges, includin
 | `jerboa_images_total` | Images in the store |
 | `jerboa_push_total`, `jerboa_pull_total`, `jerboa_push_errors_total`, `jerboa_pull_errors_total` | Registry pushes and pulls, and the ones that failed |
 | `jerboa_port_forwards_active` | Published ports being forwarded |
-| `jerboa_bridge_count` | Network bridges |
 | `jerboa_build_info` | The daemon's version, as labels |
 | `jerboa_start_time_seconds` | When the daemon started |
 

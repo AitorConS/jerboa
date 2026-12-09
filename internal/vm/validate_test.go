@@ -19,7 +19,6 @@ func TestValidateVMConfig(t *testing.T) {
 		{"valid minimal", func(*Config) {}, false},
 		{"valid full", func(c *Config) {
 			c.NetworkName = "jerboa-tap0"
-			c.BridgeName = "jerboa-br0"
 			c.IPAddress = "10.0.0.2"
 			c.GatewayIP = "10.0.0.1"
 			c.SubnetMask = "24"

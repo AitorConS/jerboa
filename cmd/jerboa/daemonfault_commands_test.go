@@ -78,6 +78,47 @@ func TestDaemonFault_JSONOutputForEmptyResults(t *testing.T) {
 	}
 }
 
+// --- network ---
+
+// A network as a daemon of the bridge era described it, with the bridge and
+// driver it also recorded.
+var bridgeEraNetwork = map[string]any{
+	"name": "front", "driver": "bridge", "subnet": "10.9.0.0/24",
+	"gateway": "10.9.0.1", "bridge": "jerboa-br-front", "created_at": "2026-11-02T10:00:00Z",
+}
+
+// Every network is the daemon's own switch: there is no bridge to name and
+// one driver, so network ls prints neither, as a table or as JSON.
+func TestNetworkList_PrintsNoBridgeOrDriver(t *testing.T) {
+	d := fdNew(t).on("Network.List", fdOK([]any{bridgeEraNetwork}))
+	res := fdRun(t, d.endpoint, "network", "ls")
+	require.NoError(t, res.err)
+	lines := strings.Split(strings.TrimSpace(res.stdout), "\n")
+	require.Len(t, lines, 2, res.stdout)
+	assert.Equal(t, []string{"NAME", "SUBNET", "GATEWAY"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"front", "10.9.0.0/24", "10.9.0.1"}, strings.Fields(lines[1]))
+
+	d = fdNew(t).on("Network.List", fdOK([]any{bridgeEraNetwork}))
+	res = fdRun(t, d.endpoint, "--output", "json", "network", "ls")
+	require.NoError(t, res.err)
+	list, ok := fdRequireJSON(t, res).([]any)
+	require.True(t, ok)
+	require.Len(t, list, 1)
+	assert.Equal(t, map[string]any{
+		"name": "front", "subnet": "10.9.0.0/24", "gateway": "10.9.0.1", "created_at": "2026-11-02T10:00:00Z",
+	}, list[0])
+}
+
+// network create has no --driver: there is nothing to choose, and the
+// daemon is not asked to create anything.
+func TestNetworkCreate_HasNoDriverFlag(t *testing.T) {
+	d := fdNew(t).on("Network.Create", fdOK(bridgeEraNetwork))
+	res := fdRun(t, d.endpoint, "network", "create", "front", "--driver", "bridge")
+	require.Error(t, res.err)
+	assert.Contains(t, res.err.Error(), "unknown flag: --driver")
+	assert.Empty(t, d.methods())
+}
+
 // The status overview lists each VM with a detail call. A VM removed between
 // the list and the detail call is left out; it does not fail the overview.
 func TestDaemonFault_StatusSurvivesAVMVanishing(t *testing.T) {
@@ -142,7 +183,7 @@ func TestDaemonFault_LogsFollowStopsWithTheVM(t *testing.T) {
 // what the flags said.
 func TestDaemonFault_RunSendsWhatWasAsked(t *testing.T) {
 	d := fdNew(t).
-		on("Network.Get", fdOK(api.NetworkInfo{Name: "front", Subnet: "10.9.0.0/24", Gateway: "10.9.0.1", Bridge: "jb0"})).
+		on("Network.Get", fdOK(api.NetworkInfo{Name: "front", Subnet: "10.9.0.0/24", Gateway: "10.9.0.1"})).
 		on("VM.Run", fdOK(api.VMInfo{ID: "vm-77", State: "running"}))
 	res := fdRun(t, d.endpoint, "run", "--name", "web", "--network", "front", "--ip", "10.9.0.5",
 		"-p", "8080:80", "-e", "A=1", "--rm", "--cpus", "2", "--memory", "512M", "web:latest")
@@ -157,7 +198,6 @@ func TestDaemonFault_RunSendsWhatWasAsked(t *testing.T) {
 	assert.Equal(t, "10.9.0.5", p.IPAddress)
 	assert.True(t, p.StaticIP)
 	assert.Equal(t, "10.9.0.1", p.GatewayIP)
-	assert.Equal(t, "jb0", p.BridgeName)
 	assert.True(t, p.AutoRemove)
 	assert.False(t, p.Attach)
 	assert.Equal(t, 2, p.CPUs)

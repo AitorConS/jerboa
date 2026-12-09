@@ -88,13 +88,13 @@ func (b *fakeBackend) Network(_ context.Context, name string) (api.NetworkInfo, 
 	return n, nil
 }
 
-func (b *fakeBackend) CreateNetwork(_ context.Context, name, subnet, driver string) error {
+func (b *fakeBackend) CreateNetwork(_ context.Context, name, subnet string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if subnet == "" {
 		subnet = "10.99.0.0/24"
 	}
-	b.networks[name] = api.NetworkInfo{Name: name, Subnet: subnet, Driver: driver, Gateway: "10.99.0.1", Bridge: "br-" + name[len(name)-4:]}
+	b.networks[name] = api.NetworkInfo{Name: name, Subnet: subnet, Gateway: "10.99.0.1"}
 	return nil
 }
 

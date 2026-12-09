@@ -37,7 +37,7 @@ type Backend interface {
 	RemoveVolume(ctx context.Context, name string) error
 	// Network returns a network, or an error wrapping ErrNotFound.
 	Network(ctx context.Context, name string) (api.NetworkInfo, error)
-	CreateNetwork(ctx context.Context, name, subnet, driver string) error
+	CreateNetwork(ctx context.Context, name, subnet string) error
 	// RemoveNetwork succeeds for a network that does not exist.
 	RemoveNetwork(ctx context.Context, name string) error
 	// Run starts the VM of service p.Name of project. The daemon keeps the
@@ -224,11 +224,7 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 			emit("network-reused", netName, "", "")
 			continue
 		}
-		driver := netCfg.Driver
-		if driver == "" {
-			driver = "bridge"
-		}
-		if err := o.backend.CreateNetwork(ctx, netName, netCfg.Subnet, driver); err != nil {
+		if err := o.backend.CreateNetwork(ctx, netName, netCfg.Subnet); err != nil {
 			return events, fmt.Errorf("create network %q: %w", netName, err)
 		}
 		state.CreatedNetworks = append(state.CreatedNetworks, netName)
@@ -256,7 +252,6 @@ func (o *Orchestrator) Up(ctx context.Context, req UpRequest) (events []api.Comp
 				}
 			}
 			params.NetworkName = netName
-			params.BridgeName = netInfo.Bridge
 			params.GatewayIP = netInfo.Gateway
 			params.SubnetMask = subnetMask(netInfo.Subnet)
 			params.IPAddress = svc.IP

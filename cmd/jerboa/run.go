@@ -109,7 +109,6 @@ func newRunCmd(socketPath *string) *cobra.Command {
 
 			var (
 				gwIP      string
-				bridgeNm  string
 				subnetMsk string
 			)
 			// "none" and "default" are resolved by the daemon: the first is
@@ -124,7 +123,6 @@ func newRunCmd(socketPath *string) *cobra.Command {
 					return fmt.Errorf("run: network %q not found: %w", network, err)
 				}
 				gwIP = netInfo.Gateway
-				bridgeNm = netInfo.Bridge
 				subnetMsk = extractMask(netInfo.Subnet)
 				if ipAddr != "" && gwIP == "" {
 					gwIP = gatewayIP(ipAddr)
@@ -175,7 +173,6 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				// and conflict-check. Dynamic addresses are allocated by the daemon.
 				StaticIP:   cmd.Flags().Changed("ip"),
 				GatewayIP:  gwIP,
-				BridgeName: bridgeNm,
 				SubnetMask: subnetMsk,
 			}
 			if cpuShares > 0 {

@@ -41,6 +41,9 @@ type Service struct {
 // Network describes a logical network. Unless External is set, it belongs to
 // the compose project: compose up creates it under a name scoped to the
 // project. An external network is one that already exists under its own name.
+//
+// Driver is read so that a Docker Compose file naming one (driver: bridge)
+// still parses; Jerboa has one kind of network, and the value is ignored.
 type Network struct {
 	Driver   string `yaml:"driver"`
 	Subnet   string `yaml:"subnet,omitempty"`

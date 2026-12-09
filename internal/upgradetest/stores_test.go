@@ -297,9 +297,8 @@ func TestNetworksAndLeasesSurvive(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, str(want, "subnet"), n.Subnet)
 			assert.Equal(t, str(want, "gateway"), n.Gateway)
-			assert.Equal(t, str(want, "bridge"), n.Bridge)
-			// (The driver is printed per platform; cmd/jerboad compares it
-			// as the CLI prints it.)
+			// The bridge and driver the record also holds are no longer read:
+			// every network is the daemon's own switch.
 			created, err := time.Parse(time.RFC3339, str(want, "created_at"))
 			require.NoError(t, err)
 			assert.True(t, created.Equal(n.CreatedAt.Truncate(time.Second)), "created_at of network %s", n.Name)

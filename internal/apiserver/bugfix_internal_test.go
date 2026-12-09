@@ -69,7 +69,7 @@ func TestHandleRun_AllowsDistinctNames(t *testing.T) {
 func TestHandleRun_RejectsDuplicateStaticIP(t *testing.T) {
 	s, _, netStore := newBugServer(t)
 	ctx := context.Background()
-	_, err := netStore.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err := netStore.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	base := api.RunParams{
@@ -92,7 +92,7 @@ func TestHandleRun_RejectsAlreadyAllocatedIP(t *testing.T) {
 	// All supplied IP addresses must be free, including requests from old clients.
 	s, _, netStore := newBugServer(t)
 	ctx := context.Background()
-	_, err := netStore.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err := netStore.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 	ip, err := netStore.AllocateIP("testnet")
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestHandleRun_ReleasesReservedIPOnCreateFailure(t *testing.T) {
 	// be returned to the pool so the address is not leaked.
 	s, mgr, netStore := newBugServer(t)
 	ctx := context.Background()
-	_, err := netStore.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err := netStore.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 	mgr.CreateFn = func(context.Context, vm.Config) (*vm.VM, error) {
 		return nil, assertErr("create boom")
@@ -136,7 +136,7 @@ func (e assertErr) Error() string { return string(e) }
 func TestHandleNetworkRemove_RefusesWhileInUse(t *testing.T) {
 	s, mgr, netStore := newBugServer(t)
 	ctx := context.Background()
-	_, err := netStore.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err := netStore.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	v, err := mgr.Create(ctx, vm.Config{ImagePath: "/tmp/a.img", Memory: "256M", NetworkName: "testnet"})

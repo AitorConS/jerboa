@@ -173,7 +173,7 @@ func (h *HealthChecker) probe(p *healthProbe) {
 // probeTarget builds the address the health checker dials for v. The health
 // check port (cfg.Port) is the GUEST service port, so when the VM has a routable
 // guest IP the probe goes straight to guestIP:guestPort — the address the
-// service actually listens on, reachable from the daemon over the bridge. This
+// service actually listens on, reachable from the daemon through the network's switch. This
 // is independent of how (or whether) the port is published on the host.
 //
 // Dialing the host-published loopback port instead (the previous behavior) was

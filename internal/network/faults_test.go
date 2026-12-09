@@ -38,7 +38,7 @@ func netNames(t *testing.T, s *Store) []string {
 func TestFaults_CreateNetworkIsAllOrNothing(t *testing.T) {
 	root := t.TempDir()
 	writes := durabletest.Count(t, nil, func() {
-		_, err := openNet(t, root).Create("probe", "10.50.0.0/24", "")
+		_, err := openNet(t, root).Create("probe", "10.50.0.0/24")
 		require.NoError(t, err)
 	})
 	require.Equal(t, 2, writes, "a network is its metadata and its lease state")
@@ -51,11 +51,11 @@ func TestFaults_CreateNetworkIsAllOrNothing(t *testing.T) {
 			t.Run(f.Name+"/write"+string(rune('0'+nth)), func(t *testing.T) {
 				root := t.TempDir()
 				s := openNet(t, root)
-				_, err := s.Create("keep", "10.60.0.0/24", "")
+				_, err := s.Create("keep", "10.60.0.0/24")
 				require.NoError(t, err)
 
 				inj := durabletest.Inject(t, f, nth, nil)
-				_, err = s.Create("fresh", "10.61.0.0/24", "")
+				_, err = s.Create("fresh", "10.61.0.0/24")
 				require.True(t, inj.Fired())
 				durable.SetFault(nil)
 
@@ -68,7 +68,7 @@ func TestFaults_CreateNetworkIsAllOrNothing(t *testing.T) {
 				// Whatever was left, the name can be created (again) or is
 				// already a working network.
 				if _, gerr := s.Get("fresh"); gerr != nil {
-					_, cerr := s.Create("fresh", "10.61.0.0/24", "")
+					_, cerr := s.Create("fresh", "10.61.0.0/24")
 					require.NoError(t, cerr, "a half-created network holds its name")
 				}
 				ip, err := s.AllocateIP("fresh")
@@ -86,11 +86,11 @@ func TestFaults_CreateReclaimsDirectoryWithoutMetadata(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "ghost", stateFile), []byte("{}"), 0o600))
 
 	assert.Empty(t, netNames(t, s))
-	n, err := s.Create("ghost", "10.62.0.0/24", "")
+	n, err := s.Create("ghost", "10.62.0.0/24")
 	require.NoError(t, err)
 	assert.Equal(t, "10.62.0.1", n.Gateway)
 
-	_, err = s.Create("ghost", "10.63.0.0/24", "")
+	_, err = s.Create("ghost", "10.63.0.0/24")
 	require.Error(t, err, "a complete network still refuses a second creation")
 }
 
@@ -108,9 +108,9 @@ func TestFaults_UnreadableLeaseStateIsRebuilt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			_, err := s.Create("app", "10.70.0.0/24", "")
+			_, err := s.Create("app", "10.70.0.0/24")
 			require.NoError(t, err)
-			_, err = s.Create("other", "10.71.0.0/24", "")
+			_, err = s.Create("other", "10.71.0.0/24")
 			require.NoError(t, err)
 			first, err := s.AllocateIP("app")
 			require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestFaults_UnreadableLeaseStateIsRebuilt(t *testing.T) {
 func TestFaults_RebuiltLeaseStateNeverHandsOutTheGateway(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	n, err := s.Create("app", "10.72.0.0/29", "")
+	n, err := s.Create("app", "10.72.0.0/29")
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(root, "app", stateFile)))
 
@@ -162,7 +162,7 @@ func TestFaults_RebuiltLeaseStateNeverHandsOutTheGateway(t *testing.T) {
 func TestFaults_ReclaimLeases(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.73.0.0/24", "")
+	_, err := s.Create("app", "10.73.0.0/24")
 	require.NoError(t, err)
 
 	// Addresses that cannot be recorded are skipped, not fatal: a network that
@@ -193,7 +193,7 @@ func TestFaults_LeaseWritesFailing(t *testing.T) {
 			t.Run(opName+"/"+f.Name, func(t *testing.T) {
 				root := t.TempDir()
 				s := openNet(t, root)
-				_, err := s.Create("app", "10.74.0.0/24", "")
+				_, err := s.Create("app", "10.74.0.0/24")
 				require.NoError(t, err)
 				held, err := s.AllocateIP("app")
 				require.NoError(t, err)
@@ -221,9 +221,9 @@ func TestFaults_LeaseWritesFailing(t *testing.T) {
 func TestFaults_UnreadableMetadataHidesOnlyThatNetwork(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("broken", "10.75.0.0/24", "")
+	_, err := s.Create("broken", "10.75.0.0/24")
 	require.NoError(t, err)
-	_, err = s.Create("fine", "10.76.0.0/24", "")
+	_, err = s.Create("fine", "10.76.0.0/24")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "broken", metaFile), []byte("{"), 0o600))
 
@@ -236,14 +236,14 @@ func TestFaults_UnreadableMetadataHidesOnlyThatNetwork(t *testing.T) {
 	require.Error(t, err)
 	// It can be removed and made again.
 	require.NoError(t, s.Remove("broken"))
-	_, err = s.Create("broken", "10.75.0.0/24", "")
+	_, err = s.Create("broken", "10.75.0.0/24")
 	require.NoError(t, err)
 }
 
 func TestFaults_PendingReleaseSurvivesRestart(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.77.0.0/24", "")
+	_, err := s.Create("app", "10.77.0.0/24")
 	require.NoError(t, err)
 	gone, err := s.AllocateIP("app")
 	require.NoError(t, err)

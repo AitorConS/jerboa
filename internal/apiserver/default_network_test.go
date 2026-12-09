@@ -93,7 +93,6 @@ func TestDefaultNetwork_PortsWithoutNetworkJoinIt(t *testing.T) {
 	assert.Equal(t, netconst.DefaultNetwork, v.Cfg.NetworkName)
 	assert.True(t, subnet.Contains(net.ParseIP(v.Cfg.IPAddress)), "%s is outside %s", v.Cfg.IPAddress, n.Subnet)
 	assert.Equal(t, n.Gateway, v.Cfg.GatewayIP)
-	assert.Equal(t, n.Bridge, v.Cfg.BridgeName)
 	require.Len(t, v.Cfg.PortMaps, 1)
 	assert.EqualValues(t, 8080, v.Cfg.PortMaps[0].HostPort)
 
@@ -252,7 +251,7 @@ func TestFaults_RunRefusedLaterLeavesNoDefaultNetwork(t *testing.T) {
 	assert.False(t, e.hasDefaultNetwork())
 
 	// A default network that existed before the failed run stays.
-	_, err := e.nets.Create(netconst.DefaultNetwork, "10.120.0.0/24", "bridge")
+	_, err := e.nets.Create(netconst.DefaultNetwork, "10.120.0.0/24")
 	require.NoError(t, err)
 	_, rpcErr = e.run(api.RunParams{Name: "web", PortMaps: publish(8080, 80)})
 	requireRPCError(t, rpcErr, -32000, "already in use")

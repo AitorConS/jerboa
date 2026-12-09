@@ -49,7 +49,7 @@ func TestExhaustion_HandsOutOnlyUsableHostAddresses(t *testing.T) {
 	} {
 		t.Run(tc.cidr, func(t *testing.T) {
 			s := openNet(t, t.TempDir())
-			_, err := s.Create("tiny", tc.cidr, "")
+			_, err := s.Create("tiny", tc.cidr)
 			require.NoError(t, err)
 			// The broadcast address must not be given to a VM: a guest
 			// configured with it cannot talk to anything (ReserveIP refuses
@@ -61,7 +61,7 @@ func TestExhaustion_HandsOutOnlyUsableHostAddresses(t *testing.T) {
 
 func TestExhaustion_WiderSubnetNeverLeavesItsRange(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	n, err := s.Create("wide", "10.81.0.0/27", "")
+	n, err := s.Create("wide", "10.81.0.0/27")
 	require.NoError(t, err)
 	_, ipNet, err := net.ParseCIDR(n.Subnet)
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestExhaustion_WiderSubnetNeverLeavesItsRange(t *testing.T) {
 func TestExhaustion_FullNetworkStaysFullAcrossRestartUntilARelease(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("tiny", "10.82.0.0/29", "")
+	_, err := s.Create("tiny", "10.82.0.0/29")
 	require.NoError(t, err)
 	held := drain(t, s, "tiny")
 	require.NotEmpty(t, held)
@@ -110,7 +110,7 @@ func TestExhaustion_FullNetworkStaysFullAcrossRestartUntilARelease(t *testing.T)
 
 func TestExhaustion_StaticReservationsCountAgainstTheSubnet(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	_, err := s.Create("tiny", "10.83.0.0/29", "")
+	_, err := s.Create("tiny", "10.83.0.0/29")
 	require.NoError(t, err)
 	// Static addresses in the middle and at the end of the range.
 	require.NoError(t, s.ReserveIP("tiny", "10.83.0.3"))
@@ -142,9 +142,9 @@ func TestAutoSubnet_Exhausted(t *testing.T) {
 	// and the failed creation leaves nothing behind.
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err = s.Create("everything", defaultSubnetCIDR, "")
+	_, err = s.Create("everything", defaultSubnetCIDR)
 	require.NoError(t, err)
-	_, err = s.Create("auto", "", "")
+	_, err = s.Create("auto", "")
 	require.ErrorContains(t, err, "allocate subnet")
 	assert.Equal(t, []string{"everything"}, netNames(t, s))
 	_, statErr := os.Stat(filepath.Join(root, "auto"))
@@ -152,7 +152,7 @@ func TestAutoSubnet_Exhausted(t *testing.T) {
 
 	// Room appears when the big network goes.
 	require.NoError(t, s.Remove("everything"))
-	n, err := s.Create("auto", "", "")
+	n, err := s.Create("auto", "")
 	require.NoError(t, err)
 	assert.Equal(t, "10.100.0.0/24", n.Subnet)
 }
@@ -162,7 +162,7 @@ func TestAutoSubnet_SkipsHostRoutesUntilNoneIsLeft(t *testing.T) {
 	// no automatic subnet may shadow it.
 	withHostRoute(t, defaultSubnetCIDR)
 	s := openNet(t, t.TempDir())
-	_, err := s.Create("auto", "", "")
+	_, err := s.Create("auto", "")
 	require.ErrorContains(t, err, "no available /24")
 	assert.Empty(t, netNames(t, s))
 }
@@ -184,9 +184,9 @@ func TestOverlap_EveryShapeIsRefusedBothWays(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openNet(t, t.TempDir())
-			_, err := s.Create("first", tc.first, "")
+			_, err := s.Create("first", tc.first)
 			require.NoError(t, err)
-			_, err = s.Create("second", tc.second, "")
+			_, err = s.Create("second", tc.second)
 			if !tc.overlap {
 				require.NoError(t, err)
 				return
@@ -194,7 +194,7 @@ func TestOverlap_EveryShapeIsRefusedBothWays(t *testing.T) {
 			require.ErrorContains(t, err, `overlaps existing network "first"`)
 			assert.Equal(t, []string{"first"}, netNames(t, s))
 			// The refusal held nothing: the name works with a free subnet.
-			_, err = s.Create("second", "172.20.0.0/24", "")
+			_, err = s.Create("second", "172.20.0.0/24")
 			require.NoError(t, err)
 		})
 	}
@@ -203,22 +203,22 @@ func TestOverlap_EveryShapeIsRefusedBothWays(t *testing.T) {
 func TestOverlap_UnreadableNetworkDoesNotBlockItsSubnetForever(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("broken", "10.85.0.0/24", "")
+	_, err := s.Create("broken", "10.85.0.0/24")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "broken", metaFile), nil, 0o600))
 
 	// Its metadata is gone, so nothing says which subnet it had; the store
 	// must keep working rather than fail every creation.
-	_, err = s.Create("fresh", "10.85.0.0/24", "")
+	_, err = s.Create("fresh", "10.85.0.0/24")
 	require.NoError(t, err)
-	_, err = s.Create("auto", "", "")
+	_, err = s.Create("auto", "")
 	require.NoError(t, err)
 }
 
 func TestRemove_WhileLeasesExist(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.86.0.0/24", "")
+	_, err := s.Create("app", "10.86.0.0/24")
 	require.NoError(t, err)
 	first, err := s.AllocateIP("app")
 	require.NoError(t, err)
@@ -244,7 +244,7 @@ func TestRemove_WhileLeasesExist(t *testing.T) {
 
 	// A network made again under the name starts clean: the old leases and
 	// the old removal intent are gone with it.
-	_, err = s.Create("app", "10.86.0.0/24", "")
+	_, err = s.Create("app", "10.86.0.0/24")
 	require.NoError(t, err)
 	require.NoError(t, s.RecoverReleases(nil))
 	ip, err := s.AllocateIP("app")
@@ -260,7 +260,7 @@ func TestRemove_HalfRemovedNetworkCanBeRemovedAgain(t *testing.T) {
 		t.Run("left="+left, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			_, err := s.Create("app", "10.87.0.0/24", "")
+			_, err := s.Create("app", "10.87.0.0/24")
 			require.NoError(t, err)
 			for _, f := range []string{metaFile, stateFile} {
 				if f != left {
@@ -272,7 +272,7 @@ func TestRemove_HalfRemovedNetworkCanBeRemovedAgain(t *testing.T) {
 			require.NoError(t, s.RecoverReleases(nil))
 			require.NoError(t, s.Remove("app"))
 			assert.Empty(t, netNames(t, s))
-			_, err = s.Create("app", "10.87.0.0/24", "")
+			_, err = s.Create("app", "10.87.0.0/24")
 			require.NoError(t, err)
 		})
 	}
@@ -288,11 +288,11 @@ func TestStore_RootDirectoryProblems(t *testing.T) {
 	t.Run("root deleted under a running store", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "networks")
 		s := openNet(t, root)
-		_, err := s.Create("app", "10.88.0.0/24", "")
+		_, err := s.Create("app", "10.88.0.0/24")
 		require.NoError(t, err)
 		require.NoError(t, os.RemoveAll(root))
 
-		_, err = s.Create("other", "10.88.1.0/24", "")
+		_, err = s.Create("other", "10.88.1.0/24")
 		require.Error(t, err)
 		_, err = s.List()
 		require.Error(t, err)
@@ -307,7 +307,7 @@ func TestStore_RootDirectoryProblems(t *testing.T) {
 		}
 		root := filepath.Join(t.TempDir(), "networks")
 		s := openNet(t, root)
-		_, err := s.Create("app", "10.89.0.0/24", "")
+		_, err := s.Create("app", "10.89.0.0/24")
 		require.NoError(t, err)
 		held, err := s.AllocateIP("app")
 		require.NoError(t, err)
@@ -319,7 +319,7 @@ func TestStore_RootDirectoryProblems(t *testing.T) {
 		})
 
 		// Nothing can be written: every change is reported, none is half done.
-		_, err = s.Create("other", "10.89.1.0/24", "")
+		_, err = s.Create("other", "10.89.1.0/24")
 		require.Error(t, err)
 		_, err = s.AllocateIP("app")
 		require.Error(t, err)
@@ -373,9 +373,9 @@ func TestDamagedMetadata_NeverPanicsAndNeverSpreads(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			_, err := s.Create("app", "10.90.0.0/24", "")
+			_, err := s.Create("app", "10.90.0.0/24")
 			require.NoError(t, err)
-			_, err = s.Create("fine", "10.91.0.0/24", "")
+			_, err = s.Create("fine", "10.91.0.0/24")
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "app", metaFile), []byte(content), 0o600))
 
@@ -403,17 +403,17 @@ func TestDamagedMetadata_NeverPanicsAndNeverSpreads(t *testing.T) {
 			assert.Equal(t, "10.91.0.2", ip.String())
 			// A new network is refused only when the damaged metadata still
 			// reads as a network whose subnet covers it, and says which.
-			if _, err = s.Create("later", "10.92.0.0/24", ""); err != nil {
+			if _, err = s.Create("later", "10.92.0.0/24"); err != nil {
 				require.ErrorContains(t, err, `overlaps existing network "app"`)
 			}
 
 			// And the damaged one can always be removed and made again,
 			// which also frees whatever range it claimed.
 			require.NoError(t, s.Remove("app"))
-			_, err = s.Create("app", "10.90.0.0/24", "")
+			_, err = s.Create("app", "10.90.0.0/24")
 			require.NoError(t, err)
 			if _, gerr := s.Get("later"); gerr != nil {
-				_, err = s.Create("later", "10.92.0.0/24", "")
+				_, err = s.Create("later", "10.92.0.0/24")
 				require.NoError(t, err)
 			}
 		})
@@ -440,7 +440,7 @@ func TestDamagedLeaseState_WellFormedButWrong(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			n, err := s.Create("app", "10.93.0.0/28", "")
+			n, err := s.Create("app", "10.93.0.0/28")
 			require.NoError(t, err)
 			_, ipNet, err := net.ParseCIDR(n.Subnet)
 			require.NoError(t, err)
@@ -475,7 +475,7 @@ func TestDamagedLeaseState_WellFormedButWrong(t *testing.T) {
 
 func TestReserveIP_AddressSpellings(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	_, err := s.Create("app", "10.94.0.0/24", "")
+	_, err := s.Create("app", "10.94.0.0/24")
 	require.NoError(t, err)
 	require.NoError(t, s.ReserveIP("app", "10.94.0.5"))
 
@@ -509,7 +509,7 @@ func TestStore_HostileNetworkNames(t *testing.T) {
 		"", ".", "..", "../victim", "..\\victim", "a/b", "/abs", "a\x00b", "a b", "-leading", "app\n",
 		"../" + filepath.Base(root) + "/x", longDigits(300),
 	} {
-		_, err := s.Create(name, "10.95.0.0/24", "")
+		_, err := s.Create(name, "10.95.0.0/24")
 		require.Error(t, err, "create %q", name)
 		_, err = s.Get(name)
 		require.Error(t, err, "get %q", name)
@@ -529,7 +529,7 @@ func TestStore_HostileNetworkNames(t *testing.T) {
 func TestRelease_PreparedThenReleasedAddressIsNotFreedTwice(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.96.0.0/24", "")
+	_, err := s.Create("app", "10.96.0.0/24")
 	require.NoError(t, err)
 	ip, err := s.AllocateIP("app")
 	require.NoError(t, err)
@@ -554,7 +554,7 @@ func TestRelease_PreparedThenReleasedAddressIsNotFreedTwice(t *testing.T) {
 func TestRelease_IntentForAnAddressNobodyHoldsIsIgnored(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.97.0.0/24", "")
+	_, err := s.Create("app", "10.97.0.0/24")
 	require.NoError(t, err)
 	require.NoError(t, s.PrepareRelease("app", "vm1", "10.97.0.9"))
 	require.NoError(t, s.PrepareRelease("app", "vm1", "garbage"))
@@ -575,7 +575,7 @@ func TestFaults_RecoverReleasesFailingIsRetried(t *testing.T) {
 		t.Run(f.Name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			_, err := s.Create("app", "10.98.0.0/24", "")
+			_, err := s.Create("app", "10.98.0.0/24")
 			require.NoError(t, err)
 			gone, err := s.AllocateIP("app")
 			require.NoError(t, err)
@@ -607,7 +607,7 @@ func TestFaults_RecoverReleasesFailingIsRetried(t *testing.T) {
 func TestFaults_LeftoverTemporaryFilesAreHarmless(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("app", "10.99.0.0/24", "")
+	_, err := s.Create("app", "10.99.0.0/24")
 	require.NoError(t, err)
 	// A crash at every step of a lease write, several times over.
 	for _, f := range durabletest.Failures() {
@@ -638,7 +638,7 @@ func TestFaults_LeftoverTemporaryFilesAreHarmless(t *testing.T) {
 
 func TestConcurrent_AllocateNeverHandsOutADuplicate(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	_, err := s.Create("app", "10.101.0.0/24", "")
+	_, err := s.Create("app", "10.101.0.0/24")
 	require.NoError(t, err)
 
 	const workers, each = 16, 12
@@ -671,7 +671,7 @@ func TestConcurrent_AllocateNeverHandsOutADuplicate(t *testing.T) {
 
 func TestConcurrent_AllocateAndReleaseNeverShareAnAddress(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	_, err := s.Create("app", "10.102.0.0/27", "") // small on purpose: addresses are reused constantly
+	_, err := s.Create("app", "10.102.0.0/27") // small on purpose: addresses are reused constantly
 	require.NoError(t, err)
 
 	// Each worker is a VM that takes an address, checks nobody else holds it,
@@ -746,7 +746,7 @@ func TestConcurrent_CreateSameNameHasOneWinner(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			nets[i], errs[i] = s.Create("app", "", "")
+			nets[i], errs[i] = s.Create("app", "")
 		}()
 	}
 	wg.Wait()
@@ -771,7 +771,7 @@ func TestConcurrent_AutoSubnetsNeverOverlap(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.Create(fmt.Sprintf("net%d", i), "", "")
+			_, err := s.Create(fmt.Sprintf("net%d", i), "")
 			assert.NoError(t, err)
 		}()
 	}
@@ -794,7 +794,7 @@ func TestConcurrent_AutoSubnetsNeverOverlap(t *testing.T) {
 func TestConcurrent_RemoveWhileOthersUseTheNetwork(t *testing.T) {
 	root := t.TempDir()
 	s := openNet(t, root)
-	_, err := s.Create("stable", "10.103.0.0/24", "")
+	_, err := s.Create("stable", "10.103.0.0/24")
 	require.NoError(t, err)
 
 	// One caller removes and recreates a network while others allocate from
@@ -807,7 +807,7 @@ func TestConcurrent_RemoveWhileOthersUseTheNetwork(t *testing.T) {
 		defer wg.Done()
 		defer close(stop)
 		for range 25 {
-			if _, err := s.Create("flaky", "10.104.0.0/24", ""); !assert.NoError(t, err) {
+			if _, err := s.Create("flaky", "10.104.0.0/24"); !assert.NoError(t, err) {
 				return
 			}
 			if !assert.NoError(t, s.Remove("flaky")) {
