@@ -120,5 +120,10 @@ upgraded in place: their history is in the git history of this file.
   was ready, so a daemon killed during the boot came back with no record of
   it, and the process outlived the VM. It is now recorded as soon as it is
   launched, and the restarted daemon adopts it like any other running VM.
+- **The daemon recovers when its runtime directory is removed from the temp
+  directory.** A temp-dir cleaner (systemd-tmpfiles, macOS's periodic sweep)
+  that removed `jerboa-run-<uid>` under a running daemon made every later
+  VM start and snapshot restore fail with "bind: no such file or directory"
+  until the daemon restarted. The daemon now makes the directory again.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main

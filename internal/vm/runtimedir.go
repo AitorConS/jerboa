@@ -18,12 +18,21 @@ import (
 // permissions) is never used: the daemon falls back to a fresh private one,
 // and when it cannot make one either it fails closed with an error rather
 // than use the rejected path. Only a private directory is remembered, so a
-// transient failure (a full temp dir) is retried on the next call.
+// transient failure (a full temp dir) is retried on the next call. The
+// remembered directory is checked again on every call: a temp-dir cleaner
+// (systemd-tmpfiles, macOS's periodic /tmp sweep, a user's rm) can remove it
+// under a long-running daemon, and every later bind in it would then fail
+// with "no such file or directory" until the daemon restarted.
 func vmRuntimeDir() (string, error) {
 	runtimeDir.mu.Lock()
 	defer runtimeDir.mu.Unlock()
 	if runtimeDir.path != "" {
-		return runtimeDir.path, nil
+		err := checkPrivateDir(runtimeDir.path)
+		if err == nil {
+			return runtimeDir.path, nil
+		}
+		slog.Warn("vm runtime dir is gone or no longer private, choosing it again", "dir", runtimeDir.path, "err", err)
+		runtimeDir.path = ""
 	}
 	dir, err := resolveRuntimeDir(os.TempDir(), os.Getuid(), os.MkdirTemp)
 	if err != nil {
