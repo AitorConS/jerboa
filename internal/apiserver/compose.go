@@ -177,11 +177,11 @@ func (b composeBackend) Network(_ context.Context, name string) (api.NetworkInfo
 	return networkToInfo(n), nil
 }
 
-func (b composeBackend) CreateNetwork(_ context.Context, name, subnet, driver string) error {
+func (b composeBackend) CreateNetwork(_ context.Context, name, subnet string) error {
 	if b.s.netStore == nil {
 		return errors.New("network store disabled")
 	}
-	_, e := b.s.handleNetworkCreate(mustJSON(api.NetworkCreateParams{Name: name, Subnet: subnet, Driver: driver}))
+	_, e := b.s.handleNetworkCreate(mustJSON(api.NetworkCreateParams{Name: name, Subnet: subnet}))
 	return handlerErr(e)
 }
 

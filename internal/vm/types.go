@@ -176,12 +176,9 @@ type Config struct {
 	// IPAddress is the static IP address to assign to the VM. Requires TAP
 	// networking (NetworkName). If empty, no static IP is configured.
 	IPAddress string
-	// GatewayIP is the gateway IP for the VM's network. Derived from IPAddress
-	// when using TAP networking. Used to assign an IP to the bridge interface.
+	// GatewayIP is the guest's default gateway on its network, taken from the
+	// network's record.
 	GatewayIP string
-	// BridgeName is the Linux bridge interface name for the VM's network.
-	// When set, the daemon creates/destroys this bridge on VM start/stop.
-	BridgeName string
 	// SubnetMask is the CIDR mask for the VM's network (e.g. "24").
 	// Used to build the guest network configuration passed via fw_cfg.
 	SubnetMask string

@@ -244,7 +244,9 @@ func (u *upgraded) assertRecordedState(client *api.Client) {
 	got = byKey(networks, "name")
 	for key, n := range byKey(want.Networks, "name") {
 		require.Contains(t, got, key)
-		assertStillPrints(t, n, got[key], "network "+key)
+		// The bridge and driver a released CLI printed are gone: every network
+		// is the daemon's own switch, on every platform.
+		assertStillPrints(t, n, got[key], "network "+key, "bridge", "driver")
 	}
 }
 

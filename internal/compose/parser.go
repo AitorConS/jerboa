@@ -23,7 +23,7 @@ func Parse(data []byte) (File, error) {
 				f.Networks = map[string]Network{}
 			}
 			if _, ok := f.Networks["default"]; !ok {
-				f.Networks["default"] = Network{Driver: "bridge"}
+				f.Networks["default"] = Network{}
 				f.ImplicitDefault = true
 			}
 			svc.Networks = []string{"default"}

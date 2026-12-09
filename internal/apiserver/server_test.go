@@ -284,7 +284,7 @@ func TestServer_Run_WithPortsAndEnv(t *testing.T) {
 	// registered so the daemon can allocate the IP server-side; the forwarder
 	// then binds the host port for real, so use a free ephemeral port on
 	// loopback to keep the test hermetic.
-	_, err := client.NetworkCreate(context.Background(), "testnet", "", "")
+	_, err := client.NetworkCreate(context.Background(), "testnet", "")
 	require.NoError(t, err)
 	hostPort := freePort(t)
 
@@ -319,7 +319,7 @@ func TestServer_Run_WithPortsAndEnv(t *testing.T) {
 func TestServer_Run_FillsNetworkFromStore(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	netInfo, err := client.NetworkCreate(context.Background(), "guinet", "10.210.0.0/24", "")
+	netInfo, err := client.NetworkCreate(context.Background(), "guinet", "10.210.0.0/24")
 	require.NoError(t, err)
 
 	info, err := client.Run(context.Background(), api.RunParams{
@@ -538,7 +538,7 @@ func TestServer_Inspect(t *testing.T) {
 func TestServer_DNSResolveAndList(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	_, err := client.NetworkCreate(context.Background(), "app", "10.100.1.0/24", "bridge")
+	_, err := client.NetworkCreate(context.Background(), "app", "10.100.1.0/24")
 	require.NoError(t, err)
 	_, err = client.Run(context.Background(), api.RunParams{
 		ImagePath:   "test.img",
@@ -681,20 +681,18 @@ func TestServer_DaemonShutdown(t *testing.T) {
 func TestServer_NetworkCreate(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	info, err := client.NetworkCreate(context.Background(), "testnet", "", "")
+	info, err := client.NetworkCreate(context.Background(), "testnet", "")
 	require.NoError(t, err)
 	require.Equal(t, "testnet", info.Name)
-	require.Equal(t, "bridge", info.Driver)
 	require.NotEmpty(t, info.Subnet)
 	require.NotEmpty(t, info.Gateway)
-	require.NotEmpty(t, info.Bridge)
 	require.NotEmpty(t, info.CreatedAt)
 }
 
 func TestServer_NetworkCreateWithSubnet(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	info, err := client.NetworkCreate(context.Background(), "custom", "10.200.0.0/24", "")
+	info, err := client.NetworkCreate(context.Background(), "custom", "10.200.0.0/24")
 	require.NoError(t, err)
 	require.Equal(t, "custom", info.Name)
 	require.Equal(t, "10.200.0.0/24", info.Subnet)
@@ -703,18 +701,18 @@ func TestServer_NetworkCreateWithSubnet(t *testing.T) {
 func TestServer_NetworkCreateDuplicate(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	_, err := client.NetworkCreate(context.Background(), "dupnet", "", "")
+	_, err := client.NetworkCreate(context.Background(), "dupnet", "")
 	require.NoError(t, err)
-	_, err = client.NetworkCreate(context.Background(), "dupnet", "", "")
+	_, err = client.NetworkCreate(context.Background(), "dupnet", "")
 	require.Error(t, err)
 }
 
 func TestServer_NetworkList(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	_, err := client.NetworkCreate(context.Background(), "net1", "", "")
+	_, err := client.NetworkCreate(context.Background(), "net1", "")
 	require.NoError(t, err)
-	_, err = client.NetworkCreate(context.Background(), "net2", "", "")
+	_, err = client.NetworkCreate(context.Background(), "net2", "")
 	require.NoError(t, err)
 
 	nets, err := client.NetworkList(context.Background())
@@ -733,7 +731,7 @@ func TestServer_NetworkListEmpty(t *testing.T) {
 func TestServer_NetworkGet(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	created, err := client.NetworkCreate(context.Background(), "mynet", "", "")
+	created, err := client.NetworkCreate(context.Background(), "mynet", "")
 	require.NoError(t, err)
 
 	got, err := client.NetworkGet(context.Background(), "mynet")
@@ -752,7 +750,7 @@ func TestServer_NetworkGetNotFound(t *testing.T) {
 func TestServer_NetworkRemove(t *testing.T) {
 	client, _ := startTestServer(t)
 
-	_, err := client.NetworkCreate(context.Background(), "todelete", "", "")
+	_, err := client.NetworkCreate(context.Background(), "todelete", "")
 	require.NoError(t, err)
 
 	require.NoError(t, client.NetworkRemove(context.Background(), "todelete"))

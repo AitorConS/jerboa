@@ -6,9 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,11 +16,9 @@ func TestCreate(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	n, err := s.Create("testnet", "", "bridge")
+	n, err := s.Create("testnet", "")
 	require.NoError(t, err)
 	require.Equal(t, "testnet", n.Name)
-	require.Equal(t, "bridge", n.Driver)
-	require.Contains(t, n.Bridge, "jerboa-br-")
 	require.Contains(t, n.Subnet, "/24")
 	require.NotEmpty(t, n.Gateway)
 }
@@ -32,10 +28,10 @@ func TestCreateDuplicate(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "", "bridge")
+	_, err = s.Create("testnet", "")
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "", "bridge")
+	_, err = s.Create("testnet", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "already exists")
 }
@@ -45,7 +41,7 @@ func TestCreateEmptyName(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("", "", "bridge")
+	_, err = s.Create("", "")
 	require.Error(t, err)
 }
 
@@ -57,7 +53,7 @@ func TestCreateRejectsPathTraversal(t *testing.T) {
 	// A traversal name must be rejected and must not create anything outside
 	// the store root.
 	sentinel := filepath.Join(root, "escape")
-	_, err = s.Create("../escape", "", "bridge")
+	_, err = s.Create("../escape", "")
 	require.Error(t, err)
 	_, statErr := os.Stat(sentinel)
 	require.True(t, os.IsNotExist(statErr), "traversal name created a dir outside the store")
@@ -67,76 +63,15 @@ func TestCreateRejectsPathTraversal(t *testing.T) {
 	require.Error(t, s.Remove("a/b"))
 }
 
-func TestDeriveBridgeNameFitsIfaceLimit(t *testing.T) {
-	// A short name is used verbatim; a long but valid name must still yield a
-	// bridge that fits Linux's 15-char interface limit (was silently broken).
-	require.Equal(t, "jerboa-br-app", deriveBridgeName("app"))
-
-	long := deriveBridgeName("app-backend-service")
-	require.LessOrEqual(t, len(long), maxIfaceNameLen)
-	require.True(t, networkNameFits(long))
-
-	dir := t.TempDir()
-	s, err := NewStore(dir)
-	require.NoError(t, err)
-	n, err := s.Create("app-backend-service", "", "bridge")
-	require.NoError(t, err)
-	require.LessOrEqual(t, len(n.Bridge), maxIfaceNameLen)
-}
-
-func TestCreateRejectsBridgeNameCollision(t *testing.T) {
-	dir := t.TempDir()
-	s, err := NewStore(dir)
-	require.NoError(t, err)
-
-	collidingName := "app-backend-service"
-	existingDir := filepath.Join(dir, "existing")
-	require.NoError(t, os.MkdirAll(existingDir, 0o700))
-	require.NoError(t, writeNetworkMeta(existingDir, &Network{
-		ID:        "existing",
-		Name:      "existing",
-		Subnet:    "10.100.0.0/24",
-		Gateway:   "10.100.0.1",
-		Bridge:    deriveBridgeName(collidingName),
-		Driver:    "bridge",
-		CreatedAt: time.Now().UTC(),
-	}))
-	require.NoError(t, writeNetworkState(existingDir, &networkState{AllocatedIPs: []string{"10.100.0.1"}, NextIndex: 2}))
-
-	_, err = s.Create(collidingName, "", "bridge")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "bridge name")
-	require.Contains(t, err.Error(), "collides")
-}
-
-// networkNameFits mirrors the vm package's interface-name length constraint.
-func networkNameFits(name string) bool {
-	return len(name) >= 1 && len(name) <= maxIfaceNameLen
-}
-
 func TestCreateWithSubnet(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	n, err := s.Create("my-net", "172.20.0.0/24", "bridge")
+	n, err := s.Create("my-net", "172.20.0.0/24")
 	require.NoError(t, err)
 	require.Equal(t, "172.20.0.0/24", n.Subnet)
 	require.Equal(t, "172.20.0.1", n.Gateway)
-	// "my-net" + the 10-char prefix is 16 chars, over the 15-char interface
-	// limit, so the bridge name falls back to a short hash that fits.
-	require.LessOrEqual(t, len(n.Bridge), maxIfaceNameLen)
-	require.True(t, strings.HasPrefix(n.Bridge, bridgePrefix))
-}
-
-func TestCreateDefaultDriver(t *testing.T) {
-	dir := t.TempDir()
-	s, err := NewStore(dir)
-	require.NoError(t, err)
-
-	n, err := s.Create("testnet", "10.0.0.0/24", "")
-	require.NoError(t, err)
-	require.Equal(t, "bridge", n.Driver)
 }
 
 func TestCreateInvalidSubnet(t *testing.T) {
@@ -144,7 +79,7 @@ func TestCreateInvalidSubnet(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("bad", "not-a-cidr", "bridge")
+	_, err = s.Create("bad", "not-a-cidr")
 	require.Error(t, err)
 }
 
@@ -153,7 +88,7 @@ func TestGet(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	created, err := s.Create("testnet", "10.0.0.0/24", "bridge")
+	created, err := s.Create("testnet", "10.0.0.0/24")
 	require.NoError(t, err)
 
 	got, err := s.Get("testnet")
@@ -177,9 +112,9 @@ func TestList(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("net1", "10.0.1.0/24", "bridge")
+	_, err = s.Create("net1", "10.0.1.0/24")
 	require.NoError(t, err)
-	_, err = s.Create("net2", "10.0.2.0/24", "bridge")
+	_, err = s.Create("net2", "10.0.2.0/24")
 	require.NoError(t, err)
 
 	nets, err := s.List()
@@ -192,7 +127,7 @@ func TestRemove(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "10.0.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.0.0.0/24")
 	require.NoError(t, err)
 
 	err = s.Remove("testnet")
@@ -216,7 +151,7 @@ func TestAllocateIP(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "10.0.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.0.0.0/24")
 	require.NoError(t, err)
 
 	ip, err := s.AllocateIP("testnet")
@@ -234,7 +169,7 @@ func TestAllocateIPSequential(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "10.50.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.50.0.0/24")
 	require.NoError(t, err)
 
 	for i := 2; i <= 5; i++ {
@@ -260,7 +195,7 @@ func TestReleaseIP(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "10.0.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.0.0.0/24")
 	require.NoError(t, err)
 
 	ip, err := s.AllocateIP("testnet")
@@ -275,7 +210,7 @@ func TestReleaseIPNotFound(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	_, err = s.Create("testnet", "10.0.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.0.0.0/24")
 	require.NoError(t, err)
 
 	err = s.ReleaseIP("testnet", "10.0.0.99")
@@ -296,11 +231,11 @@ func TestAutoSubnetAllocation(t *testing.T) {
 	s, err := NewStore(dir)
 	require.NoError(t, err)
 
-	n1, err := s.Create("net1", "", "bridge")
+	n1, err := s.Create("net1", "")
 	require.NoError(t, err)
 	require.Contains(t, n1.Subnet, "/24")
 
-	n2, err := s.Create("net2", "", "bridge")
+	n2, err := s.Create("net2", "")
 	require.NoError(t, err)
 	require.NotEqual(t, n1.Subnet, n2.Subnet)
 }

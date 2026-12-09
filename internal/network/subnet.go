@@ -9,10 +9,11 @@ import (
 	"github.com/AitorConS/jerboa/internal/netconst"
 )
 
-// A network's subnet becomes an address and a connected route on the host's
-// bridge (Linux), so it must not capture traffic the host sends elsewhere: it
-// has to lie in a private range, leave the reserved DNS address alone and not
-// overlap the host's own interfaces or routes.
+// A network's subnet is on-link for its guests: their traffic to an address
+// in it stays on the network's switch, so it must not capture addresses the
+// guests reach through the host. It has to lie in a private range, leave the
+// reserved DNS address alone and not overlap the host's own interfaces or
+// routes.
 const (
 	minSubnetPrefix = 16
 	maxSubnetPrefix = 29

@@ -359,9 +359,9 @@ func (c *Client) DaemonInfo(ctx context.Context) (DaemonInfo, error) {
 }
 
 // NetworkCreate creates a new network.
-func (c *Client) NetworkCreate(ctx context.Context, name, subnet, driver string) (NetworkInfo, error) {
+func (c *Client) NetworkCreate(ctx context.Context, name, subnet string) (NetworkInfo, error) {
 	var info NetworkInfo
-	p := NetworkCreateParams{Name: name, Subnet: subnet, Driver: driver}
+	p := NetworkCreateParams{Name: name, Subnet: subnet}
 	if err := c.call(ctx, "Network.Create", p, &info); err != nil {
 		return NetworkInfo{}, fmt.Errorf("client network create: %w", err)
 	}

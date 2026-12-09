@@ -89,7 +89,6 @@ func TestCollectorsRegistryGauges(t *testing.T) {
 
 	c.ImagesTotal.Set(7)
 	c.PortForwardsActive.Set(12)
-	c.BridgeCount.Set(3)
 
 	handler := c.Handler()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -99,7 +98,7 @@ func TestCollectorsRegistryGauges(t *testing.T) {
 	body := rec.Body.String()
 	require.Contains(t, body, "jerboa_images_total 7")
 	require.Contains(t, body, "jerboa_port_forwards_active 12")
-	require.Contains(t, body, "jerboa_bridge_count 3")
+	require.NotContains(t, body, "jerboa_bridge_count", "there are no bridges to count")
 }
 
 func TestCollectorsPushPullCounters(t *testing.T) {

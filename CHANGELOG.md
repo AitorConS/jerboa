@@ -101,6 +101,13 @@ upgraded in place: their history is in the git history of this file.
   every platform. A VM of the C kernel is refused as such, and so is any VM
   on an ARM64 host whose VMs get a GICv2 (a Raspberry Pi 4 or 5), which
   Spark cannot snapshot: the daemon reads it from `spark --capabilities`.
+- **Network bridges and drivers.** Every network is the daemon's own switch,
+  so `jerboa network ls` no longer prints the `DRIVER` and `BRIDGE` columns,
+  its JSON and that of `network create` and `network inspect` drop the
+  `driver` and `bridge` fields, `jerboa network create --driver` is gone,
+  and so is the `jerboa_bridge_count` metric. A network created by an
+  earlier version is listed and used as before. A compose file's `driver:`
+  is still accepted, and ignored.
 
 ### Fixed
 

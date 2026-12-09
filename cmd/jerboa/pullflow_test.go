@@ -137,7 +137,6 @@ func TestRunPortWithoutNetworkLeavesTheNetworkToTheDaemon(t *testing.T) {
 	var p api.RunParams
 	d.params("VM.Run", 0, &p)
 	assert.Empty(t, p.NetworkName)
-	assert.Empty(t, p.BridgeName)
 	assert.Empty(t, p.GatewayIP)
 	require.Len(t, p.PortMaps, 1)
 	assert.EqualValues(t, 8080, p.PortMaps[0].HostPort)

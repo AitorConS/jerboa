@@ -101,7 +101,6 @@ type RunParams struct {
 	// StaticIP records whether the client explicitly chose the address. All supplied addresses are reserved by the daemon.
 	StaticIP    bool             `json:"static_ip,omitempty"`
 	GatewayIP   string           `json:"gateway_ip,omitempty"`
-	BridgeName  string           `json:"bridge_name,omitempty"`
 	SubnetMask  string           `json:"subnet_mask,omitempty"`
 	HealthCheck *HealthCheckSpec `json:"health_check,omitempty"`
 	Restart     *RestartSpec     `json:"restart,omitempty"`
@@ -268,16 +267,13 @@ type HelloResult struct {
 type NetworkCreateParams struct {
 	Name   string `json:"name"`
 	Subnet string `json:"subnet,omitempty"`
-	Driver string `json:"driver,omitempty"`
 }
 
 // NetworkInfo is the serialisable representation of a network.
 type NetworkInfo struct {
 	Name      string `json:"name"`
-	Driver    string `json:"driver"`
 	Subnet    string `json:"subnet"`
 	Gateway   string `json:"gateway"`
-	Bridge    string `json:"bridge"`
 	CreatedAt string `json:"created_at"`
 }
 

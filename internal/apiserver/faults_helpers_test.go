@@ -77,7 +77,7 @@ func newFaultEnv(t *testing.T) *faultEnv {
 	require.NoError(t, err)
 	e.imgs, err = image.NewStore(e.imgRoot)
 	require.NoError(t, err)
-	_, err = e.nets.Create(faultNet, faultSubnet, "bridge")
+	_, err = e.nets.Create(faultNet, faultSubnet)
 	require.NoError(t, err)
 	e.s = &Server{mgr: e.mgr, netStore: e.nets, volStore: e.vols, imgStore: e.imgs, resolver: vmdns.NewResolver(e.mgr)}
 	return e

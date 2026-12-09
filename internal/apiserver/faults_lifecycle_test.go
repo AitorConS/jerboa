@@ -148,7 +148,7 @@ func TestRunFault_UnusableVolume(t *testing.T) {
 // come back as their VMs are removed.
 func TestRunFault_SubnetExhausted(t *testing.T) {
 	e := newFaultEnv(t)
-	_, err := e.nets.Create("tiny", "10.200.0.0/29", "bridge")
+	_, err := e.nets.Create("tiny", "10.200.0.0/29")
 	require.NoError(t, err)
 	var ids []string
 	var rpcErr *api.RPCError

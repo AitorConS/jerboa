@@ -23,14 +23,12 @@ import (
 
 func TestEnsure_CreatesOnceThenReturnsTheSameNetwork(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	first, created, err := s.Ensure("default", "bridge")
+	first, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	require.True(t, created)
 	assert.Equal(t, "default", first.Name)
-	assert.Equal(t, "bridge", first.Driver)
-	assert.Equal(t, deriveBridgeName("default"), first.Bridge)
 
-	again, created, err := s.Ensure("default", "bridge")
+	again, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	assert.False(t, created, "an existing network is not created again")
 	assert.Equal(t, first.Subnet, again.Subnet)
@@ -53,7 +51,7 @@ func TestEnsure_ConcurrentCallersShareOneNetwork(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			n, created, err := s.Ensure("default", "bridge")
+			n, created, err := s.Ensure("default")
 			assert.NoError(t, err)
 			if err != nil {
 				return
@@ -82,13 +80,13 @@ func TestEnsure_RacingCreatesNeverShareASubnet(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, _, err := s.Ensure("default", "bridge")
+			_, _, err := s.Ensure("default")
 			assert.NoError(t, err)
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := s.Create("net"+string(rune('a'+i)), "", "bridge")
+			_, err := s.Create("net"+string(rune('a'+i)), "")
 			assert.NoError(t, err)
 		}()
 	}
@@ -113,11 +111,11 @@ func TestEnsure_AvoidsSubnetsOfOtherNetworksAndTheHost(t *testing.T) {
 	s := openNet(t, t.TempDir())
 	// An operator network wider than a /24 covers the first candidates, and
 	// the host routes the next one.
-	_, err := s.Create("ops", "10.100.0.0/23", "bridge")
+	_, err := s.Create("ops", "10.100.0.0/23")
 	require.NoError(t, err)
 	withHostRoute(t, "10.100.2.0/24")
 
-	n, created, err := s.Ensure("default", "bridge")
+	n, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	require.True(t, created)
 	assert.Equal(t, "10.100.3.0/24", n.Subnet)
@@ -126,10 +124,10 @@ func TestEnsure_AvoidsSubnetsOfOtherNetworksAndTheHost(t *testing.T) {
 
 func TestEnsure_ReusesANetworkCreatedByHand(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	made, err := s.Create("default", "10.70.0.0/24", "bridge")
+	made, err := s.Create("default", "10.70.0.0/24")
 	require.NoError(t, err)
 
-	n, created, err := s.Ensure("default", "bridge")
+	n, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Equal(t, made.Subnet, n.Subnet, "the operator's subnet is kept")
@@ -137,11 +135,11 @@ func TestEnsure_ReusesANetworkCreatedByHand(t *testing.T) {
 
 func TestEnsure_RemovedNetworkIsCreatedAgain(t *testing.T) {
 	s := openNet(t, t.TempDir())
-	_, _, err := s.Ensure("default", "bridge")
+	_, _, err := s.Ensure("default")
 	require.NoError(t, err)
 	require.NoError(t, s.Remove("default"))
 
-	_, created, err := s.Ensure("default", "bridge")
+	_, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	assert.True(t, created)
 	ip, err := s.AllocateIP("default")
@@ -160,12 +158,12 @@ func TestEnsure_UnreadableMetadataIsReportedNotReplaced(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			s := openNet(t, root)
-			_, _, err := s.Ensure("default", "bridge")
+			_, _, err := s.Ensure("default")
 			require.NoError(t, err)
 			meta := filepath.Join(root, "default", metaFile)
 			require.NoError(t, os.WriteFile(meta, content, 0o600))
 
-			_, _, err = s.Ensure("default", "bridge")
+			_, _, err = s.Ensure("default")
 			require.ErrorContains(t, err, "corrupt meta")
 			got, rerr := os.ReadFile(meta)
 			require.NoError(t, rerr)
@@ -174,7 +172,7 @@ func TestEnsure_UnreadableMetadataIsReportedNotReplaced(t *testing.T) {
 			// The way out the daemon's error names: remove it, and the next
 			// run creates it again.
 			require.NoError(t, s.Remove("default"))
-			_, created, err := s.Ensure("default", "bridge")
+			_, created, err := s.Ensure("default")
 			require.NoError(t, err)
 			assert.True(t, created)
 		})
@@ -186,7 +184,7 @@ func TestEnsure_DirectoryLeftByACrashIsReclaimed(t *testing.T) {
 	s := openNet(t, root)
 	require.NoError(t, os.Mkdir(filepath.Join(root, "default"), 0o700))
 
-	n, created, err := s.Ensure("default", "bridge")
+	n, created, err := s.Ensure("default")
 	require.NoError(t, err)
 	assert.True(t, created)
 	assert.Equal(t, "10.100.0.1", n.Gateway)
@@ -195,7 +193,7 @@ func TestEnsure_DirectoryLeftByACrashIsReclaimed(t *testing.T) {
 func TestEnsure_RejectsInvalidNames(t *testing.T) {
 	s := openNet(t, t.TempDir())
 	for _, name := range []string{"", "../escape", "a/b", "with space"} {
-		_, _, err := s.Ensure(name, "bridge")
+		_, _, err := s.Ensure(name)
 		require.Error(t, err, "%q", name)
 	}
 	assert.Empty(t, netNames(t, s))
@@ -203,7 +201,7 @@ func TestEnsure_RejectsInvalidNames(t *testing.T) {
 
 func TestFaults_EnsureIsAllOrNothing(t *testing.T) {
 	writes := durabletest.Count(t, nil, func() {
-		_, _, err := openNet(t, t.TempDir()).Ensure("default", "bridge")
+		_, _, err := openNet(t, t.TempDir()).Ensure("default")
 		require.NoError(t, err)
 	})
 	require.Equal(t, 2, writes, "a network is its metadata and its lease state")
@@ -216,11 +214,11 @@ func TestFaults_EnsureIsAllOrNothing(t *testing.T) {
 			t.Run(f.Name+"/write"+string(rune('0'+nth)), func(t *testing.T) {
 				root := t.TempDir()
 				s := openNet(t, root)
-				_, err := s.Create("keep", "10.100.0.0/24", "bridge")
+				_, err := s.Create("keep", "10.100.0.0/24")
 				require.NoError(t, err)
 
 				inj := durabletest.Inject(t, f, nth, nil)
-				_, created, err := s.Ensure("default", "bridge")
+				_, created, err := s.Ensure("default")
 				require.True(t, inj.Fired())
 				durable.SetFault(nil)
 				if err != nil {
@@ -234,7 +232,7 @@ func TestFaults_EnsureIsAllOrNothing(t *testing.T) {
 				if err != nil && !f.Crash() {
 					assert.Equal(t, []string{"keep"}, netNames(t, s), "a failed creation leaves nothing")
 				}
-				n, _, err := s.Ensure("default", "bridge")
+				n, _, err := s.Ensure("default")
 				require.NoError(t, err, "a half-created network blocks the default network")
 				assert.Equal(t, "10.100.1.0/24", n.Subnet)
 				ip, err := s.AllocateIP("default")
@@ -249,12 +247,12 @@ func TestFaults_EnsureIsAllOrNothing(t *testing.T) {
 func TestNetworkNameNoneIsReserved(t *testing.T) {
 	s := openNet(t, t.TempDir())
 	for _, name := range []string{"none", "None", "NONE"} {
-		_, err := s.Create(name, "", "bridge")
+		_, err := s.Create(name, "")
 		require.ErrorContains(t, err, "reserved", name)
-		_, _, err = s.Ensure(name, "bridge")
+		_, _, err = s.Ensure(name)
 		require.ErrorContains(t, err, "reserved", name)
 	}
 	assert.Empty(t, netNames(t, s))
-	_, err := s.Create("nonesuch", "", "bridge")
+	_, err := s.Create("nonesuch", "")
 	require.NoError(t, err, "only the exact name is reserved")
 }
