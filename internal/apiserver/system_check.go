@@ -132,6 +132,9 @@ func (s *Server) checkImages(c *checker, vms []*vm.VM, deep bool) {
 					"image %s names a disk that is no longer in the store", ref)
 				continue
 			}
+			// Resolve also refuses an image built for the C kernel
+			// (image.ErrCKernel), which jerboa images no longer lists: this
+			// is where its name and how to remove it are reported.
 			if _, _, err := s.imgStore.Resolve(ref); err != nil {
 				c.add("images", api.SeverityError, "jerboa rmi "+ref+", then build or pull it again",
 					"image %s cannot be read: %v", ref, err)

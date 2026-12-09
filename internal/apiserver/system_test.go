@@ -693,6 +693,29 @@ func TestSystemCheck_Images(t *testing.T) {
 		assert.Equal(t, api.SeverityError, f.Severity)
 		assert.Contains(t, f.Hint, "jerboa rmi web:latest")
 	})
+	t.Run("image of the C kernel", func(t *testing.T) {
+		// A release before 0.1.0 wrote schema 1 manifests. jerboa images no
+		// longer lists such an image, so the check must name it, with how to
+		// remove it.
+		e := newSysEnv(t)
+		disk := e.image("old", "latest", "old disk")
+		dir := filepath.Dir(disk)
+		old := []byte(`{"schemaVersion":1,"name":"old","tag":"latest","created":"2026-01-01T00:00:00Z",` +
+			`"config":{"memory":"256M","cpus":1},"diskDigest":"sha256:` + sha("old disk") + `","diskSize":8}`)
+		tags, err := os.ReadDir(filepath.Join(dir, "tags"))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "tags", tags[0].Name()), old, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), old, 0o644))
+		list, err := e.s.imgStore.List()
+		require.NoError(t, err)
+		require.Empty(t, list)
+
+		f := worst(e.check(false), "images")
+		assert.Equal(t, api.SeverityError, f.Severity)
+		assert.Contains(t, f.Message, "old:latest")
+		assert.Contains(t, f.Message, "C kernel")
+		assert.Contains(t, f.Hint, "jerboa rmi old:latest")
+	})
 	t.Run("modified disk is found only by a deep check", func(t *testing.T) {
 		e := newSysEnv(t)
 		disk := e.image("web", "latest", "web disk")
