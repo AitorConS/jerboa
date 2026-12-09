@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -87,6 +89,9 @@ func (s *Server) handleSnapshotRestore(ctx context.Context, params json.RawMessa
 	if err := s.checkRestoreNetwork(v); err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("snapshot restore %s: %v", v.ID, err)}
 	}
+	if err := s.checkRestoreVolumes(v); err != nil {
+		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("snapshot restore %s: %v", v.ID, err)}
+	}
 	if err := sm.SnapshotRestore(ctx, v.ID, p.Name); err != nil {
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
@@ -147,6 +152,45 @@ func (s *Server) checkRestoreNetwork(v *vm.VM) error {
 	// normally still holds it. Re-reserve if it was released.
 	if err := s.netStore.ReserveIP(c.NetworkName, c.IPAddress); err != nil && !errors.Is(err, network.ErrIPAlreadyAllocated) {
 		return fmt.Errorf("reserve ip: %w", err)
+	}
+	return nil
+}
+
+// checkRestoreVolumes refuses a restore that would open a volume in place
+// while another live VM has it, on the rule Spark holds every VM to: a
+// read-only volume may be shared by VMs that all mount it read-only, any
+// other only by one VM. Spark's lock on the file would refuse the load too,
+// but only after the restore had launched and the lock's error names a path,
+// not the VM that holds it.
+func (s *Server) checkRestoreVolumes(v *vm.VM) error {
+	for _, mine := range v.Cfg.Volumes {
+		target, err := os.Stat(mine.DiskPath)
+		if err != nil {
+			return fmt.Errorf("volume %q at %s: %w", mine.Name(), mine.GuestPath, err)
+		}
+		for _, o := range s.mgr.List() {
+			if o.ID == v.ID {
+				continue
+			}
+			switch o.GetState() {
+			case vm.StateStarting, vm.StateRunning, vm.StateStopping, vm.StateRestoring:
+			default:
+				continue
+			}
+			for _, theirs := range o.Cfg.Volumes {
+				if mine.ReadOnly && theirs.ReadOnly {
+					continue
+				}
+				same := filepath.Clean(theirs.DiskPath) == filepath.Clean(mine.DiskPath)
+				if !same {
+					info, err := os.Stat(theirs.DiskPath)
+					same = err == nil && os.SameFile(target, info)
+				}
+				if same {
+					return fmt.Errorf("volume %q is in use by %s VM %s; stop it first", mine.Name(), o.GetState(), o.ID)
+				}
+			}
+		}
 	}
 	return nil
 }

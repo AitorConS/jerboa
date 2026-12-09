@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,11 +25,13 @@ import (
 )
 
 // Snapshot v1 is deliberately narrow on every platform: in-place create and
-// restore of a Firecracker VM attached to a named Jerboa network, with no
-// Jerboa volumes. The artifact holds RAM, vCPU and device state and the
-// ephemeral root disk; the daemon recreates the VM's network attachment,
-// service DNS, aliases and publications from the VM's own configuration and
-// current policy.
+// restore of a VM attached to a named Jerboa network. The artifact holds RAM,
+// vCPU and device state, the ephemeral root disk and a copy of each Jerboa
+// volume; the daemon recreates the VM's network attachment, service DNS,
+// aliases and publications from the VM's own configuration and current
+// policy. A restore runs the root disk on a private copy and each volume in
+// place, which the VMM allows only while the volume still holds exactly what
+// the snapshot copied.
 //
 // This file is the lifecycle both backends share: the claim, the durable
 // journal, the quota reservation, rollback and crash recovery. What differs is
@@ -588,8 +591,6 @@ func snapshotEligible(c Config, caps fcCapabilities) error {
 	switch {
 	case c.NetworkName == "":
 		return fmt.Errorf("%w: v1 snapshots require a VM attached to a named Jerboa network", ErrSnapshotUnsupported)
-	case len(c.Volumes) > 0:
-		return fmt.Errorf("%w: v1 snapshots reject VMs with Jerboa volumes because volume consistency cannot be guaranteed", ErrSnapshotUnsupported)
 	}
 	return snapshotPlatformEligible(c, caps)
 }
@@ -606,7 +607,7 @@ func (m *FirecrackerManager) validateRestoreTarget(v *VM, info snapshot.Info, a 
 		return fmt.Errorf("snapshot backend %q is not %s", info.Backend, snapshotBackend)
 	}
 	if info.ConfigSHA256 != snapshotConfigDigest(v) {
-		return fmt.Errorf("VM configuration differs from the snapshot")
+		return fmt.Errorf("VM configuration differs from the snapshot (its image, resources, network, environment or volumes changed)")
 	}
 	subnet, err := snapshotSubnet(c)
 	if err != nil {
@@ -627,11 +628,25 @@ func (m *FirecrackerManager) validateRestoreTarget(v *VM, info snapshot.Info, a 
 	return m.checkRestoreArtifact(v, a, mac)
 }
 
+// snapshotVolume is what the digest records of one volume: a restore opens
+// that file in place as the drive at that position, mounted there, in that
+// mode.
+type snapshotVolume struct {
+	DiskPath, GuestPath, Label string
+	ReadOnly                   bool
+}
+
 // snapshotConfigDigest fingerprints the configuration a restore depends on.
-// Environment values are hashed, never stored in the sidecar.
+// Environment values are hashed, never stored in the sidecar. VolumeSet is
+// omitted when the VM has no volume, so the digest of such a VM is the one
+// earlier versions recorded.
 func snapshotConfigDigest(v *VM) string {
 	c := v.Cfg
 	env := sha256.Sum256([]byte(strings.Join(c.Env, "\x00")))
+	var vols []snapshotVolume
+	for _, vol := range c.Volumes {
+		vols = append(vols, snapshotVolume{DiskPath: filepath.Clean(vol.DiskPath), GuestPath: vol.GuestPath, Label: vol.Label, ReadOnly: vol.ReadOnly})
+	}
 	doc := struct {
 		ID, Architecture, ImagePath, ImageDigest, Memory string
 		CPUs                                             int
@@ -643,9 +658,10 @@ func snapshotConfigDigest(v *VM) string {
 		Volumes                                          int
 		DiskIOPS                                         uint64
 		DiskBPS                                          int64
+		VolumeSet                                        []snapshotVolume `json:",omitempty"`
 	}{v.ID, c.Architecture, c.ImagePath, c.ImageDigest, c.Memory, max(c.CPUs, 1), c.EmulateX86,
 		c.NetworkName, c.IPAddress, c.GatewayIP, c.SubnetMask, nonNil(c.NetworkAliases), nonNil(snapshotPorts(c.PortMaps)),
-		hex.EncodeToString(env[:]), len(c.Volumes), c.DiskIOPS, c.DiskBPS}
+		hex.EncodeToString(env[:]), len(c.Volumes), c.DiskIOPS, c.DiskBPS, vols}
 	data, _ := json.Marshal(doc)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

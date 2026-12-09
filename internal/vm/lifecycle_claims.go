@@ -20,6 +20,9 @@ var (
 	// ErrSnapshotUnsupported marks a backend or configuration without
 	// snapshot support; the API reports it as UNSUPPORTED_CAPABILITY.
 	ErrSnapshotUnsupported = errors.New("UNSUPPORTED_CAPABILITY")
+	// ErrSnapshotVolumeChanged is a restore refused because a volume no
+	// longer holds what the snapshot copied of it.
+	ErrSnapshotVolumeChanged = errors.New("a volume changed since the snapshot")
 )
 
 const (

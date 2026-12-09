@@ -106,8 +106,8 @@ volume's label; a volume that holds Burrow is mounted as it is. A volume
 of the C kernel's file system (TFS) is refused: Jerboa no longer reads it.
 An empty volume mounted `:ro` is refused.
 
-Snapshots work for these images on a named network without volumes; see
-[snapshots](snapshots.md). An older daemon that still builds for the C
+Snapshots work for these images on a named network, with or without
+volumes; see [snapshots](snapshots.md). An older daemon that still builds for the C
 kernel is noticed by the CLI, which says to update `jerboad`.
 
 ## Supported behavior
@@ -214,10 +214,11 @@ connections.
 - One IPv4 interface per VM. Custom IPs require a named network; TAP and
   multi-network attachments are explicitly rejected. The gateway is the first
   subnet host; custom Compose IPAM gateways are rejected.
-- Jerboa provides snapshot CLI commands and RPCs for RAM, CPU/device state and
-  the ephemeral root disk on named networks. Restore resumes the same stopped
-  VM in place and recreates its network identity, DNS and published ports.
-  VMs with volumes are rejected; snapshots are local-development artifacts,
+- Jerboa provides snapshot CLI commands and RPCs for RAM, CPU/device state,
+  the ephemeral root disk and volumes on named networks. Restore resumes the
+  same stopped VM in place and recreates its network identity, DNS and
+  published ports; a volume that changed since the snapshot is refused.
+  Snapshots are local-development artifacts,
   not portable backups. Established TCP connections are not preserved. See
   [snapshot requirements and acceptance]({% link snapshots.md %}).
 - There is no x86 emulation; Spark rejects `--emulate-x86`.

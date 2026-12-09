@@ -31,7 +31,6 @@ func TestSnapshotEligibleSaysWhy(t *testing.T) {
 		want string
 	}{
 		{"no network", Config{ImageKernel: imageKernelJerboa}, v3, "named Jerboa network"},
-		{"volumes", Config{NetworkName: "n", ImageKernel: imageKernelJerboa, Volumes: []VolumeMount{{DiskPath: "/d"}}}, v3, "Jerboa volumes"},
 		{"x86 emulation", Config{NetworkName: "n", ImageKernel: imageKernelJerboa, EmulateX86: true}, v3, "x86 emulation"},
 		// A VM recorded before the C kernel was removed: refused on every
 		// host, whatever its interrupt controller.

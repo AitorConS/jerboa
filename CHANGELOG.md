@@ -60,10 +60,18 @@ upgraded in place: their history is in the git history of this file.
 
 - **Snapshots of VMs of the Rust kernel on macOS and Linux.** `jerboa
   snapshot create` and `restore` now work for a VM of the Rust kernel on a
-  named network without volumes, on Apple Silicon and on Linux with KVM. They
-  are still refused on Windows, on an ARM64 host whose VMs get a GICv2 (a
-  Raspberry Pi 4 or 5), and for a VM with volumes, each with the reason. See
-  [docs/snapshots.md](docs/snapshots.md).
+  named network, on Apple Silicon and on Linux with KVM. They are still
+  refused on Windows and on an ARM64 host whose VMs get a GICv2 (a Raspberry
+  Pi 4 or 5), each with the reason. See [docs/snapshots.md](docs/snapshots.md).
+- **Snapshots of VMs with volumes.** A snapshot holds a copy of each volume,
+  and a restore opens the volumes in place, so what the restored guest writes
+  reaches them. A restore is refused, and the VM stays stopped with its
+  volumes untouched, when a volume changed since the snapshot (`a volume
+  changed since the snapshot`, naming it) or another running VM has it. A
+  graceful `jerboa stop` writes to the volumes as the guest unmounts them:
+  stop a VM you mean to restore with `jerboa stop --force`. Restoring a VM
+  with volumes needs Spark 0.2.0, which this release ships; creating and
+  restoring take longer, and snapshots take more space, with large volumes.
 
 - **Images of the Rust kernel.** `jerboa build` makes them with `burrow
   mkfs` (manifest `schemaVersion` 2, `"kernel": "jerboa"`) and warns of the

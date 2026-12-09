@@ -786,16 +786,40 @@ The message names the reason, the first that applies:
 
 - `require a VM attached to a named Jerboa network`: run the VM with
   `--network NAME`.
-- `reject VMs with Jerboa volumes`: a VM with volumes is not snapshotted yet.
-  Stop it and keep its volumes instead.
 - `not yet qualified on Windows`: snapshots work on macOS and Linux only for
   now.
 - `this host gives VMs a GICv2 interrupt controller`: a Raspberry Pi 4 or 5;
   Spark snapshots only a GICv3.
 - `this Spark build does not offer snapshots on this host`: the Spark that
   runs the VM does not say it can; install the Spark of this Jerboa release.
+- `cannot restore a VM's volumes in place`: the restore of a VM with volumes
+  needs Spark 0.2.0 or later; install the Spark of this Jerboa release.
 
 See [snapshots](snapshots.md).
+
+### `a volume changed since the snapshot` on `jerboa snapshot restore`
+
+```text
+snapshot restore 3f2a…: load: a volume changed since the snapshot: volume "data" (mounted at /data) was written after the snapshot was taken …
+```
+
+A snapshot of a VM with volumes restores only onto volumes that hold exactly
+what it copied: the restored guest's memory has them mounted as they were.
+Something wrote to the named volume after the snapshot: the VM itself before
+it stopped, another VM run on the volume, or a graceful `jerboa stop`, during
+which the guest unmounts the volume and so writes to it. The VM stays stopped
+and the volume is left as it is.
+
+**Fix**: the snapshot cannot be restored onto that volume any more. Start the
+VM normally, or take a new snapshot. To keep a snapshot restorable, stop the
+VM with `jerboa stop --force` when you intend to restore it, and run no other
+VM on its volumes in between. See [snapshots: volumes](snapshots.md#volumes).
+
+### `volume "NAME" is in use by running VM` on `jerboa snapshot restore`
+
+A restore opens the VM's volumes in place, and another running VM has one of
+them. **Fix**: stop that VM, then restore again. Two VMs may share a volume
+only when both mount it read-only (`:ro`).
 
 ### `vm lifecycle operation in progress`
 

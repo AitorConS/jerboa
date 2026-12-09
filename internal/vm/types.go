@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,10 @@ type VolumeMount struct {
 	// for mount injection (attached as a bare block device only).
 	Label string
 }
+
+// Name is the name of the volume in the store, which keeps each volume's
+// disk in a directory of that name.
+func (v VolumeMount) Name() string { return filepath.Base(filepath.Dir(v.DiskPath)) }
 
 // HealthStatus represents the result of a health check probe.
 type HealthStatus string

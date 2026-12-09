@@ -494,6 +494,14 @@ type nativeFCNetwork struct {
 	MTU int `json:"mtu,omitempty"`
 }
 
+// rootDriveID is the Spark drive of a VM's root disk.
+const rootDriveID = "rootfs"
+
+// volumeDriveID is the Spark drive of the i-th volume of a VM's
+// configuration. A snapshot records the drives by these ids, and a restore
+// names them again to open each volume in place.
+func volumeDriveID(i int) string { return "vol" + strconv.Itoa(i) }
+
 type nativeFCConfig struct {
 	// Profile is Spark's machine profile: "v1" for the Rust kernel, absent
 	// (legacy) for the C kernel.
@@ -552,13 +560,13 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	// The Rust kernel reports free memory. A Spark that does not announce
 	// the balloon would refuse the whole config.
 	c.Machine.MemoryReclaim = MemoryReclaim() && m.fcCapabilities().MemoryReclaim
-	c.Drives = []fcDrive{{DriveID: "rootfs", PathOnHost: rootfs, IsRootDevice: true}}
+	c.Drives = []fcDrive{{DriveID: rootDriveID, PathOnHost: rootfs, IsRootDevice: true}}
 	for i, vol := range cfg.Volumes {
 		p, err := filepath.Abs(vol.DiskPath)
 		if err != nil {
 			return "", fmt.Errorf("resolve volume path %s: %w", vol.DiskPath, err)
 		}
-		c.Drives = append(c.Drives, fcDrive{DriveID: fmt.Sprintf("vol%d", i), PathOnHost: p, IsReadOnly: vol.ReadOnly})
+		c.Drives = append(c.Drives, fcDrive{DriveID: volumeDriveID(i), PathOnHost: p, IsReadOnly: vol.ReadOnly})
 	}
 	var mounts []string
 	for _, vol := range cfg.Volumes {

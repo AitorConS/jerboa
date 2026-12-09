@@ -16,13 +16,13 @@ production use.
 
 Spark takes and restores the snapshots, of VMs of the Rust kernel on macOS
 (Hypervisor.framework) and Linux (KVM). Spark's snapshot of a v1 guest, with
-its control channel and network, was qualified there in repeated cycles of
-pause, capture, stop, load and resume. On Windows (WHP) the qualification has
+its control channel, network and volumes, was qualified there in repeated
+cycles of pause, capture, stop, load and resume. On Windows (WHP) the qualification has
 not run yet, so snapshots are refused there.
 
 Each refusal names its reason, the first that applies: a VM without a named
-network, a VM with Jerboa volumes and x86 emulation are refused as the
-requirements below say, and then:
+network and x86 emulation are refused as the requirements below say, and
+then:
 
 - `a VM of the C kernel, which Jerboa no longer runs`: a VM created before
   the C kernel was removed. It does not start either; rebuild its image and
@@ -35,6 +35,12 @@ requirements below say, and then:
 - `this Spark build does not offer snapshots on this host`: the VM's Spark
   supervisor does not say `"snapshots": true` in its API's `/capabilities`.
   Asked when a snapshot is created, before the VM is paused.
+- `cannot restore a VM's volumes in place`: the Spark that would restore a VM
+  with volumes does not say `"snapshot_drive_overrides": true` (Spark 0.2.0
+  and later do). Asked before the snapshot is loaded; the VM stays stopped.
+
+A restore of a VM with volumes is also refused when a volume
+[changed since the snapshot](#volumes) or another running VM has it.
 
 ## Requirements and scope
 
@@ -43,9 +49,8 @@ requirements below say, and then:
 - The VM is attached to a named Jerboa network (`--network`). VMs without
   one (the default private network of a VM) are rejected with
   `UNSUPPORTED_CAPABILITY`.
-- The VM has **no Jerboa volumes**. A volume is external state the snapshot
-  does not contain, so its consistency with guest RAM cannot be guaranteed;
-  such VMs are rejected.
+- A VM with Jerboa volumes is restored only while each volume holds exactly
+  what the snapshot copied of it (see [Volumes](#volumes)).
 - Restore targets the VM the snapshot was taken from, while it is stopped.
 - A Spark build whose supervisor offers snapshots (`"snapshots": true` in
   its API's `/capabilities`), the one `spark.lock` pins.
@@ -75,6 +80,7 @@ resolves names only inside its store.
 | --- | --- |
 | Guest RAM, vCPU and device state | The VM's network attachment (the switch link, with a fresh private socket) |
 | Ephemeral root disk contents | Service DNS, name and aliases |
+| A copy of each volume, to check the volume against | The volumes themselves, opened in place |
 | Guest-visible MAC (checked, not changed) | Published ports and health checks |
 | CPU, memory and VMM limits | Network policy (egress and DNS) |
 
@@ -101,7 +107,8 @@ the total size. It never stores socket or temporary paths.
   manifest and the sidecar. Every file must be private (`0600`), owned by the
   daemon user, single-link and not a symlink. Unexpected entries are rejected.
   Spark repeats its own compatibility and integrity checks on load.
-- Quotas apply before capture, using an estimate (RAM, root disk and kernel), and again at publication with the real size. Defaults: 16 snapshots and
+- Quotas apply before capture, using an estimate (RAM, root disk, kernel and
+  volumes), and again at publication with the real size. Defaults: 16 snapshots and
   32 GiB total (`--snapshot-max-count`, `--snapshot-max-bytes`, 0 disables).
 - Captures are staged under `.staging` and renamed into place only after the
   sidecar is flushed. Removal first moves the entry into staging. Incomplete
@@ -110,6 +117,40 @@ the total size. It never stores socket or temporary paths.
   by an interrupted restore that has not been recovered yet.
 - A snapshot contains guest RAM and device state, including environment
   variables passed to the VM. Treat the store as secret.
+
+## Volumes
+
+A snapshot of a VM with volumes holds a copy of each volume as it was at the
+capture instant, beside the guest's memory, which has the volume's file
+system mounted and may cache parts of it. The restored guest must find each
+volume exactly as its memory remembers it, so a restore:
+
+- opens each volume **in place** (Spark's `drive_overrides`): what the
+  restored guest writes reaches the volume, as it would for a VM started on
+  it. The root disk is restored on a private copy, as for any VM;
+- is refused, before anything is launched, while another running VM has the
+  volume (`volume "NAME" is in use by running VM ID`), unless both mount it
+  read-only;
+- has Spark compare each volume with the snapshot's copy (size and SHA-256)
+  before the guest runs. A volume that differs is refused with
+  `volume "NAME" (mounted at PATH) was written after the snapshot was taken`
+  and `a volume changed since the snapshot`; the VM stays stopped and the
+  volume is not modified.
+
+A volume changes when any VM writes to it after the snapshot, the snapshotted
+VM included, and also when a VM **stops gracefully**: the guest unmounts the
+volume on the way down, which writes to it. To keep a snapshot of a VM with
+volumes restorable, stop that VM with `jerboa stop --force` when you mean to
+go back to the snapshot (everything the guest did after the snapshot is
+discarded either way), and do not run another VM on its volumes meanwhile. A
+snapshot whose volume has changed cannot be restored again; take a new one.
+
+The comparison reads every volume whole, on create (Spark copies it into the
+snapshot; a clone where the file system makes them, a full copy elsewhere)
+and on restore (Spark hashes it before the guest runs). Both take longer, and
+a snapshot takes more space, with large volumes: the store's quota counts
+each volume's full size, and the daemon waits for a load for ten minutes plus
+one second per 32 MiB of volume.
 
 ## Lifecycle coordination
 
@@ -121,20 +162,21 @@ Restore runs under the same daemon lock as `VM.Run` and `VM.Start`. It:
 
 1. validates the snapshot, the VM's identity and configuration fingerprint,
    the exact MAC, and that the registered network keeps its subnet and
-   gateway, the IP belongs to this VM, and no other live VM on that network
-   holds its name or aliases;
+   gateway, the IP belongs to this VM, no other live VM on that network
+   holds its name or aliases, and no other running VM has one of its
+   volumes (unless both mount it read-only);
 2. marks the VM `restoring` (persisted) and prepares the host side: the
    switch link gets the same MAC, a new socket, DNS and the original
    published ports;
 3. starts a VMM without a guest, configures what the snapshot does not carry
-   (the `unix-stream` interface and socket capability), loads the snapshot,
-   waits for `Paused` and resumes;
+   (the `unix-stream` interface and socket capability), loads the snapshot
+   with each volume opened in place, waits for `Paused` and resumes;
 4. persists the VM as `running` before confirming success and starts
    health checks, statistics and the normal exit monitor. A persistence error
    triggers rollback instead of returning success.
 
-Any failure (port or alias collision, integrity, compatibility, load or
-resume error) stops only the VMM this restore launched, releases what it
+Any failure (port or alias collision, integrity, compatibility, a volume
+that changed, load or resume error) stops only the VMM this restore launched, releases what it
 prepared on the host (link, publications) and returns
 the VM to `stopped`.
 
@@ -182,16 +224,17 @@ interface ID or MAC differ, and IP rules inside the VMM configuration.
 
 ## What Spark captures
 
-Spark captures RAM, vCPU/GIC and VirtIO state and the ephemeral root
-disk into its own artifact. The daemon recreates the switch link, service DNS,
+Spark captures RAM, vCPU/GIC and VirtIO state, the ephemeral root disk and
+each volume into its own artifact. The daemon recreates the switch link, service DNS,
 aliases and publications from the VM's own configuration.
 
 ## Limits
 
 - Not portable: the same host, OS build, VMM build and device model are
   required, and the store is not an export format.
-- No volumes, no VMs without a named network, no cross-VM clone, no change of
-  network or IP.
+- No VMs without a named network, no cross-VM clone, no change of network
+  or IP. A VM with volumes is restored only onto volumes that have not
+  changed since the snapshot.
 - Established TCP connections are lost across stop/restore.
 - Every restore of the same snapshot resumes the same memory, including the
   guest's random-number generator state and any keys or tokens it holds.
@@ -199,8 +242,8 @@ aliases and publications from the VM's own configuration.
 - The guest is paused for the whole capture, and services do not answer
   during it. Jerboa does not adjust guest time. Guest clock behaviour across
   pause, capture and restore was not measured by the Jerboa acceptance.
-- Snapshot sizes are roughly guest RAM plus the root disk. Quotas bound them,
-  but there is no compression or deduplication.
+- Snapshot sizes are roughly guest RAM plus the root disk plus the volumes.
+  Quotas bound them, but there is no compression or deduplication.
 - The Jerboa-owned `VM.Start` path does not use snapshots, and restart
   policies always boot the base image.
 - Validation so far covers one Apple M5 host. See the acceptance report
@@ -248,7 +291,8 @@ GET /operations/<id>
 # restore, from a supervisor started with only --api-sock
 PUT /network-interfaces [{"iface_id":"eth0","guest_mac":"02:…","backend":"unix-stream","socket_path":"/absolute/private/new.sock"}]
 PUT /security           {"version":1,"unix_stream":"/absolute/private/new.sock"}
-PUT /snapshot/load      {"snapshot_path":"/absolute/private/vm.snapshot"}
+PUT /snapshot/load      {"snapshot_path":"/absolute/private/vm.snapshot",
+                         "drive_overrides":[{"drive_id":"vol0","path_on_host":"/absolute/volume/disk.img"}]}
 GET /operations/<id>
 PUT /actions            {"action_type":"Resume"}
 ```
