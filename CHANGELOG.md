@@ -58,6 +58,13 @@ upgraded in place: their history is in the git history of this file.
 
 ### Added
 
+- **Snapshots of VMs of the Rust kernel on macOS and Linux.** `jerboa
+  snapshot create` and `restore` now work for a VM of the Rust kernel on a
+  named network without volumes, on Apple Silicon and on Linux with KVM. They
+  are still refused on Windows, on an ARM64 host whose VMs get a GICv2 (a
+  Raspberry Pi 4 or 5), and for a VM with volumes, each with the reason. See
+  [docs/snapshots.md](docs/snapshots.md).
+
 - **Images of the Rust kernel.** `jerboa build` makes them with `burrow
   mkfs` (manifest `schemaVersion` 2, `"kernel": "jerboa"`) and warns of the
   system calls the program makes that the kernel does not have. `jerboa run`

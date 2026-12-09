@@ -782,11 +782,20 @@ curl http://127.0.0.1:8080
 
 ### `UNSUPPORTED_CAPABILITY` on `jerboa snapshot`
 
-Spark does not snapshot VMs of the Rust kernel yet
-(`a VM of the jerboa kernel`), and the Rust kernel is the only one Jerboa
-runs, so snapshots are refused for now.
+The message names the reason, the first that applies:
 
-**Fix**: none yet; stop the VM and keep its volumes instead.
+- `require a VM attached to a named Jerboa network`: run the VM with
+  `--network NAME`.
+- `reject VMs with Jerboa volumes`: a VM with volumes is not snapshotted yet.
+  Stop it and keep its volumes instead.
+- `not yet qualified on Windows`: snapshots work on macOS and Linux only for
+  now.
+- `this host gives VMs a GICv2 interrupt controller`: a Raspberry Pi 4 or 5;
+  Spark snapshots only a GICv3.
+- `this Spark build does not offer snapshots on this host`: the Spark that
+  runs the VM does not say it can; install the Spark of this Jerboa release.
+
+See [snapshots](snapshots.md).
 
 ### `vm lifecycle operation in progress`
 

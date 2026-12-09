@@ -55,6 +55,13 @@ func main() {
 			"torn":    tail,
 		})
 	})
+	// /count answers how many times it has been asked in this guest's
+	// memory: a guest restored from a snapshot goes on from the count it had
+	// when the snapshot was taken, and one that booted again starts at 1.
+	var count atomic.Int64
+	mux.HandleFunc("/count", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, count.Add(1))
+	})
 	mux.HandleFunc("/write", handleWrite)
 	mux.HandleFunc("/read", handleRead)
 	mux.HandleFunc("/fill", handleFill)

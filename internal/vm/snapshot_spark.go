@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,10 +29,9 @@ const snapshotBackend = "firecracker-hvf"
 
 func snapshotGuestMAC(v *VM) string { return nativeGuestMAC(v.ID) }
 
-// snapshotPlatformEligible refuses what Spark cannot snapshot. gic is the
-// interrupt controller Spark gives VMs on this host, from --capabilities:
-// "v3", "v2", or "" off ARM64.
-func snapshotPlatformEligible(c Config, gic string) error {
+// snapshotPlatformEligible refuses what Spark cannot snapshot, from what it
+// says in --capabilities on this host.
+func snapshotPlatformEligible(c Config, caps fcCapabilities) error {
 	if c.EmulateX86 {
 		return fmt.Errorf("%w: x86 emulation is not a Spark configuration", ErrSnapshotUnsupported)
 	}
@@ -40,28 +41,92 @@ func snapshotPlatformEligible(c Config, gic string) error {
 		return fmt.Errorf("%w: a VM of the C kernel, which Jerboa no longer runs; rebuild its image and create the VM again", ErrSnapshotUnsupported)
 	}
 	// A snapshot holds the registers of a GICv3. Spark refuses one on a host
-	// whose VMs get a GICv2 (the GIC-400 of a Raspberry Pi 4 or 5); saying
-	// so here names the host as the reason before the VM is paused.
-	if gic == "v2" {
+	// whose VMs get a GICv2 (the GIC-400 of a Raspberry Pi 4 or 5), though
+	// it still says it offers snapshots; saying so here names the host as
+	// the reason before the VM is paused.
+	if caps.GIC == "v2" {
 		return fmt.Errorf("%w: this host gives VMs a GICv2 interrupt controller, and Spark snapshots only a GICv3", ErrSnapshotUnsupported)
 	}
-	if !rustKernelSnapshots {
-		return fmt.Errorf("%w: a VM of the jerboa kernel", ErrSnapshotUnsupported)
+	if !snapshotsQualifiedHere {
+		return fmt.Errorf("%w: snapshots of a VM of the jerboa kernel are not yet qualified on Windows", ErrSnapshotUnsupported)
 	}
 	return nil
 }
 
-// rustKernelSnapshots is whether a snapshot of a VM of the Rust kernel is
-// offered. Spark's snapshot of a v1 guest, with its control channel, has not
-// been qualified against the Rust kernel, so every snapshot is refused for
-// now; the tests of the snapshot lifecycle turn it on, so they do not run in
-// parallel.
-var rustKernelSnapshots = false
+// requireSnapshotsOffered asks the running supervisor of a VM whether it
+// captures one on this host: Spark says so in its API's /capabilities, not
+// in --capabilities. A GICv2 host still says yes and refuses the capture, so
+// snapshotPlatformEligible checks the GIC as well. Restore has no running
+// supervisor to ask; Spark refuses the load itself where it cannot.
+func requireSnapshotsOffered(ctx context.Context, socket string) error {
+	client, transport := nativeFCStateClient(socket)
+	defer transport.CloseIdleConnections()
+	// Its own bound, longer than the status client's: a supervisor busy for a
+	// moment (a loaded host, a guest just resumed) is not a refusal.
+	client.Timeout = snapshotCapsTimeout
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/capabilities", nil)
+	if err != nil {
+		return fmt.Errorf("build capabilities request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("ask the VMM for its capabilities: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: this Spark build does not offer snapshots on this host (its API has no /capabilities)", ErrSnapshotUnsupported)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("ask the VMM for its capabilities: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, snapshotCapsMaxBytes))
+	if err != nil {
+		return fmt.Errorf("read the VMM's capabilities: %w", err)
+	}
+	offered, err := parseSnapshotsCapability(body)
+	if err != nil {
+		return err
+	}
+	if !offered {
+		return fmt.Errorf("%w: this Spark build does not offer snapshots on this host", ErrSnapshotUnsupported)
+	}
+	return nil
+}
+
+// snapshotsQualifiedHere is whether Spark's snapshot of a v1 guest of the
+// Rust kernel, with its control channel and network, has been qualified on
+// this platform: it has on macOS (HVF) and Linux (KVM). On Windows (WHP) the
+// qualification has not run yet, so snapshots are refused there with that
+// reason. VMs with volumes are refused on every platform (snapshotEligible):
+// Spark restores a drive as a private copy, so the guest's writes after a
+// restore would not reach the volume.
+var snapshotsQualifiedHere = runtime.GOOS != "windows"
+
+// snapshotCapsTimeout bounds the question; tests shorten it.
+var snapshotCapsTimeout = 5 * time.Second
+
+// snapshotCapsMaxBytes bounds the answer read from the VMM.
+const snapshotCapsMaxBytes = 1 << 20
+
+// parseSnapshotsCapability reads "snapshots" from a VMM's /capabilities. Only
+// the JSON value true under exactly that key offers them (a struct field
+// would also match "Snapshots" or "SNAPSHOTS"); a missing key or any other
+// value does not.
+func parseSnapshotsCapability(body []byte) (bool, error) {
+	var caps map[string]json.RawMessage
+	if err := json.Unmarshal(body, &caps); err != nil {
+		return false, fmt.Errorf("decode the VMM's capabilities: %w", err)
+	}
+	return string(caps["snapshots"]) == "true", nil
+}
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
 	mac := v.Cfg.nativeMAC
 	if mac == "" || mac != nativeGuestMAC(v.ID) {
 		return snapshotCapture{}, fmt.Errorf("shared network link is not prepared")
+	}
+	if err := requireSnapshotsOffered(ctx, socket); err != nil {
+		return snapshotCapture{}, err
 	}
 	s, err := readNativeFCState(ctx, socket)
 	if err != nil {
