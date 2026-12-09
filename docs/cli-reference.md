@@ -118,14 +118,6 @@ Key flags:
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce` |
 | `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000. Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
 | `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
-
-On Linux, Spark starts in a cgroup `vm-<id>` below the cgroup `jerboad`
-runs in, which must be delegated to it with the controllers asked for: the
-service `install.sh` writes has `Delegate=cpu memory`, and a daemon started
-by hand can run under `systemd-run --user -p Delegate=yes jerboad ...`. The
-daemon moves itself into the child cgroup `daemon` the first time a VM asks
-for a limit, as cgroup v2 requires. Without delegation the run fails and says
-which controllers are missing; it never starts the VM without its limits.
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
 | `--disk-bps` | Boot-disk throughput throttle |
@@ -134,6 +126,14 @@ which controllers are missing; it never starts the VM without its limits.
 
 Notes:
 
+- On Linux, `--cpu-shares` and `--memory-max` start Spark in a cgroup
+  `vm-<id>` below the cgroup `jerboad` runs in, which must be delegated to it
+  with the controllers asked for: the service `install.sh` writes has
+  `Delegate=cpu memory`, and a daemon started by hand can run under
+  `systemd-run --user -p Delegate=yes jerboad ...`. The daemon moves itself
+  into the child cgroup `daemon` the first time a VM asks for a limit, as
+  cgroup v2 requires. Without delegation the run fails and says which
+  controllers are missing; it never starts the VM without its limits.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
