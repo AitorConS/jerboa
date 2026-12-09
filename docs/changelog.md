@@ -10,7 +10,7 @@ nav_order: 17
 What changed in each version of Jerboa is recorded in one file at the root of
 the engine repository:
 
-**[CHANGELOG.md](https://github.com/AitorConS/jerboa/blob/main/CHANGELOG.md)**
+**[CHANGELOG.md](https://github.com/JerboaVM/jerboa/blob/main/CHANGELOG.md)**
 
 Each version starts with the changes that can affect an existing setup and
 what to do about them, followed by what was added, deprecated, removed, fixed
@@ -27,7 +27,7 @@ jerboa version
 
 - **The changelog** says what changed for someone who uses Jerboa. The release
   notes of a version are its changelog section.
-- **[`docs/releases/`](https://github.com/AitorConS/jerboa/tree/main/docs/releases)**
+- **[`docs/releases/`](https://github.com/JerboaVM/jerboa/tree/main/docs/releases)**
   holds one record per release with its validation evidence: the candidate
   run, the commits it was built from, file hashes, and what was and was not
   tested. Records up to v0.59.0 also carry that release's notes; later ones

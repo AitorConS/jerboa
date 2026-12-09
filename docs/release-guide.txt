@@ -2,10 +2,10 @@ PUBLICAR JERBOA
 ==========================
 
 Repositorios:
-  Motor y publicador: AitorConS/jerboa
-  Desktop: AitorConS/JerboaDesktop
-  Spark (Firecracker para macOS): AitorConS/Spark
-  Web de descargas: AitorConS/Jerboa_Docs
+  Motor y publicador: JerboaVM/jerboa
+  Desktop: JerboaVM/JerboaDesktop
+  Spark (Firecracker para macOS): JerboaVM/Spark
+  Web de descargas: JerboaVM/Jerboa_Docs
 
 Requisitos:
   GitHub CLI (gh) autenticado con acceso a los repositorios y Actions.
@@ -33,7 +33,7 @@ Cambiar estos archivos no publica por si solo.
 2. OBTENER LOS SHA EXACTOS
 
 Ejecuta:
-  gh api repos/AitorConS/JerboaDesktop/commits/main --jq .sha
+  gh api repos/JerboaVM/JerboaDesktop/commits/main --jq .sha
 
 Copia los 40 caracteres de la respuesta: es desktop_sha. Comprueba el CI del
 commit de Desktop, no solo el de una revision anterior.
@@ -54,7 +54,7 @@ SHA-256 o cuya atestacion de procedencia no sean los esperados.
 4. CONSTRUIR EL CANDIDATO
 
 Abre:
-  https://github.com/AitorConS/jerboa/actions/workflows/release.yml
+  https://github.com/JerboaVM/jerboa/actions/workflows/release.yml
 
 Run workflow, rama main. Rellena:
   version: vMAJOR.MINOR.PATCH, coincidente con VERSION.md
@@ -76,15 +76,15 @@ instalada en el runner KVM no es la de esta revision,
 reinstalala con el comando que muestra y relanza ese trabajo.
 
 Guarda el numero de la URL de la ejecucion:
-  https://github.com/AitorConS/jerboa/actions/runs/NUMERO
+  https://github.com/JerboaVM/jerboa/actions/runs/NUMERO
 Ese NUMERO es candidate_run. No es el numero de la PR ni el SHA del commit.
 
 5. DESCARGAR Y PROBAR EN MAC
 
 Descarga los artefactos release-candidate y macos-app desde la ejecucion.
 Por terminal, reemplaza NUMERO y usa directorios nuevos:
-  gh run download NUMERO -R AitorConS/jerboa -n release-candidate -D /tmp/jerboa-candidate
-  gh run download NUMERO -R AitorConS/jerboa -n macos-app -D /tmp/jerboa-candidate-app
+  gh run download NUMERO -R JerboaVM/jerboa -n release-candidate -D /tmp/jerboa-candidate
+  gh run download NUMERO -R JerboaVM/jerboa -n macos-app -D /tmp/jerboa-candidate-app
 
 Desde el checkout de Jerboa correspondiente al candidato:
   bash scripts/release/native-macos.sh RUTA_AL_ZIP_DE_LA_APP NUMERO /tmp/jerboa-native-result.json
@@ -112,7 +112,7 @@ numero de version.
 6. PUBLICAR
 
 Abre:
-  https://github.com/AitorConS/jerboa/actions/workflows/promote.yml
+  https://github.com/JerboaVM/jerboa/actions/workflows/promote.yml
 
 Run workflow, rama main:
   candidate_run: NUMERO del candidato que termino correctamente
@@ -137,7 +137,7 @@ Consulta el manifiesto estable y confirma las versiones de los componentes:
   curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print({k:v.get("version") for k,v in json.load(sys.stdin)["components"].items()})'
 
 La promocion dispara automaticamente:
-  https://github.com/AitorConS/Jerboa_Docs/actions/workflows/release-sync.yml
+  https://github.com/JerboaVM/Jerboa_Docs/actions/workflows/release-sync.yml
 
 Comprueba que ese workflow y el despliegue de Vercel pasan y que la web muestra
 la version y las descargas correctas. Las notas de la version son su entrada
@@ -172,4 +172,4 @@ PKG_INDEX_VARIABLES_TOKEN. Si no lo tiene, el resumen muestra el comando
 (gh variable set PKG_INDEX_MIN_SERIAL --body N) y la siguiente publicacion se
 niega a ejecutarse hasta que lo hagas. Nunca bajes esa variable.
 
-Referencia detallada: docs/release-process.md, en AitorConS/jerboa.
+Referencia detallada: docs/release-process.md, en JerboaVM/jerboa.

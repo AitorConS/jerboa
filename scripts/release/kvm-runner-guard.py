@@ -21,7 +21,7 @@ Install (on the runner machine, as root):
   install -o root -g root -m 0755 scripts/release/kvm-runner-guard.sh /usr/local/libexec/jerboa-kvm-runner-guard.sh
   # In the runner's .env file (next to its config), then restart the runner service:
   ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/jerboa-kvm-runner-guard.sh
-  JERBOA_KVM_REPOSITORY=AitorConS/jerboa
+  JERBOA_KVM_REPOSITORY=JerboaVM/jerboa
 
 The runner refuses a hook whose name does not end in .sh, .ps1 or .js, so the
 hook it is given is kvm-runner-guard.sh, which runs this file from the same

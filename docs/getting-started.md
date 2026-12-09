@@ -135,7 +135,7 @@ Read the daemon's log with `journalctl -u jerboad`, and restart it with
 If you are building from source instead:
 
 ```bash
-git clone https://github.com/AitorConS/jerboa.git
+git clone https://github.com/JerboaVM/jerboa.git
 cd jerboa
 make build
 ```
