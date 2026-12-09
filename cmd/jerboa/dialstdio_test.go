@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,7 +47,7 @@ func TestDaemonDialStdio_RelaysBothWaysAndPassesOnTheEnd(t *testing.T) {
 		close(sawEnd)
 	}()
 
-	root := newRootCmd()
+	root := rootWithDaemonGroup()
 	var out bytes.Buffer
 	root.SetIn(strings.NewReader("{\"id\":1}\n{\"id\":2}\n"))
 	root.SetOut(&out)
@@ -85,7 +86,7 @@ func TestDaemonDialStdio_EndsWhenTheDaemonCloses(t *testing.T) {
 	in, keepOpen := io.Pipe()
 	t.Cleanup(func() { _ = keepOpen.Close() })
 
-	root := newRootCmd()
+	root := rootWithDaemonGroup()
 	var out bytes.Buffer
 	root.SetIn(in)
 	root.SetOut(&out)
@@ -105,7 +106,7 @@ func TestDaemonDialStdio_EndsWhenTheDaemonCloses(t *testing.T) {
 // starts nothing: the caller decides whether a daemon should run.
 func TestDaemonDialStdio_NoDaemon(t *testing.T) {
 	sock := filepath.Join(shortSocketDir(t), "none.sock")
-	root := newRootCmd()
+	root := rootWithDaemonGroup()
 	root.SetIn(strings.NewReader(""))
 	root.SetOut(io.Discard)
 	root.SetArgs([]string{"daemon", "dial-stdio", "--host", "unix://" + sock})
@@ -113,4 +114,18 @@ func TestDaemonDialStdio_NoDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "daemon dial-stdio")
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.False(t, needsDaemon(daemonSubcommand(t, "dial-stdio")), "dial-stdio must never start the daemon")
+}
+
+// rootWithDaemonGroup is the root command with the daemon group added where
+// the CLI hides it (Linux, whose jerboad is a service), so the relay, which
+// is the same code on every platform, is tested by the Linux CI too.
+func rootWithDaemonGroup() *cobra.Command {
+	root := newRootCmd()
+	for _, c := range root.Commands() {
+		if c.Name() == "daemon" {
+			return root
+		}
+	}
+	root.AddCommand(newDaemonCmd())
+	return root
 }
