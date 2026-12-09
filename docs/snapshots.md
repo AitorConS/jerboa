@@ -14,11 +14,11 @@ for development on the host that took the snapshot. It is not a clone,
 migration, backup or crash-consistency mechanism, and it is not approved for
 production use.
 
-Spark takes and restores the snapshots. It snapshotted VMs of the C kernel,
-which Jerboa no longer runs; VMs of the Rust kernel are refused with
-`UNSUPPORTED_CAPABILITY: a VM of the jerboa kernel`, so snapshots are not
-available until Spark snapshots them. The rest of this page describes the
-feature as it worked for the C kernel.
+Spark takes and restores the snapshots, of VMs of the Rust kernel on macOS
+(Hypervisor.framework) and Linux (KVM). Spark's snapshot of a v1 guest, with
+its control channel and network, was qualified there in repeated cycles of
+pause, capture, stop, load and resume. On Windows (WHP) the qualification has
+not run yet, so snapshots are refused there.
 
 Each refusal names its reason, the first that applies: a VM without a named
 network, a VM with Jerboa volumes and x86 emulation are refused as the
@@ -31,12 +31,14 @@ requirements below say, and then:
   GIC cannot be virtualised as a GICv3 (a Raspberry Pi 4 or 5). Spark reports
   the controller in `spark --capabilities` (`"gic": "v2"`) and snapshots only
   a GICv3, so the daemon refuses before the VM is paused or stopped.
-- `a VM of the jerboa kernel`: every other VM, until Spark snapshots the
-  Rust kernel.
+- `not yet qualified on Windows`: every VM on Windows, for now.
+- `this Spark build does not offer snapshots on this host`: the VM's Spark
+  supervisor does not say `"snapshots": true` in its API's `/capabilities`.
+  Asked when a snapshot is created, before the VM is paused.
 
 ## Requirements and scope
 
-- The VM runs the Rust kernel (once Spark snapshots it).
+- The VM runs the Rust kernel, on macOS or Linux.
 - On ARM64, the host gives VMs a GICv3.
 - The VM is attached to a named Jerboa network (`--network`). VMs without
   one (the default private network of a VM) are rejected with

@@ -254,6 +254,7 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	if jerboaKernel == "" {
 		return fmt.Errorf("jerboad: no kernel to boot: put %s beside jerboad or pass --jerboa-kernel PATH", jerboaKernelName)
 	}
+	jerboaKernel = resolveKernelPath(jerboaKernel)
 
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
 	if err != nil {
@@ -700,4 +701,17 @@ func jerboaHome() string {
 		return ""
 	}
 	return filepath.Join(home, ".jerboa")
+}
+
+// resolveKernelPath follows symbolic links to the kernel file itself: Spark
+// copies the kernel into a snapshot and refuses one that is not a regular
+// file, and scripts/rust-kernel.sh hands out jkernel-ARCH.boot as a link to
+// the release asset. A path that cannot be resolved is kept as given, for the
+// boot to report.
+func resolveKernelPath(p string) string {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return p
+	}
+	return resolved
 }

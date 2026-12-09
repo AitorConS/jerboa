@@ -215,15 +215,14 @@ func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snaps
 	root := shortTemp(t)
 	snaps, err := snapshot.Open(filepath.Join(root, "snapshots"), snapshot.Limits{})
 	require.NoError(t, err)
-	// The lifecycle is tested on a VM of the Rust kernel, as it will run
-	// once Spark's snapshot of one is qualified.
-	rustKernelSnapshots = true
-	t.Cleanup(func() { rustKernelSnapshots = false })
 	opts := []FCOption{WithFCSnapshotStore(snaps)}
 	if store != nil {
 		opts = append(opts, WithFCStore(store))
 	}
-	return NewFirecrackerManager(filepath.Join(root, "missing-firecracker"), filepath.Join(root, "kernel"), opts...), snaps
+	m := NewFirecrackerManager(filepath.Join(root, "missing-firecracker"), filepath.Join(root, "kernel"), opts...)
+	// The VMM these tests fake runs on a GICv3 host.
+	m.fcCapsOnce.Do(func() { m.fcCaps = fcCapabilities{GIC: "v3", declared: true} })
+	return m, snaps
 }
 
 func stoppedSharedVM(t *testing.T, m *FirecrackerManager) *VM {
