@@ -65,6 +65,16 @@ Which versions exist, and where:
 
 ### Added
 
+- **Push and pull images of the Rust kernel.** A build with `--kernel
+  jerboa` now records a recipe, so `jerboa push` publishes the image and
+  `jerboa pull` brings it back as an image of the Rust kernel, ready to run.
+  The recipe carries the disk in chunks of 1 MiB (toolset `jerboa-disk/1`):
+  only chunks with data are uploaded, each once, and a pull writes them in
+  place and checks the disk against its digest without running any tool.
+  The registry takes them as it is. Images of the Rust kernel built before
+  this change have no recipe: rebuild them to push them. Older clients
+  refuse these recipes. See `docs/registry.md`.
+
 - **Jerboa on Windows without WSL2 (preview).** `jerboad.exe` runs as a
   process of the user and starts each VM with Spark on the Windows
   Hypervisor Platform; no administrator is needed once that Windows feature

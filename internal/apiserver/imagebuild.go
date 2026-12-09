@@ -470,6 +470,10 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "this daemon cannot build images for the jerboa kernel: start jerboad with --burrow PATH, or put burrow on its PATH"})
 			return
 		}
+		// Its disk is recorded as a disk recipe, which needs no toolset.
+		if s.recipes != nil {
+			builder.WithRecorder(recipe.Recorder{Store: s.recipes})
+		}
 	default:
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q (want jerboa, or none for the C kernel)", p.Kernel)})

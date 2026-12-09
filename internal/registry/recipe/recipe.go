@@ -129,9 +129,6 @@ func (r *Recipe) Validate() error {
 	if r.Layout != "" && r.Layout != image.LayoutStandard && r.Layout != image.LayoutCompact {
 		return fmt.Errorf("recipe: unknown layout %q", r.Layout)
 	}
-	if v, err := release.NormalizeToolsetVersion(r.Toolset.Version); err != nil || v != r.Toolset.Version {
-		return fmt.Errorf("recipe: invalid toolset version %q", r.Toolset.Version)
-	}
 	if _, ok := cas.ParseDigest(r.DiskDigest); !ok || r.DiskSize <= 0 {
 		return fmt.Errorf("recipe: invalid disk digest or size")
 	}
@@ -157,6 +154,12 @@ func (r *Recipe) Validate() error {
 			return fmt.Errorf("recipe: blobs must be sorted and unique")
 		}
 		listed[b.Digest] = true
+	}
+	if r.IsDisk() {
+		return r.validateDisk(listed)
+	}
+	if v, err := release.NormalizeToolsetVersion(r.Toolset.Version); err != nil || v != r.Toolset.Version {
+		return fmt.Errorf("recipe: invalid toolset version %q", r.Toolset.Version)
 	}
 	used := map[string]bool{r.Toolset.Boot: true, r.Toolset.Kernel: true}
 	// The manifest is checked as mkfs parses it: every file mkfs would read
@@ -241,7 +244,10 @@ type Recorder struct {
 
 // Record copies every input of a build into the store, then stores and
 // returns the digest of the recipe that assembles its disk.
-func (rec Recorder) Record(_ context.Context, b image.BuildRecord) (string, error) {
+func (rec Recorder) Record(ctx context.Context, b image.BuildRecord) (string, error) {
+	if b.Manifest.Kernel == image.KernelJerboa {
+		return rec.recordDisk(ctx, b)
+	}
 	ts := b.Config.Toolset
 	if ts == nil {
 		return "", fmt.Errorf("recipe: build has no toolset")
@@ -308,18 +314,7 @@ func (rec Recorder) Record(_ context.Context, b image.BuildRecord) (string, erro
 		r.Blobs = append(r.Blobs, Blob{Digest: d, Size: size})
 	}
 	sort.Slice(r.Blobs, func(i, j int) bool { return r.Blobs[i].Digest < r.Blobs[j].Digest })
-	if err := r.Validate(); err != nil {
-		return "", err
-	}
-	data, err := r.Encode()
-	if err != nil {
-		return "", err
-	}
-	digest, err := rec.Store.PutBytes(data)
-	if err != nil {
-		return "", fmt.Errorf("recipe: store: %w", err)
-	}
-	return digest, nil
+	return rec.store(r)
 }
 
 // Load reads and validates the recipe stored under digest.
@@ -331,8 +326,10 @@ func Load(store *cas.Store, digest string) (*Recipe, error) {
 	return Parse(data)
 }
 
-// Assemble writes the recipe's disk to out with the given mkfs, from blobs in
-// store, and fails unless the result is exactly the recipe's disk.
+// Assemble writes the recipe's disk to out from blobs in store, and fails
+// unless the result is exactly the recipe's disk. A recipe of the C kernel
+// runs mkfs, the given one; a disk recipe (IsDisk) is put together from its
+// chunks and never runs a tool, so mkfs may be empty for one.
 func Assemble(ctx context.Context, r *Recipe, store *cas.Store, mkfs, out string) error {
 	if err := r.Validate(); err != nil {
 		return err
@@ -341,6 +338,9 @@ func Assemble(ctx context.Context, r *Recipe, store *cas.Store, mkfs, out string
 		if !store.Has(b.Digest) {
 			return fmt.Errorf("recipe: blob %s is not in the store", b.Digest)
 		}
+	}
+	if r.IsDisk() {
+		return assembleDisk(ctx, r, store, out)
 	}
 	var pathErr error
 	manifest := placeholderRE.ReplaceAllStringFunc(r.Manifest, func(m string) string {
