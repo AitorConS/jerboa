@@ -3,6 +3,7 @@
 package volume
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"syscall"
@@ -34,5 +35,8 @@ func keepOwner(f *os.File, info fs.FileInfo) error {
 	if !ok {
 		return nil
 	}
-	return f.Chown(int(st.Uid), int(st.Gid))
+	if err := f.Chown(int(st.Uid), int(st.Gid)); err != nil {
+		return fmt.Errorf("give %s the volume's owner: %w", f.Name(), err)
+	}
+	return nil
 }

@@ -125,14 +125,14 @@ func copySparse(ctx context.Context, f *os.File, src io.Reader, size int64) erro
 	var done int64
 	for done < size {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("copy canceled: %w", err)
 		}
 		n := int(min(int64(len(buf)), size-done))
 		if _, err := io.ReadFull(src, buf[:n]); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return fmt.Errorf("source ends after %d of %d bytes", done, size)
 			}
-			return err
+			return fmt.Errorf("read the snapshot's copy: %w", err)
 		}
 		if done <= size/2 && done+int64(n) > size/2 {
 			if err := stageCheck("write"); err != nil {
@@ -141,15 +141,18 @@ func copySparse(ctx context.Context, f *os.File, src io.Reader, size int64) erro
 		}
 		if bytes.Equal(buf[:n], zero[:n]) {
 			if _, err := f.Seek(int64(n), io.SeekCurrent); err != nil {
-				return err
+				return fmt.Errorf("skip a zero chunk: %w", err)
 			}
 		} else if _, err := f.Write(buf[:n]); err != nil {
-			return err
+			return fmt.Errorf("write the copy: %w", err)
 		}
 		done += int64(n)
 	}
 	// A trailing run of zeros was skipped: the length is set explicitly.
-	return f.Truncate(size)
+	if err := f.Truncate(size); err != nil {
+		return fmt.Errorf("set the copy's length: %w", err)
+	}
+	return nil
 }
 
 // ErrDiskDiffers is a disk whose size or SHA-256 is not the one asked for.
@@ -172,13 +175,13 @@ func DiskMatches(ctx context.Context, disk string, size int64, sha256Hex string)
 func verifyFile(ctx context.Context, f *os.File, size int64, sha256Hex string) error {
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("stat %s: %w", f.Name(), err)
 	}
 	if info.Size() != size {
 		return fmt.Errorf("%w: it holds %d bytes, the snapshot's copy %d", ErrDiskDiffers, info.Size(), size)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
+		return fmt.Errorf("rewind %s: %w", f.Name(), err)
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, &ctxReader{ctx: ctx, r: f}); err != nil {
@@ -197,9 +200,10 @@ type ctxReader struct {
 
 func (c *ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read canceled: %w", err)
 	}
-	return c.r.Read(p)
+	// io.Copy needs io.EOF itself, unwrapped, to see the end.
+	return c.r.Read(p) //nolint:wrapcheck // io.EOF must reach io.Copy as is.
 }
 
 // Commit renames the staged disk over the volume and flushes the directory

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -164,7 +163,7 @@ func TestInterruptedStageIsRemovedOnStart(t *testing.T) {
 	_, err = NewStore(root)
 	require.NoError(t, err)
 	_, err = os.Stat(leftover)
-	require.True(t, errors.Is(err, os.ErrNotExist), "the interrupted copy was left")
+	require.ErrorIs(t, err, os.ErrNotExist, "the interrupted copy was left")
 	after, err := os.ReadFile(v.DiskPath)
 	require.NoError(t, err)
 	require.Equal(t, before, after)

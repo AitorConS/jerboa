@@ -596,8 +596,7 @@ func (m *FirecrackerManager) SnapshotRemove(name string) error {
 }
 
 func snapshotEligible(c Config, caps fcCapabilities) error {
-	switch {
-	case c.NetworkName == "":
+	if c.NetworkName == "" {
 		return fmt.Errorf("%w: v1 snapshots require a VM attached to a named Jerboa network", ErrSnapshotUnsupported)
 	}
 	return snapshotPlatformEligible(c, caps)
