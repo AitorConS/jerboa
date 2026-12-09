@@ -44,7 +44,7 @@ const cgroupMoveAttempts = 10
 // cgroupRmdirAttempts and cgroupRmdirBackoff bound the wait for the kernel to
 // release a cgroup whose last process has just been reaped.
 const (
-	cgroupRmdirAttempts = 20
+	cgroupRmdirAttempts = 200
 	cgroupRmdirBackoff  = 10 * time.Millisecond
 )
 
@@ -63,6 +63,9 @@ type cgroupTree struct {
 	// with a fake that keeps cgroup v2 semantics in a plain directory.
 	write func(name string, data []byte) error
 	rmdir func(string) error
+	// kill ends every process of a VM cgroup; a test replaces it so no real
+	// pid is signalled.
+	kill func(dir string, pids []string) error
 
 	mu sync.Mutex
 	// leafReady is set once the daemon has moved into <root>/daemon.
@@ -70,7 +73,27 @@ type cgroupTree struct {
 }
 
 func newCgroupTree(mount, selfCgroup string) *cgroupTree {
-	return &cgroupTree{mount: mount, selfCgroup: selfCgroup, write: writeCgroupFile, rmdir: os.Remove}
+	return &cgroupTree{mount: mount, selfCgroup: selfCgroup, write: writeCgroupFile, rmdir: os.Remove, kill: killCgroup}
+}
+
+// killCgroup ends every process of the cgroup dir: cgroup.kill where the
+// kernel has it (5.14+), else SIGKILL to each pid it listed.
+func killCgroup(dir string, pids []string) error {
+	if err := writeCgroupFile(filepath.Join(dir, "cgroup.kill"), []byte("1")); err == nil {
+		return nil
+	}
+	var errs []error
+	for _, p := range pids {
+		pid, err := strconv.Atoi(p)
+		if err != nil || pid <= 0 {
+			errs = append(errs, fmt.Errorf("pid %q in %s: not a pid", p, dir))
+			continue
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, fmt.Errorf("kill pid %d in %s: %w", pid, dir, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // writeCgroupFile writes an existing cgroup interface file; unlike
@@ -325,18 +348,29 @@ func (m *CgroupManager) contains(pid int) (bool, error) {
 	return slices.Contains(pids, strconv.Itoa(pid)), nil
 }
 
-// Remove deletes the cgroup of the VM. Its VMM has normally exited; a process
-// still in it is moved back to the daemon leaf first, since a cgroup with
-// processes cannot be removed.
+// Remove deletes the cgroup of the VM. Its VMM has normally exited, but
+// Spark's --vmm-child (the guest's memory) and usernet are processes of their
+// own and can outlive a supervisor that crashed or was killed: they are
+// killed, since moving them out would leave them running with none of the
+// limits the user asked for. Only when they cannot be killed are they moved
+// into the daemon leaf, with a warning, so the cgroup can still go.
 func (m *CgroupManager) Remove() error {
 	pids, err := readCgroupProcs(m.path)
 	if err != nil {
 		return err
 	}
-	leaf := filepath.Join(m.root, cgroupDaemonLeaf)
-	for _, pid := range pids {
-		if err := m.tree.movePID(leaf, pid); err != nil {
-			slog.Warn("cgroup: move pid out of VM cgroup", "vm_id", m.vmID, "pid", pid, "err", err)
+	if len(pids) > 0 {
+		if err := m.tree.kill(m.path, pids); err != nil {
+			slog.Warn("cgroup: kill processes left in VM cgroup; moving them out without limits",
+				"vm_id", m.vmID, "pids", pids, "err", err)
+			leaf := filepath.Join(m.root, cgroupDaemonLeaf)
+			for _, pid := range pids {
+				if err := m.tree.movePID(leaf, pid); err != nil {
+					slog.Warn("cgroup: move pid out of VM cgroup", "vm_id", m.vmID, "pid", pid, "err", err)
+				}
+			}
+		} else {
+			slog.Info("cgroup: killed processes left in VM cgroup", "vm_id", m.vmID, "pids", pids)
 		}
 	}
 	if err := m.tree.removeDir(m.path); err != nil {

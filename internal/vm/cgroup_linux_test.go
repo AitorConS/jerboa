@@ -29,6 +29,9 @@ type fakeCgroups struct {
 	tree  *cgroupTree
 	// failWrite, when set, fails a write to a file of that base name.
 	failWrite map[string]error
+	// killed lists the pids the tree killed; killErr makes killing fail.
+	killed  []string
+	killErr error
 }
 
 // newFakeCgroups creates the daemon's own cgroup own (e.g. /svc) offering
@@ -49,7 +52,17 @@ func newFakeCgroups(t *testing.T, own, controllers string, pids ...string) *fake
 	f.tree = newCgroupTree(f.mount, self)
 	f.tree.write = f.write
 	f.tree.rmdir = f.rmdir
+	f.tree.kill = f.kill
 	return f
+}
+
+// kill ends the processes of dir as cgroup.kill would: they leave it.
+func (f *fakeCgroups) kill(dir string, pids []string) error {
+	if f.killErr != nil {
+		return f.killErr
+	}
+	f.killed = append(f.killed, pids...)
+	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), nil, 0o644)
 }
 
 func (f *fakeCgroups) dir(rel string) string { return filepath.Join(f.mount, filepath.FromSlash(rel)) }
@@ -292,14 +305,31 @@ func TestCgroupApply_RejectsIDOutsideRoot(t *testing.T) {
 	require.NoDirExists(t, f.dir("/escape"))
 }
 
-func TestCgroupRemove_MovesStragglersAndRemoves(t *testing.T) {
+// Spark's --vmm-child and usernet can outlive a supervisor that crashed:
+// they are killed with the cgroup, never moved out of their limits.
+func TestCgroupRemove_KillsStragglersAndRemoves(t *testing.T) {
+	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+	m, err := f.apply("abc", 4242, CgroupLimit{CPUShares: 100, MemoryMax: 64 << 20})
+	require.NoError(t, err)
+	require.NoError(t, f.write(filepath.Join(m.path, "cgroup.procs"), []byte("4343")))
+	require.NoError(t, m.Remove())
+	require.NoDirExists(t, f.dir("/svc/vm-abc"))
+	require.ElementsMatch(t, []string{"4242", "4343"}, f.killed)
+	daemon := strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs"))
+	require.NotContains(t, daemon, "4242")
+	require.NotContains(t, daemon, "4343")
+	require.NoError(t, m.Remove(), "removing twice is not an error")
+}
+
+// Only a straggler that cannot be killed is moved out, so the cgroup can go.
+func TestCgroupRemove_MovesStragglersItCannotKill(t *testing.T) {
 	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
 	m, err := f.apply("abc", 4242, CgroupLimit{CPUShares: 100})
 	require.NoError(t, err)
+	f.killErr = syscall.EPERM
 	require.NoError(t, m.Remove())
 	require.NoDirExists(t, f.dir("/svc/vm-abc"))
 	require.Contains(t, strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs")), "4242")
-	require.NoError(t, m.Remove(), "removing twice is not an error")
 }
 
 func TestCgroupRestore_ReattachesRunningAndRemovesStale(t *testing.T) {
@@ -314,7 +344,7 @@ func TestCgroupRestore_ReattachesRunningAndRemovesStale(t *testing.T) {
 	// A new daemon starts in the leaf.
 	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/daemon\n"), 0o644))
 	tree := newCgroupTree(f.mount, f.tree.selfCgroup)
-	tree.write, tree.rmdir = f.write, f.rmdir
+	tree.write, tree.rmdir, tree.kill = f.write, f.rmdir, f.kill
 	v := &VM{ID: "live", State: StateRunning}
 	tree.restore(map[string]*VM{"live": v})
 
@@ -341,7 +371,7 @@ func TestCgroupRestore_KeepsLimitsOfALiveVMMWhateverTheState(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/daemon\n"), 0o644))
 	tree := newCgroupTree(f.mount, f.tree.selfCgroup)
-	tree.write, tree.rmdir = f.write, f.rmdir
+	tree.write, tree.rmdir, tree.kill = f.write, f.rmdir, f.kill
 	v := &VM{ID: "booting", State: StateStarting}
 	tree.restore(map[string]*VM{"booting": v})
 
