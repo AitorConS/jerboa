@@ -182,6 +182,9 @@ A read-only volume is never overwritten, not even with
 `--discard-volume-changes`: the VM mounts it read-only, so whoever writes to
 it is another VM, whose writes are not this snapshot's to discard. Spark still
 compares it, and a read-only volume that changed is refused with that reason.
+With `--discard-volume-changes` the daemon compares the read-only volumes
+itself first, so a changed one refuses the restore before any writable volume
+is overwritten.
 
 The comparison reads every volume whole, on create (Spark copies it into the
 snapshot; a clone where the file system makes them, a full copy elsewhere)

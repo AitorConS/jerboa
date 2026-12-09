@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -366,10 +367,10 @@ func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, v *VM, soc
 		return err
 	}
 	if err := waitNativeFCOperation(ctx, socket, op, snapshotLoadTimeoutFor(v.Cfg)); err != nil {
-		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg))
+		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg, opts.DiscardVolumeChanges))
 	}
 	if err := waitNativeFCState(ctx, socket, snapshotStateTimeout, "Paused"); err != nil {
-		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg))
+		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg, opts.DiscardVolumeChanges))
 	}
 	return nil
 }
@@ -393,6 +394,25 @@ func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a 
 			s.Abort()
 		}
 	}()
+	// A read-only volume is never overwritten, so one that changed refuses
+	// the restore here, before any writable volume is, rather than in the
+	// load after they all were.
+	for i, vol := range c.Volumes {
+		if !vol.ReadOnly {
+			continue
+		}
+		name := snapshotVolumeComponent(i)
+		comp, ok := a.Manifest.Components[name]
+		if !ok {
+			return fmt.Errorf("discard changes to volume %q: the snapshot holds no %s", vol.Name(), name)
+		}
+		if err := volume.DiskMatches(ctx, vol.DiskPath, comp.Size, comp.SHA256); err != nil {
+			if errors.Is(err, volume.ErrDiskDiffers) {
+				return readOnlyVolumeChanged(vol, "no volume was modified")
+			}
+			return fmt.Errorf("discard changes to volume %q: %w", vol.Name(), err)
+		}
+	}
 	for i, vol := range c.Volumes {
 		if vol.ReadOnly {
 			continue
@@ -457,22 +477,39 @@ var sparkDriveChanged = regexp.MustCompile(`drive "([^"]*)" changed since the sn
 
 // volumeChanged names the volume when err is Spark refusing a drive that
 // changed since the snapshot; any other error is returned as it is.
-func volumeChanged(err error, c Config) error {
+// discarded says the writable volumes were put back to the snapshot's
+// content before the load, so the message does not claim nothing changed.
+func volumeChanged(err error, c Config, discarded bool) error {
 	match := sparkDriveChanged.FindStringSubmatch(err.Error())
 	if match == nil {
 		return err
+	}
+	modified := "the volume was not modified"
+	if discarded {
+		modified = "the VM's writable volumes were already put back to the snapshot's content (--discard-volume-changes)"
 	}
 	for i, vol := range c.Volumes {
 		if volumeDriveID(i) != match[1] {
 			continue
 		}
-		what := fmt.Sprintf("volume %q (mounted at %s) was written after the snapshot was taken (a graceful stop writes to it too, as the guest unmounts it), so the snapshot no longer matches it; the VM stays stopped and the volume was not modified", vol.Name(), vol.GuestPath)
 		if vol.ReadOnly {
-			return fmt.Errorf("%w: %s. The VM mounts it read-only, and a read-only volume is never overwritten, not even with --discard-volume-changes", ErrSnapshotVolumeChanged, what)
+			return readOnlyVolumeChanged(vol, modified)
+		}
+		what := volumeChangedWhat(vol, modified)
+		if discarded {
+			return fmt.Errorf("%w: %s. It changed again after it was put back: make sure no other process writes to it, and run the restore again", ErrSnapshotVolumeChanged, what)
 		}
 		return fmt.Errorf("%w: %s. To restore anyway, run the restore again with --discard-volume-changes: it puts the snapshot's copy back in the volume and discards everything written to the volume since the snapshot", ErrSnapshotVolumeChanged, what)
 	}
 	return err
+}
+
+func volumeChangedWhat(vol VolumeMount, modified string) string {
+	return fmt.Sprintf("volume %q (mounted at %s) was written after the snapshot was taken (a graceful stop writes to it too, as the guest unmounts it), so the snapshot no longer matches it; the VM stays stopped and %s", vol.Name(), vol.GuestPath, modified)
+}
+
+func readOnlyVolumeChanged(vol VolumeMount, modified string) error {
+	return fmt.Errorf("%w: %s. The VM mounts it read-only, and a read-only volume is never overwritten, not even with --discard-volume-changes", ErrSnapshotVolumeChanged, volumeChangedWhat(vol, modified))
 }
 
 // commitRestoreHost has nothing to add on macOS: the link and publications

@@ -152,15 +152,30 @@ func copySparse(ctx context.Context, f *os.File, src io.Reader, size int64) erro
 	return f.Truncate(size)
 }
 
+// ErrDiskDiffers is a disk whose size or SHA-256 is not the one asked for.
+var ErrDiskDiffers = errors.New("the disk differs from the snapshot's copy")
+
+// DiskMatches reads the volume disk at disk and returns nil when it holds
+// size bytes with SHA-256 sha256Hex, an error wrapping ErrDiskDiffers when it
+// does not, and any other error when it cannot be read. It only reads.
+func DiskMatches(ctx context.Context, disk string, size int64, sha256Hex string) error {
+	f, err := os.Open(disk) //nolint:gosec // G304: a volume disk of the store.
+	if err != nil {
+		return fmt.Errorf("read volume %s: %w", disk, err)
+	}
+	defer func() { _ = f.Close() }()
+	return verifyFile(ctx, f, size, sha256Hex)
+}
+
 // verifyFile reads f from the start and requires size bytes with SHA-256
-// sha256Hex.
+// sha256Hex; a mismatch wraps ErrDiskDiffers.
 func verifyFile(ctx context.Context, f *os.File, size int64, sha256Hex string) error {
 	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	if info.Size() != size {
-		return fmt.Errorf("the copy holds %d bytes, the snapshot's %d", info.Size(), size)
+		return fmt.Errorf("%w: it holds %d bytes, the snapshot's copy %d", ErrDiskDiffers, info.Size(), size)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -170,7 +185,7 @@ func verifyFile(ctx context.Context, f *os.File, size int64, sha256Hex string) e
 		return fmt.Errorf("read back the copy: %w", err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sha256Hex {
-		return fmt.Errorf("the copy has SHA-256 %s, the snapshot's %s", got, sha256Hex)
+		return fmt.Errorf("%w: it has SHA-256 %s, the snapshot's copy %s", ErrDiskDiffers, got, sha256Hex)
 	}
 	return nil
 }
