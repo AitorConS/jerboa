@@ -33,7 +33,7 @@ All commands and documented flags were exercised end-to-end.
 - `run` — `--memory --cpus -e/--env --env-file --name --network --ip -p/--port` (incl. `bindaddr:` and `/udp`), `--health-check` (`http:` and `tcp:`), `--restart` (always/on-failure), `--verify` (off/warn/enforce — enforce refuses an unsigned image), `--disk-iops --disk-bps -v/--volume` (rw and `:ro`), `--attach --rm -d/--detach`.
 - `ps` (+json), `inspect`, `stats` (+`--watch`/`--interval`), `logs` (+`--follow`), `exec --signal`, `stop` (idempotent on stopped), `rm`.
 - `images` (+json), `rmi` (refuses in-use), `sign`, `verify`.
-- `network create` (`--subnet --driver`)/`ls`(+json)/`inspect`/`rm`.
+- `network create` (`--subnet`)/`ls`(+json)/`inspect`/`rm`.
 - `dns list`/`resolve`/`resolve-all` (+`--network`, +json).
 - `volume create` (`--size --seed-pkg --src --pkg-source`)/`seed` (`--pkg --src`)/`ls`/`inspect`/`rm`.
 - `pkg list`/`search`/`get`/`remove`/`create` (`--description --runtime --missing-files`)/`push` (error path)/`load` (fixed below).
@@ -117,7 +117,7 @@ Exercised E2E (command + documented flags):
 `build` (`--name --port --smoke -f --lang(from toml)`), `run`
 (`--name --network -p --health-check -e --attach --rm -v --memory --cpus`),
 `stop` (`--force` path), `rm`, `exec`, `sign`, `verify`, `rmi`,
-`network create/ls/inspect/rm` (`--subnet --driver`),
+`network create/ls/inspect/rm` (`--subnet`),
 `volume create/ls/inspect/rm/seed` (`--size --seed-pkg --src --pkg --pkg-source`),
 `dns list/resolve/resolve-all`,
 `pkg list/search/get/remove` (`--source`),
