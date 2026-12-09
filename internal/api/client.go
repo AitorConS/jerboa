@@ -547,7 +547,8 @@ func (c *Client) ImageBuild(ctx context.Context, p BuildParams, contextTar io.Re
 	}()
 
 	enc := json.NewEncoder(conn)
-	dec := json.NewDecoder(conn)
+	tail := &replyTail{conn: conn}
+	dec := json.NewDecoder(tail)
 	if c.token != "" {
 		if err := authenticate(conn, enc, dec, c.token); err != nil {
 			return ImageManifestResult{}, err
@@ -572,8 +573,9 @@ func (c *Client) ImageBuild(ctx context.Context, p BuildParams, contextTar io.Re
 	}
 
 	var resp Response
+	tail.arm()
 	if err := dec.Decode(&resp); err != nil {
-		return ImageManifestResult{}, fmt.Errorf("decode build response: %w", err)
+		return ImageManifestResult{}, fmt.Errorf("decode build response: %w", tail.explain(err))
 	}
 	if resp.Error != nil {
 		return ImageManifestResult{}, resp.Error
@@ -605,7 +607,8 @@ func (c *Client) VolumeSeed(ctx context.Context, p VolumeSeedParams, contextTar 
 	}()
 
 	enc := json.NewEncoder(conn)
-	dec := json.NewDecoder(conn)
+	tail := &replyTail{conn: conn}
+	dec := json.NewDecoder(tail)
 	if c.token != "" {
 		if err := authenticate(conn, enc, dec, c.token); err != nil {
 			return VolumeSeedResult{}, err
@@ -630,8 +633,9 @@ func (c *Client) VolumeSeed(ctx context.Context, p VolumeSeedParams, contextTar 
 	}
 
 	var resp Response
+	tail.arm()
 	if err := dec.Decode(&resp); err != nil {
-		return VolumeSeedResult{}, fmt.Errorf("decode seed response: %w", err)
+		return VolumeSeedResult{}, fmt.Errorf("decode seed response: %w", tail.explain(err))
 	}
 	if resp.Error != nil {
 		return VolumeSeedResult{}, resp.Error

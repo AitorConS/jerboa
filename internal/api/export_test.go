@@ -10,6 +10,14 @@ func SetHandshakeTimeout(d time.Duration) func() {
 	return func() { handshakeTimeout = old }
 }
 
+// SetReplyTailTimeout replaces how long the rest of a begun streamed-call
+// reply may take and returns a function that restores it.
+func SetReplyTailTimeout(d time.Duration) func() {
+	old := replyTailTimeout
+	replyTailTimeout = d
+	return func() { replyTailTimeout = old }
+}
+
 // SetWatchdog replaces how long a call waits before asking the daemon
 // whether it is still there, and how often it asks again; it returns a
 // function that restores both.

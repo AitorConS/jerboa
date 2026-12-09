@@ -203,14 +203,11 @@ func TestRestorePersistenceFailureAndRecoveryRetry(t *testing.T) {
 	require.Equal(t, StateStopped, persisted.GetState())
 }
 
-// shortTemp keeps Unix socket paths below the macOS 104-byte limit.
+// shortTemp keeps Unix socket paths below the macOS 104-byte limit and gives
+// the test a runtime dir of its own under it.
 func shortTemp(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "jbsnap")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	t.Setenv("TMPDIR", dir)
-	return dir
+	return isolateRuntimeDir(t)
 }
 
 func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snapshot.Store) {

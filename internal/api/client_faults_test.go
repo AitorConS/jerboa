@@ -855,10 +855,18 @@ func TestAuthFaults_HandshakeGoesWrong(t *testing.T) {
 			want: "protocol version mismatch",
 		},
 	}
+	// Over loopback TCP on Windows, where a close always reaches the
+	// client's pending read: an AF_UNIX close there sometimes does not (see
+	// TestClientFaults_DaemonDropsTheConnection), and "closes on
+	// connect" then waited forever on windows-latest.
+	network := "unix"
+	if runtime.GOOS == "windows" {
+		network = "tcp"
+	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			requests := make(chan string, 16)
-			endpoint, _ := fakeDaemon(t, func(conn net.Conn) {
+			endpoint, _ := fakeDaemonOn(t, network, func(conn net.Conn) {
 				tapped, seen := tap(conn)
 				tc.serve(tapped)
 				// The handler is done: stop sending, then wait for the client

@@ -43,7 +43,8 @@ func (c *Client) VolumeImport(ctx context.Context, p VolumeImportParams, disk io
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
+	tail := &replyTail{conn: conn}
+	enc, dec := json.NewEncoder(conn), json.NewDecoder(tail)
 	if c.token != "" {
 		if err := sendAuth(enc, dec, c.token); err != nil {
 			return nil, err
@@ -64,8 +65,9 @@ func (c *Client) VolumeImport(ctx context.Context, p VolumeImportParams, disk io
 		return nil, refusal(conn, dec, fmt.Errorf("finish volume import: %w", err))
 	}
 	var response Response
+	tail.arm()
 	if err := dec.Decode(&response); err != nil {
-		return nil, fmt.Errorf("read volume import response: %w", err)
+		return nil, fmt.Errorf("read volume import response: %w", tail.explain(err))
 	}
 	if response.Error != nil {
 		return nil, response.Error
