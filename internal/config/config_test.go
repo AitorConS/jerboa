@@ -22,7 +22,6 @@ func setHome(t *testing.T) string {
 
 func TestDefaultEndpoint(t *testing.T) {
 	setHome(t)
-	t.Setenv("JERBOA_DAEMON_BACKEND", "")
 	ep := DefaultEndpoint()
 	switch runtime.GOOS {
 	case "windows", "darwin":
@@ -103,7 +102,6 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 	want := &Config{
 		Daemon: DaemonConfig{
 			Endpoint:    "tcp://127.0.0.1:7890",
-			Distro:      "jerboa",
 			JerboadPath: "/usr/local/bin/jerboad",
 			Token:       "secret",
 		},
@@ -150,6 +148,30 @@ func TestLoad_IgnoresTheHypervisorChoiceOfEarlierReleases(t *testing.T) {
 			require.Equal(t, "kept", cfg.Daemon.Token)
 		}
 	}
+}
+
+// The Windows daemon runs only natively now: a config that still chooses the
+// WSL2 distro or names one (written by an earlier release) loads, the WSL
+// choices are gone once it is saved, and the settings that still mean
+// something are kept.
+func TestLoad_IgnoresTheWSLSettingsOfEarlierReleases(t *testing.T) {
+	content := "[daemon]\nbackend = 'wsl'\ndistro = 'jerboa'\nuser = 'root'\nsudo = true\ntoken = 'kept'\nendpoint = 'unix:///tmp/kept.sock'\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "kept", cfg.Daemon.Token)
+	require.Equal(t, "unix:///tmp/kept.sock", cfg.Daemon.Endpoint)
+
+	require.NoError(t, Save(path, cfg))
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, gone := range []string{"backend", "distro", "user", "sudo", "wsl"} {
+		require.NotContains(t, string(saved), gone)
+	}
+	again, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, cfg.Daemon, again.Daemon)
 }
 
 // TestSave_OmitsEmptyDaemonTable is the F-002 regression: saving a config must

@@ -44,7 +44,7 @@ func TestNeedsDaemon(t *testing.T) {
 func TestVolumeCommandsNeedDaemon(t *testing.T) {
 	root := newRootCmd()
 	// Exercise the actual command tree: even an unseeded create must resolve
-	// the WSL endpoint and token before calling the daemon-owned volume API.
+	// the daemon endpoint and token before calling the daemon-owned volume API.
 	for _, name := range []string{"create", "ls", "rm", "inspect", "seed", "migrate"} {
 		t.Run(name, func(t *testing.T) {
 			cmd, _, err := root.Find([]string{"volume", name})

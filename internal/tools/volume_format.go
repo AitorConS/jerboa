@@ -17,9 +17,8 @@ import (
 // it downloads the toolchain to toolsDir on first use; if override is non-empty
 // it is used as the mkfs binary path.
 //
-// mkfs runs on the daemon's Linux filesystem (on Windows the daemon lives in
-// WSL2), so the disk path passed to the returned Formatter must already be a
-// daemon-visible path.
+// mkfs runs on the daemon's host, so the disk path passed to the returned
+// Formatter must already be a daemon-visible path.
 func ResolveVolumeFormatter(ctx context.Context, toolsDir, override string) (volume.Formatter, error) {
 	if err := EnsureKernelTools(ctx, toolsDir); err != nil {
 		return nil, err
@@ -52,9 +51,8 @@ func ResolveVolumeFormatter(ctx context.Context, toolsDir, override string) (vol
 // toolchain. Like ResolveVolumeFormatter it downloads the toolchain to toolsDir
 // on first use; if override is non-empty it is used as the mkfs binary path.
 //
-// mkfs runs on the daemon's Linux filesystem (on Windows the daemon lives in
-// WSL2), so the disk path passed to the returned Seeder must already be a
-// daemon-visible path.
+// mkfs runs on the daemon's host, so the disk path passed to the returned
+// Seeder must already be a daemon-visible path.
 func ResolveVolumeSeeder(ctx context.Context, toolsDir, override string) (volume.Seeder, error) {
 	if err := EnsureKernelTools(ctx, toolsDir); err != nil {
 		return nil, err

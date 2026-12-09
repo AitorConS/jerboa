@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -28,35 +26,28 @@ func TestDaemonCmd_Structure(t *testing.T) {
 	for _, c := range newDaemonCmd().Commands() {
 		names[c.Name()] = true
 	}
-	wantCommands := []string{"install", "reinstall", "uninstall", "start", "stop", "restart", "status", "logs"}
-	if runtime.GOOS == "darwin" {
-		wantCommands = []string{"start", "stop", "restart", "status", "logs"}
-	}
-	for _, want := range wantCommands {
-		require.True(t, names[want], "missing subcommand %q", want)
-	}
+	require.Equal(t, map[string]bool{"start": true, "stop": true, "restart": true, "status": true, "logs": true}, names,
+		"the daemon group manages the native daemon only")
 }
 
 func TestDaemonWindowsOnly_ErrorsOffWindows(t *testing.T) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		t.Skip("managed lifecycle is exercised by platform-specific tests")
 	}
-	for _, name := range []string{"install", "reinstall", "uninstall", "start", "stop", "restart"} {
+	for _, name := range []string{"start", "stop", "restart"} {
 		cmd := daemonSubcommand(t, name)
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)
 		err := cmd.RunE(cmd, nil)
 		require.Error(t, err, name)
-		require.Contains(t, err.Error(), "only runs on Windows", name)
+		require.Contains(t, err.Error(), "runs on macOS and Windows", name)
 	}
 }
 
 func TestDaemonStatus_NotRunning(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("on Windows status probes the dedicated distro via WSL")
-	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("JERBOA_HOST", "tcp://127.0.0.1:0") // nothing is listening
 	t.Setenv("JERBOA_AUTH_TOKEN", "")
 
@@ -88,107 +79,10 @@ func TestDaemonLogs_Missing(t *testing.T) {
 	require.Contains(t, err.Error(), "no log yet")
 }
 
-func TestDaemonPort(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
-	t.Setenv("JERBOA_HOST", "tcp://127.0.0.1:9001")
-	require.Equal(t, "9001", daemonPort())
-
-	// A non-TCP (or unset) endpoint falls back to the default port.
-	t.Setenv("JERBOA_HOST", "unix:///var/run/jerboad.sock")
-	require.Equal(t, "7890", daemonPort())
-}
-
-func TestDistroListenEndpoint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("JERBOA_HOST", "tcp://127.0.0.1:9001")
-	require.Equal(t, "tcp://0.0.0.0:9001", distroListenEndpoint())
-}
-
-func TestResolveDaemonConfig_NoWSL(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("on Windows wsl is present and this resolves the distro IP")
-	}
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("JERBOA_AUTH_TOKEN", "")
-	// Without wsl available, IP discovery fails and the config cannot resolve.
-	_, _, err := resolveDaemonConfig(daemonOpts{})
-	require.Error(t, err)
-}
-
-func TestRequireDistro_NoWSL(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("on Windows wsl reports the real distro list")
-	}
-	require.Error(t, requireDistro())
-}
-
-func TestWaitPortReleased_ReturnsWhenUnreachable(t *testing.T) {
-	// Nothing is listening, so the port is already "released" and the helper
-	// returns without consuming its full budget.
-	start := time.Now()
-	waitPortReleased(context.Background(), "tcp://127.0.0.1:1", "", 2*time.Second)
-	require.Less(t, time.Since(start), time.Second)
-}
-
-func TestErrNotWindows(t *testing.T) {
-	require.Contains(t, errNotWindows("start").Error(), "only runs on Windows")
+func TestErrLogsOnLinux(t *testing.T) {
 	require.Contains(t, errLogsOnLinux().Error(), "journalctl -u jerboad")
 }
 
-func TestPreserveDataBackup(t *testing.T) {
-	// With a backup path it must surface the location on stderr so the user can
-	// recover after a failed reinstall; with no backup it must stay silent.
-	cmd := &cobra.Command{}
-	var buf bytes.Buffer
-	cmd.SetErr(&buf)
-	preserveDataBackup(cmd, `C:\Temp\jerboa-data-123.tar.gz`)
-	require.Contains(t, buf.String(), `C:\Temp\jerboa-data-123.tar.gz`)
-	require.Contains(t, buf.String(), "preserved at")
-
-	buf.Reset()
-	preserveDataBackup(cmd, "")
-	require.Empty(t, buf.String())
-}
-
 func TestDaemonLogPath(t *testing.T) {
-	require.Contains(t, daemonLogPath(), filepath.Join(".jerboa", daemonLogName()))
-}
-
-func TestEnsureNestedVirtualization_AnnouncesChange(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("USERPROFILE", dir)
-	t.Setenv("HOME", dir)
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-
-	// No .wslconfig yet, so EnsureNestedVirtualization creates it and reports a
-	// change; the wrapper must tell the user to restart WSL.
-	ensureNestedVirtualization(cmd)
-	require.Contains(t, out.String(), "enabled nested virtualization")
-	require.Contains(t, out.String(), "wsl --shutdown")
-
-	// Second run is a no-op and prints nothing.
-	out.Reset()
-	ensureNestedVirtualization(cmd)
-	require.Empty(t, out.String())
-}
-
-func TestEnsureNestedVirtualization_WarnsOnError(t *testing.T) {
-	// With no home directory resolvable, EnsureNestedVirtualization fails and the
-	// wrapper must degrade to a best-effort warning rather than abort.
-	t.Setenv("HOME", "")
-	t.Setenv("USERPROFILE", "")
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-
-	ensureNestedVirtualization(cmd)
-	require.Contains(t, out.String(), "could not enable nested virtualization")
-	require.Contains(t, out.String(), "nestedVirtualization=true manually")
+	require.Contains(t, daemonLogPath(), filepath.Join(".jerboa", "jerboad.log"))
 }

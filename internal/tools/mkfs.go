@@ -30,8 +30,7 @@ func ResolveMkfs(ctx context.Context, toolsDir, override string) (image.MkfsFunc
 	bootImg := filepath.Join(toolsDir, "boot.img")
 	kernelImg := filepath.Join(toolsDir, "kernel.img")
 
-	// mkfs always runs on the daemon's Linux filesystem; on Windows the daemon
-	// lives in WSL2 (see internal/wslboot), so no host-side WSL tunneling.
+	// mkfs runs on the daemon's host, next to the files it reads and writes.
 	return directFunc(mkfsPath, bootImg, kernelImg), nil
 }
 

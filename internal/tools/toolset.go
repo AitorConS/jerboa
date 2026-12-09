@@ -51,7 +51,7 @@ func mkfsForVersion(ctx context.Context, toolsDir, version string, client func()
 	if err != nil {
 		return "", fmt.Errorf("tools: toolset %s: %w", v, err)
 	}
-	// The daemon runs mkfs: on Windows that is inside WSL2, a Linux host.
+	// The daemon runs mkfs, on the host this process runs on.
 	a, err := ts.MkfsAsset(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return "", fmt.Errorf("tools: %w", err)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/tar"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,19 +35,4 @@ func TestAuditEnvFlagWins(t *testing.T) {
 	env, err := buildEnv([]string{"A=flag", "A=last"}, p)
 	require.NoError(t, err)
 	require.Equal(t, []string{"A=last", "B=keep"}, env)
-}
-func TestAuditRootfsValidation(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "rootfs.tar")
-	require.Error(t, validateRootfs(p))
-	require.NoError(t, os.WriteFile(p, []byte("invalid"), 0o600))
-	require.Error(t, validateRootfs(p))
-	f, err := os.Create(p)
-	require.NoError(t, err)
-	tw := tar.NewWriter(f)
-	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "etc/issue", Mode: 0o644, Size: 2}))
-	_, err = tw.Write([]byte("ok"))
-	require.NoError(t, err)
-	require.NoError(t, tw.Close())
-	require.NoError(t, f.Close())
-	require.NoError(t, validateRootfs(p))
 }

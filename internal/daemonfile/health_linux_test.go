@@ -1,6 +1,6 @@
 //go:build linux
 
-package wslboot
+package daemonfile
 
 import (
 	"path/filepath"
@@ -14,7 +14,8 @@ import (
 	"github.com/AitorConS/jerboa/internal/vm/vmfake"
 )
 
-func TestHealthy(t *testing.T) {
+// A real daemon API server is healthy; a socket nobody serves is not.
+func TestHealthy_RealServer(t *testing.T) {
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
 	mgr := vmfake.Manager(t, "block")
 	netStore, err := network.NewStore(t.TempDir())
@@ -26,9 +27,8 @@ func TestHealthy(t *testing.T) {
 	go func() { _ = srv.Serve(ctx) }()
 
 	require.Eventually(t, func() bool {
-		return healthy(ctx, socketPath, "")
+		return Healthy(ctx, socketPath, "")
 	}, 2*time.Second, 20*time.Millisecond)
 
-	// A bogus endpoint is never healthy.
-	require.False(t, healthy(ctx, filepath.Join(t.TempDir(), "absent.sock"), ""))
+	require.False(t, Healthy(ctx, filepath.Join(t.TempDir(), "absent.sock"), ""))
 }

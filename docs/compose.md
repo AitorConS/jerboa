@@ -114,8 +114,7 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
   daemon creates the volumes and networks, runs the services and records each
   step in `~/.jerboa/compose-projects/` of the user running `jerboad`). The CLI
   keeps only a copy for the previous version (see
-  [Upgrading Existing Stacks](#upgrading-existing-stacks)), so any client (another shell, Jerboa Desktop, the CLI on the
-  Windows side of a WSL daemon) sees and takes down the same stacks. A stack is
+  [Upgrading Existing Stacks](#upgrading-existing-stacks)), so any client (another shell, Jerboa Desktop) sees and takes down the same stacks. A stack is
   identified by the canonical path of its compose file; `jerboa compose ls`
   lists them
 - a state file an earlier version kept on the client (`~/.jerboa/compose/<hash>.json`,

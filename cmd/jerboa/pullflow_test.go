@@ -124,8 +124,8 @@ func TestRunPullsAMissingImage(t *testing.T) {
 }
 
 // A run that publishes ports without --network sends them as they are, with
-// no network and no Network.Get: the daemon picks the network (on Linux and
-// WSL, its default one), so every client gets the same behavior.
+// no network and no Network.Get: the daemon picks the network (on Linux, its
+// default one), so every client gets the same behavior.
 func TestRunPortWithoutNetworkLeavesTheNetworkToTheDaemon(t *testing.T) {
 	d := fdNew(t).
 		on("Image.Get", fdOK(api.ImageManifestResult{Name: "acme/web", Tag: "v1", DiskDigest: pfDisk})).

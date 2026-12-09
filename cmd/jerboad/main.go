@@ -437,8 +437,8 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	} else {
 		vmSrv.SetVolumeStore(volStore)
 	}
-	// Compose projects are kept by the daemon, so every client (the CLI on
-	// either side of WSL, Jerboa Desktop) sees and takes down the same stacks.
+	// Compose projects are kept by the daemon, so every client (the CLI,
+	// Jerboa Desktop) sees and takes down the same stacks.
 	if composeStore, err := compose.OpenStore(composeStorePath(storePath)); err != nil {
 		slog.Warn("jerboad: compose store unavailable; compose commands are disabled", "err", err)
 	} else {

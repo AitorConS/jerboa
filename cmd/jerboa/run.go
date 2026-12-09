@@ -79,7 +79,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("run: %w", err)
 			}
 			// --port without --network is decided by the daemon, which knows
-			// its own platform: on Linux and WSL the VM joins the default
+			// its own platform: on Linux the VM joins the default
 			// network, which the daemon creates on first use.
 			// A VM needs at least one CPU. Rejecting an explicit non-positive value
 			// also disambiguates "flag omitted" (inherit the image's baked default)
@@ -277,7 +277,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&memory, "memory", "256M", "VM memory (e.g. 256M, 1G)")
 	cmd.Flags().IntVar(&cpus, "cpus", 1, "number of virtual CPUs")
-	cmd.Flags().StringArrayVarP(&ports, "port", "p", nil, "publish port(s): [bindaddr:]host:guest[/tcp|udp] (repeatable; on Linux and WSL, without --network the VM joins the \"default\" network)")
+	cmd.Flags().StringArrayVarP(&ports, "port", "p", nil, "publish port(s): [bindaddr:]host:guest[/tcp|udp] (repeatable; on Linux, without --network the VM joins the \"default\" network)")
 	cmd.Flags().StringArrayVarP(&envs, "env", "e", nil, "set environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringVar(&envFile, "env-file", "", "read environment variables from file (one KEY=VALUE per line)")
 	cmd.Flags().StringVar(&name, "name", "", "assign a name to the VM instance")
@@ -287,7 +287,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().BoolVar(&raw, "raw", false, "print the serial console unfiltered, terminal control sequences included")
 	cmd.Flags().BoolVarP(&detach, "detach", "d", true, "run VM in the background")
 	cmd.Flags().StringVar(&ipAddr, "ip", "", "static IP address (requires --network)")
-	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'), or \"none\" for no network; on Linux and WSL a VM that publishes ports without one joins the \"default\" network, created on first use")
+	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'), or \"none\" for no network; on Linux a VM that publishes ports without one joins the \"default\" network, created on first use")
 	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "explicitly emulate an x86 image on macOS (TCG, slower than ARM64/HVF)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
 	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")

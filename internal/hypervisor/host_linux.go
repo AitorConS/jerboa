@@ -2,7 +2,6 @@ package hypervisor
 
 import (
 	"os"
-	"strings"
 )
 
 // unsupported says why this host cannot run Spark, or "". Spark needs KVM,
@@ -14,23 +13,14 @@ func unsupported() string {
 		return "this user may not use KVM (/dev/kvm: permission denied): add it to the kvm group, then log in again"
 	}
 	if err != nil {
-		return noKVM(err, os.IsNotExist(err) && underWSL())
+		return noKVM(err)
 	}
 	_ = f.Close()
 	return ""
 }
 
-// noKVM says why KVM is out of reach. Inside WSL2 a missing /dev/kvm means
-// Windows does not pass virtualization through, which the user can change.
-func noKVM(err error, wsl bool) string {
-	if wsl {
-		return `KVM is not available: set nestedVirtualization=true under [wsl2] in %USERPROFILE%\.wslconfig, then run "wsl --shutdown"`
-	}
-	return "KVM is not available (/dev/kvm: " + err.Error() + ")"
-}
-
-// underWSL reports whether this kernel is a WSL2 one.
-func underWSL() bool {
-	version, err := os.ReadFile("/proc/sys/kernel/osrelease")
-	return err == nil && strings.Contains(strings.ToLower(string(version)), "microsoft")
+// noKVM says why KVM is out of reach. err comes from opening /dev/kvm and
+// names it.
+func noKVM(err error) string {
+	return "KVM is not available: " + err.Error()
 }

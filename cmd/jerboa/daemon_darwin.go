@@ -13,8 +13,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/config"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
-	"github.com/AitorConS/jerboa/internal/wslboot"
 )
 
 const nativeService = "dev.jerboa.daemon"
@@ -100,12 +100,12 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 
 	token := config.ResolveToken()
 	if token == "" {
-		token, err = wslboot.LoadOrCreateToken(daemonJSONPath())
+		token, err = daemonfile.LoadOrCreateToken(daemonJSONPath())
 		if err != nil {
 			return err
 		}
 	}
-	if wslboot.Healthy(cmd.Context(), endpoint, token) {
+	if daemonfile.Healthy(cmd.Context(), endpoint, token) {
 		return nil
 	}
 	bin := cfg.Daemon.JerboadPath
@@ -154,7 +154,7 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		return fmt.Errorf("start native daemon: %w: %s", err, out)
 	}
 	deadline := time.Now().Add(20 * time.Second)
-	for !wslboot.Healthy(cmd.Context(), endpoint, token) {
+	for !daemonfile.Healthy(cmd.Context(), endpoint, token) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("native daemon did not start; see %s", log)
 		}
@@ -164,7 +164,7 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if err := wslboot.SaveDaemonFile(daemonJSONPath(), token, endpoint); err != nil {
+	if err := daemonfile.Save(daemonJSONPath(), token, endpoint); err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "native ARM64 daemon running at %s\n", endpoint)

@@ -38,6 +38,16 @@ Which versions exist, and where:
   digest and provenance. Snapshots of Rust-kernel VMs are refused for now,
   so Linux has none until Spark supports them.
 
+- **The Linux installer sets up Spark.** `install.sh` needs `/dev/kvm` and
+  installs Spark, the Rust kernel and `burrow` in
+  `/usr/local/libexec/jerboa`, each checked against the SHA-256 the
+  installer pins, beside `jerboa` and `jerboad`. The `jerboad` service runs
+  as the `jerboa` user in the `kvm` group with `CAP_NET_BIND_SERVICE` only,
+  and the installer no longer adds QEMU, nftables or iptables. The
+  `HYPERVISOR`, `FIRECRACKER_VERSION`, `FIRECRACKER_SHA256` and `FC_ARCH`
+  variables are gone, and so is the `hypervisor` input of the
+  `setup-jerboa` action.
+
 ### Removed
 
 - **QEMU and Firecracker.** `jerboad --hypervisor`, `--qemu`, `--fc-bin`,
@@ -48,6 +58,10 @@ Which versions exist, and where:
   Without QEMU, macOS on Intel and x86 emulation on Apple Silicon
   (`jerboa run --emulate-x86`) are no longer supported: Spark runs on Apple
   Silicon only, and only images of the host's architecture.
+- **WSL2.** Windows runs `jerboad` natively only: the WSL2 distro,
+  `jerboa daemon install`, `reinstall` and `uninstall`, and the
+  `daemon.backend` key of `jerboa config` are gone. A configuration file
+  that still sets `daemon.backend` is read without it.
 
 ### Added
 
@@ -61,8 +75,7 @@ Which versions exist, and where:
   published ports, volumes, logs and `stop` as SIGTERM. Jerboa networks go
   through Spark's relay to the daemon's switch. `jerboa
   doctor` says when the Windows feature is missing and how to turn it on.
-  The WSL2 distro stays available with `jerboa config set daemon.backend
-  wsl`. See `docs/windows.md`.
+  See `docs/windows.md`.
 
 - **Images for the new Rust kernel, on Spark (preview).** `jerboa build
   --kernel jerboa` makes an image for Jerboa's new kernel with `burrow mkfs`;

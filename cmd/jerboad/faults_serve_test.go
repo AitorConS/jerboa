@@ -159,7 +159,7 @@ func TestFaults_ServeRejectsUnknownBackends(t *testing.T) {
 // anything listens.
 func TestFaults_ServeWithoutWhatSparkNeeds(t *testing.T) {
 	d := newDaemon(t)
-	sparkHostProblem = func() string { return "KVM is not available (/dev/kvm: no such file or directory)" }
+	sparkHostProblem = func() string { return "KVM is not available: open /dev/kvm: no such file or directory" }
 	err := d.fails()
 	require.ErrorContains(t, err, "Spark cannot run VMs on this host")
 	assert.Contains(t, err.Error(), "/dev/kvm")

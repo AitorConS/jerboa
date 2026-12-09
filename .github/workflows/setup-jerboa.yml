@@ -1,12 +1,10 @@
 name: setup-jerboa
 # Installs a published release with the setup-jerboa action, as a workflow
 # that publishes images would, and checks the CLI reaches the daemon.
+# Run by hand only until 0.1.0, the first release on Spark, is published:
+# the installer sets up Spark, which no earlier release runs on. Then it
+# goes back on pull requests that touch the action or the installer.
 'on':
-  pull_request:
-    paths:
-      - .github/actions/setup-jerboa/**
-      - .github/workflows/setup-jerboa.yml
-      - scripts/install.sh
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,14 +16,18 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
+    - name: Let the runner user open /dev/kvm
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
     - id: setup
       uses: ./.github/actions/setup-jerboa
       with:
-        version: 0.59.0
-        hypervisor: qemu
+        version: 0.1.0
     - name: The CLI reaches the daemon
       env:
         INSTALLED: ${{ steps.setup.outputs.version }}
       run: |
-        [ "${INSTALLED#v}" = 0.59.0 ] || { echo "installed ${INSTALLED}"; exit 1; }
+        [ "${INSTALLED#v}" = 0.1.0 ] || { echo "installed ${INSTALLED}"; exit 1; }
         jerboa images

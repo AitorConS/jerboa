@@ -207,7 +207,7 @@ func TestHandshake_SlotsAreSharedOutPerPeer(t *testing.T) {
 	require.Nil(t, h)
 }
 
-// Every Windows-side client reaches the WSL daemon as one peer, so any local
+// Every client on one host reaches a TCP daemon as one peer (its IP), so any local
 // process holding that peer's slots with idle connections used to lock the
 // CLI out. A client that completes the handshake now gets in: the oldest idle
 // connection gives up its slot.

@@ -13,9 +13,9 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 	"github.com/AitorConS/jerboa/internal/release"
 	"github.com/AitorConS/jerboa/internal/tools"
-	"github.com/AitorConS/jerboa/internal/wslboot"
 )
 
 // versionDaemonTimeout bounds asking the daemon which kernel it boots, and
@@ -105,8 +105,7 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 // installedKernel is the kernel version to show: the one the daemon reports
 // booting, else the version marker of a toolset on this machine, else
 // unknown. The daemon comes first because its toolset is not always the
-// client's: on Windows it lives inside the WSL2 distro, and Jerboa Desktop for
-// macOS bundles its own.
+// client's: Jerboa Desktop for macOS bundles its own.
 func installedKernel(fromDaemon string) string {
 	if fromDaemon != "" {
 		return fromDaemon
@@ -134,18 +133,13 @@ func localToolsDirs() []string {
 }
 
 // versionDaemonInfo asks an already running daemon about itself, within ctx.
-// On Windows the CLI's default endpoint is loopback, which does not reach the
-// distro, so it uses the address the last daemon start recorded instead of
-// resolving the distro's address, which would boot it.
+// It never starts one: a managed daemon that is not running is reported, not
+// booted.
 func versionDaemonInfo(ctx context.Context, endpoint string) (api.DaemonInfo, error) {
 	token := config.ResolveToken()
-	fileToken, fileEndpoint, ferr := wslboot.LoadDaemonFile(daemonJSONPath())
-	if ferr == nil {
-		if token == "" {
+	if token == "" {
+		if fileToken, _, err := daemonfile.Load(daemonJSONPath()); err == nil {
 			token = fileToken
-		}
-		if runtime.GOOS == "windows" && endpoint == config.DefaultEndpoint() && fileEndpoint != "" {
-			endpoint = fileEndpoint
 		}
 	}
 	type answer struct {

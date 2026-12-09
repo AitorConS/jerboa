@@ -28,7 +28,7 @@ var optionalKernelFiles = map[string]bool{"dump": true, "kernel-fc.img": true}
 
 // kernelLicensesName is the kernel's third-party license texts (lwIP, ACPICA,
 // Mbed TLS and the FreeBSD-derived code), kept next to the kernel files as in
-// the macOS distribution and the WSL root filesystem. The manifest cannot name
+// the macOS distribution. The manifest cannot name
 // it, so it comes from the release's signed inventory.
 const kernelLicensesName = "THIRD_PARTY_LICENSES"
 
@@ -165,7 +165,7 @@ func installKernelFiles(ctx context.Context, cl *release.Client, toolsDir string
 // unknown release. A bad signature or an unreachable inventory is an error, as
 // an unreachable kernel.img is: the previous toolset stays and the next fetch
 // retries. With nil, a THIRD_PARTY_LICENSES already in the tools dir (from an
-// earlier download, the macOS distribution or the WSL root filesystem) is kept:
+// earlier download or the macOS distribution) is kept:
 // the kernel's vendored code changes rarely, and an older text is closer to
 // right than none.
 func kernelLicenses(ctx context.Context, cl *release.Client, rel string) (*kernelFile, error) {

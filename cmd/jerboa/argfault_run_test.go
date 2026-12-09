@@ -79,7 +79,7 @@ func TestRunRejectsBadInputBeforeReachingTheDaemon(t *testing.T) {
 
 // Publishing a port without --network is a valid request on every client
 // platform: the daemon decides, for its own platform, how the port reaches
-// the VM (on Linux and WSL, through the default network). The CLI must send
+// the VM (on Linux, through the default network). The CLI must send
 // it rather than refuse it up front, as it once did on Linux and Windows.
 func TestRunPortWithoutNetwork(t *testing.T) {
 	e := afIsolate(t)

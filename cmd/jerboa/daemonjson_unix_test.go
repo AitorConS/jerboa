@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/AitorConS/jerboa/internal/wslboot"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 )
 
 // Without a home directory the daemon secret file must go to the per-user
@@ -26,7 +26,7 @@ func TestDaemonJSONPath_NoHomeUsesPrivateFallback(t *testing.T) {
 	path := daemonJSONPath()
 	require.Equal(t, filepath.Join(userDir, ".jerboa", "daemon.json"), path)
 
-	token, err := wslboot.LoadOrCreateToken(path)
+	token, err := daemonfile.LoadOrCreateToken(path)
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 	_, err = os.Lstat(filepath.Join(cwd, ".jerboa"))
@@ -39,7 +39,7 @@ func TestDaemonJSONPath_NoHomeUsesPrivateFallback(t *testing.T) {
 	require.NoError(t, os.RemoveAll(userDir))
 	elsewhere := t.TempDir()
 	require.NoError(t, os.Symlink(elsewhere, userDir))
-	require.Error(t, wslboot.SaveDaemonFile(path, "secret", "tcp://127.0.0.1:7890"))
+	require.Error(t, daemonfile.Save(path, "secret", "tcp://127.0.0.1:7890"))
 	entries, err := os.ReadDir(elsewhere)
 	require.NoError(t, err)
 	require.Empty(t, entries)

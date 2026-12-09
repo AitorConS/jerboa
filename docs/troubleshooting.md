@@ -10,7 +10,7 @@ nav_order: 8
 
 Every error on this page is real: either Jerboa prints it, or the Nanos guest
 prints it on the serial console. Errors are grouped by *when* they happen —
-during the build, at boot inside the guest, at run time, on Windows/WSL, or on macOS.
+during the build, at boot inside the guest, at run time, on Windows, or on macOS.
 If a concept below is unfamiliar (one-process model, packages, program path),
 read [Build Concepts]({% link build-concepts.md %}) first.
 
@@ -665,34 +665,23 @@ create it.
 
 ---
 
-## Windows / WSL Errors
+## Windows Errors
 
-### `daemon not installed` / daemon-backed commands fail
+See [Windows]({% link windows.md %}) for how Windows differs from Linux.
 
-On Windows the daemon runs inside a dedicated WSL2 distro named `jerboa`.
+### `the Windows Hypervisor Platform feature is not installed`
 
-**Fix**:
+`jerboa doctor` reports it, and the daemon cannot start a VM without it:
+Spark runs guests on the Windows Hypervisor Platform.
+
+**Fix**: as administrator, run
 
 ```powershell
-jerboa daemon install
-jerboa daemon start
-jerboa daemon status
+Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
 ```
 
-Daemon-backed commands auto-start the daemon when needed; purely local
-commands (`init`, `pkg list`, …) never touch it.
-
-### Connection refused / talks to the wrong daemon on port 7890
-
-The Windows client dials `tcp://127.0.0.1:7890` by default. If **another**
-process (for example a leftover `jerboad` installed manually in a different
-WSL distro) is listening on that port, the CLI reaches the wrong daemon and
-sees none of your images or VMs.
-
-**Fix**: find and stop the stray daemon inside other distros
-(`wsl -d <distro> -- pkill jerboad`), or point the client explicitly at the
-right endpoint with `-H`/`JERBOA_HOST`. `jerboa daemon status` shows the
-endpoint the managed distro actually uses.
+then restart Windows. The *Hyper-V* feature itself is not needed. In a cloud
+instance or a VM, nested virtualization must also be turned on.
 
 ---
 

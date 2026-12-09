@@ -135,7 +135,8 @@ func healthyEnv() doctorEnv {
 		credentials: func() (string, os.FileMode, bool, error) {
 			return "/home/ana/.jerboa/credentials.json", 0o600, true, nil
 		},
-		kvmPresent: func() bool { return true },
+		kvmPresent:  func() bool { return true },
+		hostProblem: func() string { return "" },
 	}
 }
 
@@ -213,13 +214,8 @@ func TestClientFindings_Virtualization(t *testing.T) {
 	env.goarch = "amd64"
 	assert.Equal(t, api.SeverityWarning, find(t, clientFindings(env), "virtualization").Severity)
 
-	// The WSL2 backend's own bring-up reports what is missing there.
+	// On Windows the Windows Hypervisor Platform is what VMs need.
 	env.goos = "windows"
-	assert.Equal(t, api.SeverityInfo, find(t, clientFindings(env), "virtualization").Severity)
-
-	// Natively, the Windows Hypervisor Platform is what VMs need.
-	env.windowsNative = true
-	env.hostProblem = func() string { return "" }
 	assert.Equal(t, api.SeverityOK, find(t, clientFindings(env), "virtualization").Severity)
 	env.hostProblem = func() string { return "the Windows Hypervisor Platform feature is not installed" }
 	f = find(t, clientFindings(env), "virtualization")
@@ -252,6 +248,7 @@ func TestDaemonFindings_Unreachable(t *testing.T) {
 		assert.Equal(t, api.SeverityError, got[0].Severity)
 		assert.Contains(t, got[0].Message, "not reachable")
 		assert.Contains(t, got[0].Hint, want, goos)
+		assert.NotContains(t, got[0].Hint, "wsl", goos)
 	}
 }
 

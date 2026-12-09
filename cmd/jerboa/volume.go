@@ -72,7 +72,7 @@ func newVolumeMigrateCmd(endpoint, storePath *string) *cobra.Command {
 					return err
 				}
 				for _, mount := range detail.Volumes {
-					if mount.DiskPath == hostPathForDaemon(v.DiskPath) {
+					if mount.DiskPath == v.DiskPath {
 						return fmt.Errorf("volume is referenced by VM %s; remove the VM before migrating", vm.ID)
 					}
 				}

@@ -86,7 +86,7 @@ func newComposeUpCmd(socketPath *string) *cobra.Command {
 			res, err := client.ComposeUp(cmd.Context(), api.ComposeUpParams{
 				Project: composeProject(composeFile),
 				Name:    canonical,
-				Dir:     hostPathForDaemon(filepath.Dir(canonical)),
+				Dir:     filepath.Dir(canonical),
 				File:    string(data),
 			})
 			if err != nil {

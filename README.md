@@ -28,9 +28,9 @@ Jerboa is split into two parts:
 - **`jerboad`** — the daemon that owns builds, images, VM lifecycle, networks,
   and compose state.
 
-The daemon runs natively on Linux and, as a development preview, macOS Apple
-Silicon. On Windows, the `jerboa` CLI runs on the host and talks to `jerboad`
-running inside a dedicated WSL2 distro managed by `jerboa daemon`.
+The daemon runs natively on Linux and, as previews, on macOS Apple Silicon and
+on Windows, where `jerboad.exe` runs as a process of the user and VMs run on
+Spark over the Windows Hypervisor Platform. See [Windows](docs/windows.md).
 See [macOS Apple Silicon](docs/macos.md) for the native build and compatibility matrix.
 See [Linux ARM64 packages](docs/packages-arm64.md) for local sysroot packaging,
 Docker imports, package provenance and Spark acceptance.
@@ -66,7 +66,7 @@ Docker imports, package provenance and Spark acceptance.
 
 ### Runtime constraints worth knowing up front
 
-- Stable releases target Linux and Windows/WSL2; native macOS ARM64 is a development preview.
+- Stable releases target Linux; native macOS ARM64 and native Windows are previews.
 - On Linux, `jerboad` runs unprivileged: it needs no root and no `CAP_NET_ADMIN`, only read and write access to `/dev/kvm` (membership of the `kvm` group).
 - By default guests reach public addresses only, not the host or private networks; `jerboad --spark-security` replaces that policy.
 - On Linux, published ports reach a VM through a managed network. `jerboa run -p 8080:80 app` without `--network` puts the VM on the `default` network, which the daemon creates the first time it is needed; VMs that publish no ports get no network.
@@ -136,8 +136,10 @@ installer package, which releases do not publish yet. See
 
 ### Linux
 
-One-shot installer (installs `jerboa`, `jerboad`, QEMU/Firecracker, and a
-systemd service):
+One-shot installer for Debian or Ubuntu on x86_64 with `/dev/kvm`. It installs
+`jerboa` and `jerboad` from the release's signed manifest, Spark, the Rust
+kernel and burrow in `/usr/local/libexec/jerboa`, and a systemd service that
+runs the daemon as the unprivileged `jerboa` user:
 
 ```bash
 curl -fsSL https://jerboa.dev/install.sh | sudo bash
@@ -149,17 +151,20 @@ and volumes, run the installer with `--uninstall` (`--keep-data` keeps them).
 
 ### Windows
 
-On Windows, `jerboa` ships with the **Jerboa Desktop app**, whose installer
-puts the CLI on your `PATH`. After installing the app, import the dedicated
-WSL2 distro that hosts the daemon:
+On Windows, `jerboa.exe` and `jerboad.exe` run natively and VMs run on Spark
+over the Windows Hypervisor Platform, which must be turned on once as
+administrator. Unpack the Windows distribution and run its installer as
+yourself; it copies the CLI, the daemon, Spark, burrow and the Rust kernel to
+`%LOCALAPPDATA%\Programs\Jerboa` and puts them on your `PATH`:
 
 ```powershell
-jerboa daemon install
+powershell -ExecutionPolicy Bypass -File .\jerboa\install.ps1
+jerboa doctor
 jerboa daemon start
-jerboa daemon status
 ```
 
-The desktop app can also manage this runtime for you from its GUI.
+The first command that needs the daemon also starts it. See
+[Windows](docs/windows.md) for the requirements and the differences from Linux.
 
 ## Building From Source
 
@@ -209,7 +214,6 @@ internal/registry/, internal/ociregistry/, internal/ociblob/   image registry cl
 internal/snapshot/, internal/volume/   snapshots and volumes
 internal/durable/   crash-safe state files
 internal/release/, internal/signing/   signed releases and updates
-internal/wsldistro/ and internal/wslboot/   Windows/WSL2 integration
 kernel/             Nanos-derived kernel tree and tooling
 distro/             Windows WSL2 distro rootfs build
 scripts/            installers, package build scripts and release tooling (scripts/release/)

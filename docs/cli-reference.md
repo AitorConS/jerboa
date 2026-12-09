@@ -44,7 +44,7 @@ Defaults:
   user's `~/.jerboa/config.toml` (see
   [Getting Started]({% link getting-started.md %}#linux))
 - macOS: `unix://~/.jerboa/jerboad.sock`
-- Windows: `tcp://127.0.0.1:7890` as the configured default, but the client resolves and dials the dedicated WSL2 distro IP when auto-booting the daemon
+- Windows: `unix://%USERPROFILE%\.jerboa\jerboad.sock`; the client starts the daemon on it when a daemon-backed command finds nothing there
 
 Authentication token resolution:
 
@@ -140,11 +140,9 @@ Notes:
 - Every VM on a managed network gets a guest IP: `--ip` pins it, otherwise the daemon's IPAM allocates the next free address from the network's subnet.
 - The daemon's userspace forwarder publishes TCP and UDP ports on every
   platform; see [Published ports on Linux](#published-ports-on-linux).
-- On Windows the published port lives inside the `jerboa` WSL2 distro. With
-  WSL2's default NAT networking it is reachable at the distro IP (the host from
-  `jerboa daemon status`), not at `localhost` on the Windows host — set
-  `networkingMode=mirrored` in `%USERPROFILE%\.wslconfig` for Docker-Desktop-style
-  `localhost` publishing. See [Getting Started]({% link getting-started.md %}).
+- On Windows the published port is served by Spark's user-mode network on the
+  Windows host, on `0.0.0.0` unless a bind address is given, so it is
+  reachable at `localhost`. See [Windows]({% link windows.md %}).
 
 ### `jerboa ps`
 
@@ -853,7 +851,7 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 Read-only readout of the installed CLI, the running daemon and the kernel it boots, alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
 
-The kernel line is the version the daemon reports, since its toolset is not always the client's: on Windows it lives inside the WSL2 distro, and Jerboa Desktop for macOS bundles its own. When no daemon answers (it is never started for this, and is given 2 seconds), or the daemon predates reporting it, the version marker of a local toolset is shown instead (`~/.jerboa/tools`, or on macOS the `tools` directory beside the `jerboa` executable); `(unknown)` means neither is known. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
+The kernel line is the version the daemon reports, since its toolset is not always the client's: Jerboa Desktop for macOS bundles its own. When no daemon answers (it is never started for this, and is given 2 seconds), or the daemon predates reporting it, the version marker of a local toolset is shown instead (`~/.jerboa/tools`, or on macOS the `tools` directory beside the `jerboa` executable); `(unknown)` means neither is known. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
 Add `--channel beta` to query the beta channel instead of stable.
 
@@ -876,7 +874,7 @@ key. Keys of the `[daemon]` table may be given without `daemon.`
 |---|---|
 | `daemon.endpoint` | The daemon the CLI dials: `unix:///path/to.sock`, a bare socket path, or `tcp://host:port`. `JERBOA_HOST` and `--host` override it |
 | `daemon.token` | The token the CLI authenticates with, and gives a daemon it starts. `JERBOA_AUTH_TOKEN` overrides it. Secret |
-| `daemon.jerboad_path` | macOS: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
+| `daemon.jerboad_path` | macOS and Windows: absolute path of the `jerboad` that `jerboa daemon start` runs (default: the one beside `jerboa`) |
 | `daemon.metrics_addr` | `host:port` for Prometheus metrics, e.g. `127.0.0.1:9090`. An empty host (`:9090`) listens on every interface, where other hosts can try the token |
 | `daemon.ui_addr` | `host:port` for the dashboard, e.g. `127.0.0.1:8080` |
 | `daemon.trace_addr` | OTLP gRPC `host:port` to export traces to, e.g. `localhost:4317` |
@@ -893,51 +891,28 @@ openssl rand -hex 32 | jerboa config set daemon.token -
 ```
 
 The `[daemon]` settings other than `endpoint` reach a daemon that jerboa
-starts (macOS, and Windows inside the WSL2 distro) the next time it starts it:
+starts (macOS and Windows) the next time it starts it:
 `jerboa daemon restart`. The `--metrics-addr`, `--ui-addr`, `--trace-addr` and
 `--log-format` flags of `jerboa daemon start` write the same keys. A Linux
-daemon run by systemd takes its own flags instead. `[daemon] distro` is not
-read by this version: the daemon always runs in the `jerboa` WSL2 distro.
+daemon run by systemd takes its own flags instead. Keys earlier versions
+wrote and this one no longer reads (`[daemon] backend`, `[daemon] distro`) are
+ignored.
 
 ---
 
 ## Daemon Commands
 
-`jerboa daemon` exists on Windows and on macOS. On Windows it manages the
-dedicated WSL2 distro that hosts the daemon, with every command below. On
-macOS it manages the native daemon and has `start`, `stop`, `restart`,
-`status` and `logs` only: the Desktop app installs and removes it (see
-[Using Jerboa on macOS]({% link macos-guide.md %}#the-daemon)). On Linux the
+`jerboa daemon` manages the native daemon on macOS and on Windows, with
+`start`, `stop`, `restart`, `status` and `logs`. On macOS the Desktop app
+installs and removes it (see
+[Using Jerboa on macOS]({% link macos-guide.md %}#the-daemon)); on Windows it
+is a process of your user, detached from the terminal, and the first
+daemon-backed command starts it when nothing answers (see
+[Windows]({% link windows.md %}#use)). On Linux the
 daemon is a systemd service, managed with `systemctl` and read with
 `journalctl -u jerboad`: `daemon status` still reports whether it answers,
 and the other subcommands say they are not available there.
 
-### `jerboa daemon install`
-
-Import the dedicated WSL2 distro. Before replacing an existing installation,
-the CLI downloads and validates the replacement and exports a recovery backup.
-The backup path is printed and retained if replacement fails. Local `--rootfs`
-archives are also validated before any unregister operation.
-
-Flags:
-
-- `--rootfs <tarball>`
-- `--force`
-
-### `jerboa daemon reinstall`
-
-Reimport the distro rootfs (fresh or newer). Unlike `install --force`, which
-destroys everything, `--keep-data` preserves your images, VMs, networks and volumes
-across the swap (exported before, restored after). The daemon is stopped and
-restarted around the reimport; the kernel toolchain cache is not preserved (it
-re-downloads on demand).
-
-Flags:
-
-- `--rootfs <tarball>` — use a local rootfs instead of downloading the release
-- `--keep-data` — preserve images, VMs, networks and volumes across the reimport
-
-### `jerboa daemon uninstall`
 ### `jerboa daemon start`
 ### `jerboa daemon restart`
 ### `jerboa daemon stop`
@@ -964,7 +939,7 @@ version.
 
 - `-f, --follow`
 
-The daemon runs as `root` inside the dedicated distro. The client persists rendezvous state in `~/.jerboa/daemon.json`.
+The daemon runs as your user. The client persists rendezvous state (the daemon's endpoint and the token it gave it) in `~/.jerboa/daemon.json`.
 
 ---
 

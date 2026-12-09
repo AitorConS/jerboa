@@ -52,7 +52,7 @@ func TestResolveMkfs_UsesExistingToolsDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		_, err := ResolveMkfs(context.Background(), toolsDir, "")
 		if err != nil {
-			t.Skipf("WSL not available on this host: %v", err)
+			t.Skipf("the kernel toolset does not resolve on this Windows: %v", err)
 		}
 		return
 	}

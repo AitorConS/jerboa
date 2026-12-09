@@ -1,15 +1,20 @@
 package hypervisor
 
 import (
-	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestNoKVMNamesTheWSLSettingOnlyUnderWSL(t *testing.T) {
-	err := errors.New("no such file or directory")
-	require.Contains(t, noKVM(err, true), "nestedVirtualization=true")
-	require.Contains(t, noKVM(err, true), "wsl --shutdown")
-	require.Equal(t, "KVM is not available (/dev/kvm: no such file or directory)", noKVM(err, false))
+// A missing /dev/kvm is reported with the error that says so, and nothing
+// about how some other system would enable it.
+func TestNoKVMSaysWhy(t *testing.T) {
+	_, err := os.OpenFile(filepath.Join(t.TempDir(), "kvm"), os.O_RDWR, 0)
+	require.Error(t, err)
+	got := noKVM(err)
+	require.Equal(t, "KVM is not available: "+err.Error(), got)
+	require.Contains(t, got, "no such file or directory")
+	require.NotContains(t, got, "wsl")
 }

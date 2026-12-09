@@ -1,45 +1,33 @@
 #!/usr/bin/env bash
 # Installs Jerboa on Linux x86_64 or macOS 26+ Apple Silicon.
-# macOS installs the signed/notarized native bundle (with Spark, the macOS VMM)
-# and launchd daemon.
-# On Linux: the daemon binary, firecracker,
-# qemu, and the runtime dependencies, plus a systemd service to run it.
+# macOS installs the signed/notarized native bundle (with Spark) and its
+# launchd daemon.
+# Linux installs jerboa and jerboad from the signed release manifest, and
+# Spark, the Rust kernel and burrow pinned by their SHA-256 below, with a
+# systemd service that runs the daemon.
 #
-# This is the Linux counterpart to `jerboa daemon install` on Windows, which
-# imports a preconfigured WSL2 distro (see distro/Dockerfile). On Linux there is
-# no distro: jerboad runs directly on the host, so this script provisions the
-# same pieces the distro image bakes in.
+# The daemon runs as a dedicated, unprivileged `jerboa` user: KVM access
+# comes from the `kvm` group, guest networks run on a switch in user space,
+# and the only capability the unit grants is CAP_NET_BIND_SERVICE, so that
+# a port below 1024 can be published. The daemon listens on loopback TCP
+# with a generated token (the Unix socket default is skipped because
+# jerboad does not group-share it across users), and that endpoint + token
+# are written to the invoking user's config so the `jerboa` CLI connects
+# out of the box.
 #
-# It mirrors the distro's privilege model with a dedicated, unprivileged `jerboa`
-# user instead of root: KVM access comes from the `kvm` group and the networking
-# privileges firecracker needs (tap devices, ip/iptables, ip_forward) come from
-# CAP_NET_ADMIN/CAP_NET_RAW granted to the service unit. The daemon listens on
-# loopback TCP with a generated token (the Unix socket default is skipped because
-# jerboad does not group-share it across users), and that endpoint + token are
-# written to the invoking user's config so the `jerboa` CLI connects out of the box.
-#
-# Usage: sudo bash install.sh [--version latest|0.51.2|v0.51.2]
-# Piped: curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --version 0.51.2
+# Usage: sudo bash install.sh [--version latest|0.1.0|v0.1.0]
+# Piped: curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --version 0.1.0
 #
 # Uninstall: sudo bash install.sh --uninstall [--keep-data]
 # removes everything this script installed, and all images, VMs, volumes,
 # credentials and settings unless --keep-data is given.
 #
 # Environment overrides:
-#   FIRECRACKER_VERSION   firecracker release tag       (default v1.17.0)
-#   FIRECRACKER_SHA256    sha256 of the firecracker archive; required when
-#                         FIRECRACKER_VERSION or FC_ARCH is not a default pin
-#   FC_ARCH               firecracker arch              (default x86_64)
 #   JERBOA_PORT           daemon loopback TCP port      (default 7890)
-#   HYPERVISOR            Linux: auto, qemu or firecracker (default auto: firecracker
-#                         where KVM is present, qemu otherwise)
 #   RELEASE_BASE          release origin (default https://releases.jerboa.dev)
 set -euo pipefail
 
-FIRECRACKER_VERSION="${FIRECRACKER_VERSION:-v1.17.0}"
-FC_ARCH="${FC_ARCH:-x86_64}"
 JERBOA_PORT="${JERBOA_PORT:-7890}"
-HYPERVISOR="${HYPERVISOR:-auto}"
 RELEASE_BASE="${RELEASE_BASE:-https://releases.jerboa.dev}"
 RELEASE_BASE="${RELEASE_BASE%/}"
 VERSION=latest
@@ -51,6 +39,18 @@ PUBLIC_KEY="RWQUeMEQrLXFcshAMUevjf6nlhsSB1PuZYt5dFhb0za9aypwSAUMorsH"
 MIN_GENERATED=""
 
 PREFIX=/usr/local/bin
+# Spark, the Rust kernel and burrow, where the systemd unit points jerboad.
+LIBEXEC=/usr/local/libexec/jerboa
+# The Linux x86_64 assets of spark.lock and kernel/rust-kernel.lock, the
+# versions this Jerboa is built and tested with: each download is refused
+# unless its SHA-256 is the one pinned here. scripts/release/test_workflows.py
+# keeps these lines equal to the lock files.
+SPARK_URL=https://github.com/JerboaVM/Spark/releases/download/v0.1.0/spark-x86_64-unknown-linux-musl.tar.gz
+SPARK_SHA256=988b6d62fef1ce47ba1b2bea43cb2f7f090aa3d974b57a8892f81b68a0e1c104
+KERNEL_URL=https://github.com/AitorConS/jerboa-kernel/releases/download/v0.1.0/jerboa-kernel-0.1.0-x86_64.boot
+KERNEL_SHA256=e0c352eb6bfc4ca71b0ff5b419af912caad25b9f7c02f3b93aa078ea98c31aa0
+BURROW_URL=https://github.com/AitorConS/jerboa-kernel/releases/download/v0.1.0/burrow-0.1.0-linux-x86_64
+BURROW_SHA256=229b135689f1c16180a71e86a7624529d35e571527e27796c81831654441c72e
 # jerboa's license and notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published beside each release since 2026-12 and
 # checked against its signed inventory.
@@ -109,17 +109,15 @@ usage() {
 Usage: sudo bash install.sh [--version VERSION]
        sudo bash install.sh --uninstall [--keep-data]
 
-  --version VERSION  Install latest (default), 0.51.2 or v0.51.2.
+  --version VERSION  Install latest (default), 0.1.0 or v0.1.0.
   --uninstall        Remove Jerboa: the daemon and its service, the binaries
                      and all images, VMs, volumes, credentials and settings.
   --keep-data        With --uninstall, keep the data and settings.
   -h, --help         Show this help without changing the system.
 
-Requires Debian/Ubuntu with systemd on x86_64 Linux, or macOS 26+ Apple Silicon.
-On macOS run without sudo; Homebrew supplies jq and minisign if missing.
-The signed native package uses Spark, the macOS VMM; sudo is requested for package installation.
-On Linux, without KVM the installer sets up QEMU (software emulation, slower);
-HYPERVISOR=firecracker or HYPERVISOR=qemu forces one.
+Requires Debian/Ubuntu with systemd and KVM (/dev/kvm) on x86_64 Linux, or
+macOS 26+ Apple Silicon. On macOS run without sudo; Homebrew supplies jq and
+minisign if missing, and sudo is requested for package installation.
 HELP
 }
 
@@ -142,7 +140,6 @@ if [ "${VERSION}" != latest ]; then
 	[[ "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "invalid version: ${VERSION}"
 fi
 [[ "${RELEASE_BASE}" =~ ^https://[^[:space:]]+$ ]] || die "RELEASE_BASE must be an HTTPS origin"
-case "${HYPERVISOR}" in auto|qemu|firecracker|spark) ;; *) die "HYPERVISOR must be auto, qemu, firecracker (Linux) or spark (macOS)" ;; esac
 [[ "${JERBOA_PORT}" =~ ^[0-9]{1,5}$ ]] || die "JERBOA_PORT must be between 1 and 65535"
 JERBOA_PORT=$((10#${JERBOA_PORT}))
 [ "${JERBOA_PORT}" -ge 1 ] && [ "${JERBOA_PORT}" -le 65535 ] || die "JERBOA_PORT must be between 1 and 65535"
@@ -151,8 +148,6 @@ install_macos() {
 	[ "$(uname -m)" = arm64 ] || die "macOS requires Apple Silicon; run from a native ARM64 terminal (not Rosetta)"
 	macos_version="$(sw_vers -productVersion)"
 	[ "${macos_version%%.*}" -ge 26 ] || die "Spark requires macOS 26 or newer"
-	[ "${HYPERVISOR}" != qemu ] || die "the macOS package installer supports HYPERVISOR=spark"
-	HYPERVISOR=spark
 	[ "$(id -u)" -ne 0 ] || die "run the macOS installer without sudo; it requests elevation when installing the package"
 	for dependency in jq minisign; do
 		if ! command -v "${dependency}" >/dev/null 2>&1; then
@@ -240,10 +235,7 @@ uninstall_macos() {
 		log "removing /usr/local/libexec/jerboa"
 		sudo rm -rf /usr/local/libexec/jerboa
 	fi
-	# dev.jerboa.firecracker is the package's name before the rename to Spark.
-	for package in dev.jerboa.spark dev.jerboa.firecracker; do
-		sudo pkgutil --forget "${package}" >/dev/null 2>&1 || true
-	done
+	sudo pkgutil --forget dev.jerboa.spark >/dev/null 2>&1 || true
 	[ "${KEEP_DATA}" -eq 1 ] || remove_user_data "${HOME:-}"
 	log "done. Jerboa is uninstalled"
 }
@@ -257,22 +249,9 @@ uninstall_linux() {
 		rm -f "${UNIT}"
 		systemctl daemon-reload || true
 	fi
-	# The daemon leaves its nftables guard loaded when it stops (it reinstalls
-	# it on start); with the daemon gone nothing would maintain or remove it.
-	# While a jerboad is still running (a stop that failed, or one started by
-	# hand) its VMs still depend on the guard, so it stays.
-	if command -v nft >/dev/null 2>&1; then
-		if pgrep -x jerboad >/dev/null 2>&1; then
-			log "jerboad is still running: leaving its jerboa_guard nftables tables in place"
-			echo "    Stop it, then remove them: sudo nft delete table inet jerboa_guard; sudo nft delete table bridge jerboa_guard"
-		else
-			log "removing the jerboa_guard nftables tables"
-			nft delete table inet jerboa_guard 2>/dev/null || true
-			nft delete table bridge jerboa_guard 2>/dev/null || true
-		fi
-	fi
 	log "removing binaries from ${PREFIX}"
-	rm -f "${PREFIX}/jerboa" "${PREFIX}/jerboad" "${PREFIX}/firecracker"
+	rm -f "${PREFIX}/jerboa" "${PREFIX}/jerboad"
+	rm -rf "${LIBEXEC}"
 	rm -rf "${DOC_DIR}"
 	rm -f /etc/modules-load.d/jerboa-kvm.conf
 	if [ "${KEEP_DATA}" -eq 1 ]; then
@@ -290,7 +269,7 @@ uninstall_linux() {
 		remove_user_data "$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)"
 	fi
 	log "done. Jerboa is uninstalled"
-	echo "    The packages the installer added with apt (qemu, iptables, minisign…) are"
+	echo "    The packages the installer added with apt (curl, jq, minisign…) are"
 	echo "    shared with the rest of the system and were left in place."
 }
 
@@ -306,28 +285,14 @@ if [ "${UNINSTALL}" -eq 1 ]; then
 	exit 0
 fi
 
-[ "${FC_ARCH}" = x86_64 ] || die "only FC_ARCH=x86_64 is supported by the Linux daemon"
-[[ "${FIRECRACKER_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid FIRECRACKER_VERSION"
-
 [ "$(uname -s)" = Linux ] || die "this installer requires Linux"
 [ "$(uname -m)" = x86_64 ] || die "the published Linux daemon currently supports x86_64 only"
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo bash install.sh"
 command -v apt-get >/dev/null 2>&1 || die "this installer targets Debian/Ubuntu (apt-get not found)"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required (systemctl not found)"
 [ -d /run/systemd/system ] || die "systemd must be running as the system manager"
-[ "${HYPERVISOR}" != spark ] || die "HYPERVISOR=spark is macOS only; on Linux use auto, qemu or firecracker"
-# Firecracker wherever the machine can run it; QEMU is the fallback.
-if [ "${HYPERVISOR}" = auto ]; then
-	if [ -e /dev/kvm ]; then
-		HYPERVISOR=firecracker
-	else
-		HYPERVISOR=qemu
-		log "/dev/kvm not present: installing with QEMU (software emulation, slower). Enable virtualization and reinstall to use Firecracker."
-	fi
-fi
-if [ "${HYPERVISOR}" = firecracker ] && [ ! -e /dev/kvm ]; then
-	die "/dev/kvm not present: enable virtualization or use HYPERVISOR=qemu"
-fi
+# Spark runs guests on KVM and nothing else: without it there is nothing to install.
+[ -e /dev/kvm ] || die "/dev/kvm not present: enable virtualization (or nested virtualization in a VM) and run the installer again"
 
 if [ -f "${ENV_FILE}" ]; then
 	# Preserve credentials on upgrades; never execute an environment file as shell.
@@ -338,16 +303,12 @@ else
 fi
 
 log "installing runtime dependencies"
-# Same set the distro image installs (distro/Dockerfile), minus the build-time
-# tooling: qemu, networking for firecracker's tap device, nftables for the
-# guest network guard (VMs on networks do not start without it), e2fsprogs
-# for the image toolchain, and certs/curl for jerboad's runtime downloads.
+# What the installer itself uses (curl, jq, minisign, kmod for the KVM
+# module) and certificates for jerboad's downloads. Spark, the kernel and
+# burrow are static and need nothing else.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-	qemu-system-x86 qemu-utils \
-	iproute2 iptables nftables \
-	e2fsprogs \
 	kmod \
 	ca-certificates curl jq minisign
 
@@ -423,23 +384,20 @@ for component in cli daemon; do
 		|| die "${binary} checksum verification failed"
 done
 
-if [ "${HYPERVISOR}" = firecracker ]; then
-	log "downloading firecracker ${FIRECRACKER_VERSION}"
-	fetch "https://github.com/firecracker-microvm/firecracker/releases/download/${FIRECRACKER_VERSION}/firecracker-${FIRECRACKER_VERSION}-${FC_ARCH}.tgz" "${tmp}/fc.tgz"
-	fc_digest="${FIRECRACKER_SHA256:-}"
-	if [ -z "${fc_digest}" ]; then
-		case "${FIRECRACKER_VERSION}-${FC_ARCH}" in
-			v1.17.0-x86_64) fc_digest=06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558 ;;
-			v1.17.0-aarch64) fc_digest=e351ebe4f7a16b5873bbd51005d2e6767103cff4d5ebc829df2d3f95a93e2256 ;;
-			*) die "set FIRECRACKER_SHA256 to the checksum of firecracker ${FIRECRACKER_VERSION} ${FC_ARCH}" ;;
-		esac
-	fi
-	[[ "${fc_digest}" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid FIRECRACKER_SHA256"
-	printf '%s  %s\n' "${fc_digest}" "${tmp}/fc.tgz" | sha256sum -c - \
-		|| die "firecracker checksum verification failed"
-	tar -xzf "${tmp}/fc.tgz" -C "${tmp}"
-	[ -f "${tmp}/release-${FIRECRACKER_VERSION}-${FC_ARCH}/firecracker-${FIRECRACKER_VERSION}-${FC_ARCH}" ] || die "firecracker archive does not contain the expected binary"
-fi
+# fetch_pinned downloads url to out and refuses any bytes whose SHA-256 is
+# not the pinned one.
+fetch_pinned() {
+	local name="$1" url="$2" digest="$3" out="$4"
+	log "downloading ${name}"
+	fetch "${url}" "${out}"
+	printf '%s  %s\n' "${digest}" "${out}" | sha256sum -c - >/dev/null \
+		|| die "${name} checksum verification failed"
+}
+fetch_pinned spark "${SPARK_URL}" "${SPARK_SHA256}" "${tmp}/spark.tar.gz"
+tar -xzf "${tmp}/spark.tar.gz" -C "${tmp}" ./spark
+[ -f "${tmp}/spark" ] || die "the Spark archive does not contain the spark executable"
+fetch_pinned "the jerboa kernel" "${KERNEL_URL}" "${KERNEL_SHA256}" "${tmp}/jkernel"
+fetch_pinned burrow "${BURROW_URL}" "${BURROW_SHA256}" "${tmp}/burrow"
 
 # The license texts are listed in the release's inventory, which the release
 # signs with the same key as its manifest and a trusted comment naming the
@@ -476,11 +434,12 @@ for binary in jerboa jerboad; do
 	install -m 0755 "${tmp}/${binary}" "${stage}"
 	mv -f "${stage}" "${PREFIX}/${binary}"
 done
-if [ "${HYPERVISOR}" = firecracker ]; then
-	stage="$(mktemp "${PREFIX}/.firecracker.XXXXXX")"
-	install -m 0755 "${tmp}/release-${FIRECRACKER_VERSION}-${FC_ARCH}/firecracker-${FIRECRACKER_VERSION}-${FC_ARCH}" "${stage}"
-	mv -f "${stage}" "${PREFIX}/firecracker"
-fi
+install -d "${LIBEXEC}"
+for file in spark:0755 jkernel:0644 burrow:0755; do
+	stage="$(mktemp "${LIBEXEC}/.${file%%:*}.XXXXXX")"
+	install -m "${file##*:}" "${tmp}/${file%%:*}" "${stage}"
+	mv -f "${stage}" "${LIBEXEC}/${file%%:*}"
+done
 if [ "${#licenses[@]}" -gt 0 ]; then
 	log "installing license texts in ${DOC_DIR}"
 	install -d "${DOC_DIR}"
@@ -490,13 +449,10 @@ if [ "${#licenses[@]}" -gt 0 ]; then
 fi
 
 log "ensuring KVM module is loaded at boot"
-# Microsoft's WSL2 kernel ships KVM as a module; a stock host usually auto-loads
-# it, but persist it so a fresh boot always has /dev/kvm for firecracker.
-modprobe kvm 2>/dev/null || true
+# A stock host usually loads it by itself; persist it so a fresh boot always
+# has /dev/kvm for Spark.
 install -d /etc/modules-load.d
-if [ -e /dev/kvm ]; then
-	echo kvm > /etc/modules-load.d/jerboa-kvm.conf
-fi
+echo kvm > /etc/modules-load.d/jerboa-kvm.conf
 
 log "creating ${JERBOA_USER} system user"
 getent group "${JERBOA_USER}" >/dev/null 2>&1 || groupadd --system "${JERBOA_USER}"
@@ -504,13 +460,9 @@ if ! id "${JERBOA_USER}" >/dev/null 2>&1; then
 	useradd --system --gid "${JERBOA_USER}" --create-home --home-dir "${JERBOA_HOME}" \
 		--shell /usr/sbin/nologin "${JERBOA_USER}"
 fi
-# KVM access for firecracker/qemu without root.
-kvm_unit=""
-if [ -e /dev/kvm ]; then
-	getent group kvm >/dev/null 2>&1 || groupadd --system kvm
-	usermod -aG kvm "${JERBOA_USER}"
-	kvm_unit="SupplementaryGroups=kvm"
-fi
+# KVM access for Spark without root.
+getent group kvm >/dev/null 2>&1 || groupadd --system kvm
+usermod -aG kvm "${JERBOA_USER}"
 install -d -o "${JERBOA_USER}" -g "${JERBOA_USER}" -m 0750 "${JERBOA_HOME}"
 
 log "preparing daemon auth token"
@@ -538,13 +490,13 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=${JERBOA_USER}
-${kvm_unit}
+SupplementaryGroups=kvm
 Environment=HOME=${JERBOA_HOME}
 WorkingDirectory=${JERBOA_HOME}
-# Networking: TAP/routing, raw sockets, and the service-discovery DNS port.
-# jerboad drops these before it starts QEMU or Firecracker.
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+# Guest networks run on a switch in user space: the only privilege left is
+# publishing a port below 1024. jerboad drops it before it starts Spark.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # The daemon and its VMMs never gain privileges, keep /tmp to themselves and
 # cannot modify the OS.
 NoNewPrivileges=yes
@@ -553,7 +505,7 @@ ProtectSystem=full
 RestrictSUIDSGID=yes
 LockPersonality=yes
 EnvironmentFile=${ENV_FILE}
-ExecStart=${PREFIX}/jerboad --host ${endpoint}
+ExecStart=${PREFIX}/jerboad --host ${endpoint} --spark-bin ${LIBEXEC}/spark --jerboa-kernel ${LIBEXEC}/jkernel --burrow ${LIBEXEC}/burrow
 Restart=on-failure
 RestartSec=2
 
@@ -602,11 +554,7 @@ EOF
 fi
 
 echo
-log "done. Jerboa ${VERSION}: jerboad is running at ${endpoint} (hypervisor=${HYPERVISOR})"
+log "done. Jerboa ${VERSION}: jerboad is running at ${endpoint} on Spark"
 echo "    status:  systemctl status jerboad"
 echo "    logs:    journalctl -u jerboad -f"
 echo "    verify:  jerboa status"
-if [ "${target_user}" != "root" ] && getent group kvm >/dev/null 2>&1; then
-	echo "    note:    if 'jerboa' commands hit KVM permission errors, ensure your"
-	echo "             user is in the kvm group (or just rely on the jerboad service)."
-fi
