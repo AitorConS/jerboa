@@ -20,7 +20,9 @@ which Jerboa no longer runs; VMs of the Rust kernel are refused with
 available until Spark snapshots them. The rest of this page describes the
 feature as it worked for the C kernel.
 
-Each refusal names its reason, the first that applies:
+Each refusal names its reason, the first that applies: a VM without a named
+network, a VM with Jerboa volumes and x86 emulation are refused as the
+requirements below say, and then:
 
 - `a VM of the C kernel, which Jerboa no longer runs`: a VM created before
   the C kernel was removed. It does not start either; rebuild its image and

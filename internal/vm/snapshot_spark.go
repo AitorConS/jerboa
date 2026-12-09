@@ -54,7 +54,8 @@ func snapshotPlatformEligible(c Config, gic string) error {
 // rustKernelSnapshots is whether a snapshot of a VM of the Rust kernel is
 // offered. Spark's snapshot of a v1 guest, with its control channel, has not
 // been qualified against the Rust kernel, so every snapshot is refused for
-// now; the tests of the snapshot lifecycle turn it on.
+// now; the tests of the snapshot lifecycle turn it on, so they do not run in
+// parallel.
 var rustKernelSnapshots = false
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
