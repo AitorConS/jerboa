@@ -12,7 +12,7 @@ func TestRecoverInterruptedRelease(t *testing.T) {
 	root := t.TempDir()
 	s, err := NewStore(root)
 	require.NoError(t, err)
-	_, err = s.Create("bench", "10.100.0.0/24", "bridge")
+	_, err = s.Create("bench", "10.100.0.0/24")
 	require.NoError(t, err)
 	for _, ip := range []string{"10.100.0.2", "10.100.0.3", "10.100.0.4"} {
 		require.NoError(t, s.ReserveIP("bench", ip))

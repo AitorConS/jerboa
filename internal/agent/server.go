@@ -354,7 +354,7 @@ func (s *Server) handleNetworkCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.withClient(w, r, func(ctx context.Context, c *api.Client) (any, error) {
-		return c.NetworkCreate(ctx, p.Name, p.Subnet, p.Driver)
+		return c.NetworkCreate(ctx, p.Name, p.Subnet)
 	})
 }
 

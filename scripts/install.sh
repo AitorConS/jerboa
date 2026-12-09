@@ -504,6 +504,9 @@ PrivateTmp=yes
 ProtectSystem=full
 RestrictSUIDSGID=yes
 LockPersonality=yes
+# --cpu-shares and --memory-max put each VM's Spark in a cgroup below the
+# service's own: the daemon may manage that subtree with these controllers.
+Delegate=cpu memory
 EnvironmentFile=${ENV_FILE}
 ExecStart=${PREFIX}/jerboad --host ${endpoint} --spark-bin ${LIBEXEC}/spark --jerboa-kernel ${LIBEXEC}/jkernel --burrow ${LIBEXEC}/burrow
 Restart=on-failure

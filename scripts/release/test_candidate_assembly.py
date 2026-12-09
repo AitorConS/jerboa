@@ -36,7 +36,7 @@ class CandidateAssemblyTests(unittest.TestCase):
         self.addCleanup(os.chdir, old)
         self.spec = {'version': 'v1.0.0', 'engine_sha': 'a' * 40,
                      'desktop_sha': 'b' * 40, 'runtime_sha': 'c' * 40,
-                     'run_id': '123', 'repository': 'AitorConS/jerboa',
+                     'run_id': '123', 'repository': 'JerboaVM/jerboa',
                      'toolchains': {'go': '1.27.4'}, 'min_stable_generated': FLOOR}
         c.write_json('release-lock.json', self.spec)
         Path('scripts').mkdir()

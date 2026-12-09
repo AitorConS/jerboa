@@ -22,7 +22,7 @@ Include:
 - any known workaround
 
 Report it privately through GitHub's private vulnerability reporting for this
-repository: <https://github.com/AitorConS/jerboa/security/advisories/new>.
+repository: <https://github.com/JerboaVM/jerboa/security/advisories/new>.
 
 ## Verifying a Download
 

@@ -10,11 +10,8 @@ import (
 	"strings"
 )
 
-// networkNameRe matches valid Linux network interface names: 1–15 characters
-// from a conservative set. IFNAMSIZ caps interface names at 15 bytes.
+// logicalNetworkNameRe matches the name of the network a VM joins.
 var logicalNetworkNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
-
-var networkNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,15}$`)
 
 // memoryRe matches QEMU memory strings: a positive integer with an optional
 // binary unit suffix (e.g. "512", "256M", "1G", "2GiB").
@@ -73,9 +70,6 @@ func validateVMConfig(cfg Config) error {
 
 	if cfg.NetworkName != "" && !logicalNetworkNameRe.MatchString(cfg.NetworkName) {
 		return fmt.Errorf("validate config: NetworkName %q is invalid (1-128 chars, [a-zA-Z0-9_.:-])", cfg.NetworkName)
-	}
-	if cfg.BridgeName != "" && !networkNameRe.MatchString(cfg.BridgeName) {
-		return fmt.Errorf("validate config: BridgeName %q is invalid (1-15 chars, [a-zA-Z0-9_.:-])", cfg.BridgeName)
 	}
 
 	if hc := cfg.HealthCheck; hc != nil {

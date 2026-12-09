@@ -27,7 +27,7 @@ const sessionTTL = 12 * time.Hour
 //
 // The MAC also covers the address the browser signed in from, so a cookie
 // that leaked to another listener is refused when that listener replays it
-// from its own address (a guest on its bridge address, another machine).
+// from its own address (a guest through its network's gateway, another machine).
 type sessions struct {
 	key  []byte
 	name string

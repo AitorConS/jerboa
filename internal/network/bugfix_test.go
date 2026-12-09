@@ -23,7 +23,7 @@ func mustCIDR(t *testing.T, cidr string) *net.IPNet {
 func TestReserveIP_RejectsDuplicate(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	// First reservation of a static IP succeeds.
@@ -39,7 +39,7 @@ func TestReserveIP_RejectsDuplicate(t *testing.T) {
 func TestReserveIP_ConflictsWithDynamicAllocation(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	// Dynamic allocation hands out .2, then a static request for .2 must clash,
@@ -63,7 +63,7 @@ func TestReserveIP_ConflictsWithDynamicAllocation(t *testing.T) {
 func TestReserveIP_RejectsOutOfSubnet(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	err = s.ReserveIP("testnet", "10.100.5.50") // outside the /24
@@ -74,7 +74,7 @@ func TestReserveIP_RejectsOutOfSubnet(t *testing.T) {
 func TestReserveIP_RejectsNetworkAndBroadcast(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	// The subnet (network) address and the directed broadcast address are inside
@@ -105,10 +105,10 @@ func TestReserveIP_UnknownNetwork(t *testing.T) {
 func TestCreate_RejectsExactSubnetOverlap(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
-	_, err = s.Create("app", "10.100.0.0/24", "bridge")
+	_, err = s.Create("app", "10.100.0.0/24")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "overlaps")
 	require.Contains(t, err.Error(), "testnet")
@@ -119,10 +119,10 @@ func TestCreate_RejectsRangeSubnetOverlap(t *testing.T) {
 	require.NoError(t, err)
 	// A wide /16 already exists; a /24 wholly inside it must be rejected too, not
 	// just an exact string match.
-	_, err = s.Create("wide", "10.100.0.0/16", "bridge")
+	_, err = s.Create("wide", "10.100.0.0/16")
 	require.NoError(t, err)
 
-	_, err = s.Create("inner", "10.100.5.0/24", "bridge")
+	_, err = s.Create("inner", "10.100.5.0/24")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "overlaps")
 }
@@ -132,11 +132,11 @@ func TestCreate_AutoAllocationSkipsOverlaps(t *testing.T) {
 	require.NoError(t, err)
 	// An explicit default-range network then two auto-allocated ones must all get
 	// distinct, non-overlapping /24s.
-	n1, err := s.Create("net1", "10.100.0.0/24", "bridge")
+	n1, err := s.Create("net1", "10.100.0.0/24")
 	require.NoError(t, err)
-	n2, err := s.Create("net2", "", "bridge")
+	n2, err := s.Create("net2", "")
 	require.NoError(t, err)
-	n3, err := s.Create("net3", "", "bridge")
+	n3, err := s.Create("net3", "")
 	require.NoError(t, err)
 
 	subnets := map[string]bool{n1.Subnet: true}
@@ -157,16 +157,14 @@ func TestSubnetsOverlap(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// BUG-006: network rm left the bridge (and its route) behind. The Store now
-// tears the bridge down; here we assert removal still succeeds and, being
-// best-effort about a bridge that never existed, does not error in a test
-// environment without one.
+// BUG-006: network rm left the network behind. Removal frees the name and
+// the subnet.
 // ---------------------------------------------------------------------------
 
 func TestRemove_FreesTheSubnet(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = s.Create("testnet", "10.100.0.0/24", "bridge")
+	_, err = s.Create("testnet", "10.100.0.0/24")
 	require.NoError(t, err)
 
 	require.NoError(t, s.Remove("testnet"))
@@ -174,6 +172,6 @@ func TestRemove_FreesTheSubnet(t *testing.T) {
 	require.Error(t, err)
 
 	// The subnet is now free for reuse without an overlap error.
-	_, err = s.Create("reuse", "10.100.0.0/24", "bridge")
+	_, err = s.Create("reuse", "10.100.0.0/24")
 	require.NoError(t, err)
 }

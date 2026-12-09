@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"text/tabwriter"
 
@@ -26,10 +27,7 @@ func newNetworkCmd(socketPath *string, outputFmt *string) *cobra.Command {
 }
 
 func newNetworkCreateCmd(socketPath *string, outputFmt *string) *cobra.Command {
-	var (
-		subnet string
-		driver string
-	)
+	var subnet string
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a network",
@@ -40,7 +38,7 @@ func newNetworkCreateCmd(socketPath *string, outputFmt *string) *cobra.Command {
 				return fmt.Errorf("network create: connect to daemon: %w", err)
 			}
 			defer client.Close()
-			info, err := client.NetworkCreate(context.Background(), args[0], subnet, driver)
+			info, err := client.NetworkCreate(context.Background(), args[0], subnet)
 			if err != nil {
 				return fmt.Errorf("network create: %w", err)
 			}
@@ -52,7 +50,6 @@ func newNetworkCreateCmd(socketPath *string, outputFmt *string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&subnet, "subnet", "", "CIDR subnet (e.g. 10.100.0.0/24); auto-assigned if empty")
-	cmd.Flags().StringVar(&driver, "driver", "bridge", "network driver (default: bridge)")
 	return cmd
 }
 
@@ -74,12 +71,7 @@ func newNetworkListCmd(socketPath *string, outputFmt *string) *cobra.Command {
 			if *outputFmt == "json" {
 				return printJSON(os.Stdout, nets)
 			}
-			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tDRIVER\tSUBNET\tGATEWAY\tBRIDGE")
-			for _, n := range nets {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", n.Name, n.Driver, n.Subnet, n.Gateway, n.Bridge)
-			}
-			return w.Flush()
+			return printNetworkTable(os.Stdout, nets)
 		},
 	}
 	return cmd
@@ -128,11 +120,24 @@ func newNetworkRemoveCmd(socketPath *string) *cobra.Command {
 	return cmd
 }
 
+// printNetworkTable prints networks as `jerboa network ls` does. Every
+// network is the daemon's own switch on every platform, so there is no
+// driver or host interface to show.
+func printNetworkTable(out io.Writer, nets []api.NetworkInfo) error {
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tSUBNET\tGATEWAY")
+	for _, n := range nets {
+		fmt.Fprintf(w, "%s\t%s\t%s\n", n.Name, n.Subnet, n.Gateway)
+	}
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("print networks: %w", err)
+	}
+	return nil
+}
+
 func printNetworkInfo(info api.NetworkInfo) {
 	fmt.Printf("Network:    %s\n", info.Name)
-	fmt.Printf("Driver:     %s\n", info.Driver)
 	fmt.Printf("Subnet:     %s\n", info.Subnet)
 	fmt.Printf("Gateway:    %s\n", info.Gateway)
-	fmt.Printf("Bridge:     %s\n", info.Bridge)
 	fmt.Printf("Created:    %s\n", info.CreatedAt)
 }

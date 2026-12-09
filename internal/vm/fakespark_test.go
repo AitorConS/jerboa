@@ -4,6 +4,7 @@ package vm
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -41,7 +42,11 @@ func faultCfg(t *testing.T) Config {
 func newFakeSparkManager(t *testing.T, cmd CommandFunc, opts ...FCOption) *FirecrackerManager {
 	t.Helper()
 	base := []FCOption{WithFCCommandFunc(cmd), WithFCDiskDir(t.TempDir())}
-	return NewFirecrackerManager("fake-spark", fakeKernel(t), append(base, opts...)...)
+	m := NewFirecrackerManager("fake-spark", fakeKernel(t), append(base, opts...)...)
+	// The host cgroup tree is not the test's: a test of limits sets its own
+	// prepareLimits and applyLimits.
+	m.prepareLimits = func(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
+	return m
 }
 
 // fakeManager is a Spark manager whose guests run until stopped (block) or

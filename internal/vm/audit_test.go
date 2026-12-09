@@ -30,7 +30,7 @@ func TestAuditRemovedVMDoesNotResurrect(t *testing.T) {
 	require.Empty(t, restarted.List())
 }
 func TestAuditLogicalNetworkName(t *testing.T) {
-	require.NoError(t, validateVMConfig(Config{ImagePath: "test.img", Memory: "256M", NetworkName: "audit-long-network-name", BridgeName: "jb-short"}))
+	require.NoError(t, validateVMConfig(Config{ImagePath: "test.img", Memory: "256M", NetworkName: "audit-long-network-name"}))
 }
 
 func TestAuditSQLiteRemovedVMDoesNotResurrect(t *testing.T) {

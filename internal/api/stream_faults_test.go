@@ -81,7 +81,13 @@ type received struct {
 // Other connections are answered with empty results.
 func uploadDaemon(t *testing.T, token string, onUpload func(conn net.Conn, req api.Request, frames io.Reader)) (string, net.Listener) {
 	t.Helper()
-	return fakeDaemon(t, func(conn net.Conn) {
+	return uploadDaemonOn(t, "unix", token, onUpload)
+}
+
+// uploadDaemonOn is uploadDaemon on network "unix" or "tcp" (loopback).
+func uploadDaemonOn(t *testing.T, network, token string, onUpload func(conn net.Conn, req api.Request, frames io.Reader)) (string, net.Listener) {
+	t.Helper()
+	return fakeDaemonOn(t, network, func(conn net.Conn) {
 		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
 		nonce := api.NewAuthNonce()
 		authed := token == ""
@@ -287,10 +293,22 @@ func TestUpload_DaemonAnswersBadlyAfterTheContent(t *testing.T) {
 		"a result of wrong type": `{"jsonrpc":"2.0","id":1,"result":[1,2,3]}` + "\n",
 		"a result that is text":  `{"jsonrpc":"2.0","id":1,"result":"done"}` + "\n",
 	}
+	// "nothing" and "half a response" end with the daemon's close, which on
+	// Windows does not always reach the client's pending AF_UNIX read (seen
+	// on windows-latest as "did not return"; see
+	// TestClientFaults_DaemonDropsTheConnection). How the client handles a
+	// reply cut short is what is tested here, so on Windows it runs over
+	// loopback TCP, where the close always arrives. A reply that stops
+	// part-way with the connection left open is
+	// TestUpload_DaemonStopsPartWayThroughItsReply.
+	network := "unix"
+	if runtime.GOOS == "windows" {
+		network = "tcp"
+	}
 	for _, up := range uploads {
 		for name, wire := range answers {
 			t.Run(up.name+"/"+name, func(t *testing.T) {
-				endpoint, _ := uploadDaemon(t, "", func(conn net.Conn, _ api.Request, frames io.Reader) {
+				endpoint, _ := uploadDaemonOn(t, network, "", func(conn net.Conn, _ api.Request, frames io.Reader) {
 					_, _ = io.Copy(io.Discard, frames)
 					_, _ = conn.Write([]byte(wire))
 				})
@@ -303,6 +321,51 @@ func TestUpload_DaemonAnswersBadlyAfterTheContent(t *testing.T) {
 				require.NotErrorAs(t, err, &rpcErr)
 			})
 		}
+	}
+}
+
+func TestUpload_DaemonStopsPartWayThroughItsReply(t *testing.T) {
+	defer api.SetReplyTailTimeout(200 * time.Millisecond)()
+	for _, up := range uploads {
+		t.Run(up.name, func(t *testing.T) {
+			// The daemon sends the start of its reply and nothing more, and
+			// the client never learns that the connection ended: a daemon
+			// that died mid-reply on Windows, where its close can be lost.
+			endpoint, _ := uploadDaemon(t, "", func(conn net.Conn, _ api.Request, frames io.Reader) {
+				_, _ = io.Copy(io.Discard, frames)
+				_, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":1,"resu`))
+				_, _ = io.Copy(io.Discard, conn)
+			})
+			c := dialUpload(t, endpoint, "")
+			err := returns(t, up.name, func() error {
+				return up.call(c, context.Background(), bytes.NewReader([]byte("content")))
+			})
+			require.ErrorContains(t, err, "stopped part-way through its reply")
+			var netErr net.Error
+			require.ErrorAs(t, err, &netErr)
+			require.True(t, netErr.Timeout())
+		})
+	}
+}
+
+func TestUpload_DaemonTakesLongBeforeItsReply(t *testing.T) {
+	const tail = 100 * time.Millisecond
+	defer api.SetReplyTailTimeout(tail)()
+	for _, up := range uploads {
+		t.Run(up.name, func(t *testing.T) {
+			// The bound is on the rest of a reply, not on the work before
+			// it: a build that takes longer than the bound still succeeds.
+			endpoint, _ := uploadDaemon(t, "", func(conn net.Conn, req api.Request, frames io.Reader) {
+				_, _ = io.Copy(io.Discard, frames)
+				time.Sleep(5 * tail)
+				_ = json.NewEncoder(conn).Encode(api.Response{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(up.result)})
+			})
+			c := dialUpload(t, endpoint, "")
+			err := returns(t, up.name, func() error {
+				return up.call(c, context.Background(), bytes.NewReader([]byte("content")))
+			})
+			require.NoError(t, err)
+		})
 	}
 }
 

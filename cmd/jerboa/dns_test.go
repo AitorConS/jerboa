@@ -15,7 +15,7 @@ func TestDNSResolveAndList(t *testing.T) {
 	client, socketPath := startDaemon(t)
 	storePath := t.TempDir()
 
-	_, err := client.NetworkCreate(context.Background(), "app", "10.100.10.0/24", "bridge")
+	_, err := client.NetworkCreate(context.Background(), "app", "10.100.10.0/24")
 	require.NoError(t, err)
 
 	_, err = client.Run(context.Background(), api.RunParams{
@@ -44,9 +44,9 @@ func TestDNSResolveAndList(t *testing.T) {
 func TestDNSResolveDuplicateNameRejected(t *testing.T) {
 	client, _ := startDaemon(t)
 
-	_, err := client.NetworkCreate(context.Background(), "app-a", "10.100.11.0/24", "bridge")
+	_, err := client.NetworkCreate(context.Background(), "app-a", "10.100.11.0/24")
 	require.NoError(t, err)
-	_, err = client.NetworkCreate(context.Background(), "app-b", "10.100.12.0/24", "bridge")
+	_, err = client.NetworkCreate(context.Background(), "app-b", "10.100.12.0/24")
 	require.NoError(t, err)
 
 	_, err = client.Run(context.Background(), api.RunParams{

@@ -103,7 +103,7 @@ func TestFetchIndexRefusesAnUnsignedRemoteIndex(t *testing.T) {
 	useIndexSigner(t)
 	// A remote index without a signature: only its host differs from a local
 	// one, so check the decision directly rather than through a public server.
-	require.False(t, isLocalIndex("https://github.com/AitorConS/jerboa/releases/download/pkg-index/packages.json"))
+	require.False(t, isLocalIndex("https://github.com/JerboaVM/jerboa/releases/download/pkg-index/packages.json"))
 	require.False(t, isLocalIndex("http://10.0.0.1/packages.json"))
 	require.True(t, isLocalIndex("http://127.0.0.1:8080/packages.json"))
 	require.True(t, isLocalIndex("file:///srv/packages.json"))

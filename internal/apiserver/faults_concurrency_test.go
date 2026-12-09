@@ -121,7 +121,7 @@ func TestConcurrentFault_RemoveRacingStart(t *testing.T) {
 // that starts has an address of its own; the rest are refused; nothing leaks.
 func TestConcurrentFault_RunExhaustingTheSubnet(t *testing.T) {
 	e := newFaultEnv(t)
-	_, err := e.nets.Create("tiny", "10.200.0.0/29", "bridge")
+	_, err := e.nets.Create("tiny", "10.200.0.0/29")
 	require.NoError(t, err)
 	errs := together(24, func(i int) *api.RPCError {
 		_, rpcErr := e.s.handleRun(context.Background(), rawParams(t, api.RunParams{Name: fmt.Sprintf("vm%d", i), ImagePath: "/images/app.img", NetworkName: "tiny"}))

@@ -54,7 +54,7 @@ func validatePackageRef(name, version string) error {
 
 // IndexURL is the base URL for the package index.
 // Can be overridden in tests to point to a local server.
-var IndexURL = "https://github.com/AitorConS/jerboa/releases/download/pkg-index/packages.json"
+var IndexURL = "https://github.com/JerboaVM/jerboa/releases/download/pkg-index/packages.json"
 
 // Package describes a downloadable runtime package.
 type Package struct {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,6 +210,97 @@ func TestFaults_RuntimeDirFailsClosed(t *testing.T) {
 		return expectedRuntimeDir(base, uid), nil
 	})
 	require.Error(t, err)
+}
+
+// A runtime dir removed under a running daemon (by a temp-dir cleaner) is
+// made again on the next call instead of every later bind in it failing.
+func TestFaults_RuntimeDirRemovedIsMadeAgain(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.Equal(t, expectedRuntimeDir(base, os.Getuid()), dir)
+	require.NoError(t, os.RemoveAll(dir))
+
+	again, err := vmRuntimeDir()
+	require.NoError(t, err)
+	assert.Equal(t, dir, again)
+	l, err := net.Listen("unix", filepath.Join(again, "probe.sock"))
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+}
+
+// A removed fallback directory (chosen because the expected path was not
+// ours) is made again at its own path, not replaced by yet another one.
+func TestFaults_RemovedFallbackRuntimeDirKeepsItsPath(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	require.NoError(t, os.Symlink(t.TempDir(), expectedRuntimeDir(base, os.Getuid())))
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NotEqual(t, expectedRuntimeDir(base, os.Getuid()), dir)
+	require.NoError(t, os.RemoveAll(dir))
+
+	again, err := vmRuntimeDir()
+	require.NoError(t, err)
+	assert.Equal(t, dir, again)
+	assert.DirExists(t, again)
+}
+
+// Naming a path in the runtime dir neither checks nor makes it, so a stop or
+// cleanup of a VM names the directory it was started in.
+func TestRuntimeDirPath_NamesTheChosenDirWithoutMakingIt(t *testing.T) {
+	isolateRuntimeDir(t)
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+
+	assert.Equal(t, dir, runtimeDirPath())
+	assert.NoDirExists(t, dir)
+}
+
+// When the removed directory's path has been taken by something that is not
+// ours, it is never used again: a new private directory is chosen.
+func TestFaults_RuntimeDirTakenAfterRemovalIsReplaced(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+	elsewhere := t.TempDir()
+	require.NoError(t, os.Symlink(elsewhere, dir))
+
+	again, err := vmRuntimeDir()
+	require.NoError(t, err)
+	assert.NotEqual(t, dir, again)
+	assert.Equal(t, base, filepath.Dir(again))
+	fi, err := os.Lstat(again)
+	require.NoError(t, err)
+	assert.True(t, fi.IsDir())
+	assert.Equal(t, again, runtimeDirPath())
+}
+
+// isolateRuntimeDir points the temp dir at a fresh short directory and has
+// the process-wide runtime dir chosen again under it, restoring both when the
+// test ends. Without it a test sees whatever runtime dir an earlier test left
+// remembered, possibly under a temp dir that test has since removed. The base
+// is short so socket paths in it fit macOS's 104-byte limit.
+func isolateRuntimeDir(t *testing.T) string {
+	t.Helper()
+	base, err := os.MkdirTemp("/tmp", "jrt")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.Chmod(base, 0o700)
+		_ = os.RemoveAll(base)
+	})
+	t.Setenv("TMPDIR", base)
+	runtimeDir.mu.Lock()
+	saved := runtimeDir.path
+	runtimeDir.path = ""
+	runtimeDir.mu.Unlock()
+	t.Cleanup(func() {
+		runtimeDir.mu.Lock()
+		runtimeDir.path = saved
+		runtimeDir.mu.Unlock()
+	})
+	return base
 }
 
 // --- Guest log ---------------------------------------------------------------
