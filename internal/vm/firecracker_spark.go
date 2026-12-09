@@ -33,6 +33,9 @@ const (
 func nativeFCSocketPath(id string) string { return filepath.Join(runtimeDirPath(), "fc-"+id+".sock") }
 
 func (m *FirecrackerManager) RestoreHostRuntime(ctx context.Context) error {
+	// Before anything can fail: limits of re-adopted VMs are released when
+	// they stop, and those of VMs that died with the last daemon go now.
+	restoreLimits(m.List())
 	for _, v := range m.List() {
 		if v.GetState() != StateRunning {
 			continue

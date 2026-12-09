@@ -46,6 +46,13 @@ upgraded in place: their history is in the git history of this file.
   `/usr/local/libexec/jerboa`, beside `jerboa` and `jerboad`, each checked
   against the SHA-256 the installer pins. The `jerboad` service runs as the
   `jerboa` user in the `kvm` group with `CAP_NET_BIND_SERVICE` only.
+- **`--cpu-shares` and `--memory-max` work without root on Linux.** Each
+  VM's Spark starts in a cgroup below the daemon's own, which the
+  `jerboad` service now delegates (`Delegate=cpu memory`), instead of in
+  `/sys/fs/cgroup/jerboa`, which only root could create. Spark's VMM and
+  network processes are in it from the start, and it is removed when the VM
+  stops or, after a crash, when the daemon starts again. A daemon whose
+  cgroup is not delegated refuses the run and says how to delegate it.
 - **The macOS app carries the kernel and `burrow`** beside `jerboad`, so the
   daemon finds them without flags.
 

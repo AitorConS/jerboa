@@ -113,10 +113,15 @@ type FirecrackerManager struct {
 	metrics           MetricsSink
 	diskDir           string
 	metricsDir        string
-	// applyLimits places the firecracker process into a per-VM cgroup with the
-	// requested CPU/memory limits, returning an error the caller turns into a
-	// failed Start. Defaults to defaultApplyLimits; tests override it.
+	// applyLimits applies the requested CPU/memory limits to the running VMM
+	// (on Linux it checks the process started in the cgroup prepareLimits
+	// made), returning an error the caller turns into a failed Start.
+	// Defaults to defaultApplyLimits; tests override it.
 	applyLimits func(v *VM, pid int) error
+	// prepareLimits readies the limits before the VMM starts (on Linux, the
+	// cgroup the process is started in) and returns a function to call once
+	// it has. Defaults to defaultPrepareLimits; tests override it.
+	prepareLimits func(v *VM, cmd *exec.Cmd) (func(), error)
 	// claims coordinates snapshot create/restore with stop, kill, remove and
 	// automatic restart; snapshots is nil when the snapshot store is disabled.
 	claims    lifecycleClaims
@@ -142,6 +147,7 @@ func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *Firecra
 		readVMMLog:    os.ReadFile,
 		shutdownGrace: nativeFCStopGracePeriod,
 		applyLimits:   defaultApplyLimits,
+		prepareLimits: defaultPrepareLimits,
 	}
 	for _, o := range opts {
 		o(m)
@@ -248,7 +254,20 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	cmd.Stdout = stdout
 	cmd.Stderr = &v.logBuf
 
+	limited := v.Cfg.CPUShares > 0 || v.Cfg.MemoryMax > 0
+	if limited {
+		started, err := m.prepareLimits(v, cmd)
+		if err != nil {
+			_ = v.transition(StateStopped)
+			_ = os.Remove(rootfs)
+			return fmt.Errorf(vmmName+" start %s: %w", id, err)
+		}
+		defer started()
+	}
 	if err := cmd.Start(); err != nil {
+		if limited {
+			releaseLimits(v)
+		}
 		_ = v.transition(StateStopped)
 		_ = os.Remove(cfgPath)
 		_ = os.Remove(rootfs)
@@ -599,6 +618,9 @@ func (m *FirecrackerManager) monitor(v *VM, cmd *exec.Cmd, exit *fcExit, sockPat
 	if cleanup != nil {
 		cleanup()
 	}
+	// The VMM has been reaped: its cgroup is empty and goes too. A restart
+	// creates it again.
+	releaseLimits(v)
 	_ = os.Remove(sockPath)
 	cleanupFCConfig(cfgPath)
 	_ = os.Remove(vmmLog)

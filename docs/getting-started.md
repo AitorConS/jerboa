@@ -109,7 +109,10 @@ What it sets up:
 - a system user `jerboa` (home `/var/lib/jerboa`, in the `kvm` group) that
   the daemon runs as. It is not root, and its only capability is
   `CAP_NET_BIND_SERVICE`, so that a port below 1024 can be published: guest
-  networks run on a switch in user space and change nothing on the host
+  networks run on a switch in user space and change nothing on the host.
+  The unit delegates the `cpu` and `memory` cgroup controllers to the service
+  (`Delegate=cpu memory`): `--cpu-shares` and `--memory-max` put each VM's
+  Spark in a cgroup below the service's own
 - the service `jerboad.service`, listening on `tcp://127.0.0.1:7890`. Because
   every local process can reach loopback, the daemon requires a token, kept in
   `/etc/jerboa/daemon.env` (`0640`, `root:jerboa`)
