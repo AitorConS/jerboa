@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/snapshot"
+	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 // snapshotBackend is recorded in every Spark snapshot; restore requires it.
@@ -342,13 +344,20 @@ func snapshotLoadTimeoutFor(c Config) time.Duration {
 // load is expected to read a volume.
 const snapshotHashRate = 32 << 20
 
-func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, v *VM, socket, artifactPath string, _ snapshot.Artifact) error {
+func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, v *VM, socket, artifactPath string, a snapshot.Artifact, opts RestoreOptions) error {
 	req, err := restoreLoadRequest(v.Cfg, artifactPath)
 	if err != nil {
 		return err
 	}
 	if len(req.DriveOverrides) > 0 {
 		if err := requireDriveOverridesOffered(ctx, socket); err != nil {
+			return err
+		}
+	}
+	// Last, after every check that can refuse the restore: nothing is
+	// overwritten for a restore that would be refused anyway.
+	if opts.DiscardVolumeChanges {
+		if err := discardVolumeChanges(ctx, v.Cfg, artifactPath, a); err != nil {
 			return err
 		}
 	}
@@ -365,6 +374,53 @@ func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, v *VM, soc
 	return nil
 }
 
+// snapshotVolumeComponent is the file of a Spark snapshot that holds the
+// copy of the i-th volume: Spark copies the drives as disk-N.bin, the root
+// disk first, then the others in their order.
+func snapshotVolumeComponent(i int) string { return "disk-" + strconv.Itoa(i+1) + ".bin" }
+
+// discardVolumeChanges puts back in every writable volume the copy the
+// snapshot holds of it, so the load finds each one as the snapshot left it.
+// Every copy is staged beside its volume and checked against the manifest
+// before any volume is replaced: a failure while staging leaves them all as
+// they were. A read-only volume is never overwritten; Spark still checks it,
+// and the restore is refused if it changed.
+func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a snapshot.Artifact) (err error) {
+	var staged []*volume.StagedDisk
+	defer func() {
+		for _, s := range staged {
+			s.Abort()
+		}
+	}()
+	for i, vol := range c.Volumes {
+		if vol.ReadOnly {
+			continue
+		}
+		name := snapshotVolumeComponent(i)
+		comp, ok := a.Manifest.Components[name]
+		if !ok {
+			return fmt.Errorf("discard changes to volume %q: the snapshot holds no %s", vol.Name(), name)
+		}
+		s, err := volume.StageDisk(ctx, vol.DiskPath, filepath.Join(artifactPath, name), comp.Size, comp.SHA256)
+		if err != nil {
+			return fmt.Errorf("discard changes to volume %q: %w", vol.Name(), err)
+		}
+		staged = append(staged, s)
+	}
+	for len(staged) > 0 {
+		if err := staged[0].Commit(); err != nil {
+			return fmt.Errorf("discard volume changes: %w", err)
+		}
+		staged = staged[1:]
+	}
+	for _, vol := range c.Volumes {
+		if !vol.ReadOnly {
+			slog.Warn("snapshot restore: volume changes discarded", "volume", vol.Name())
+		}
+	}
+	return nil
+}
+
 // sparkDriveChanged is how Spark says a drive opened in place no longer
 // holds what the snapshot copied.
 var sparkDriveChanged = regexp.MustCompile(`drive "([^"]*)" changed since the snapshot`)
@@ -377,9 +433,14 @@ func volumeChanged(err error, c Config) error {
 		return err
 	}
 	for i, vol := range c.Volumes {
-		if volumeDriveID(i) == match[1] {
-			return fmt.Errorf("%w: volume %q (mounted at %s) was written after the snapshot was taken (a graceful stop writes to it too, as the guest unmounts it), so the snapshot no longer matches it; the VM stays stopped and the volume was not modified", ErrSnapshotVolumeChanged, vol.Name(), vol.GuestPath)
+		if volumeDriveID(i) != match[1] {
+			continue
 		}
+		what := fmt.Sprintf("volume %q (mounted at %s) was written after the snapshot was taken (a graceful stop writes to it too, as the guest unmounts it), so the snapshot no longer matches it; the VM stays stopped and the volume was not modified", vol.Name(), vol.GuestPath)
+		if vol.ReadOnly {
+			return fmt.Errorf("%w: %s. The VM mounts it read-only, and a read-only volume is never overwritten, not even with --discard-volume-changes", ErrSnapshotVolumeChanged, what)
+		}
+		return fmt.Errorf("%w: %s. To restore anyway, run the restore again with --discard-volume-changes: it puts the snapshot's copy back in the volume and discards everything written to the volume since the snapshot", ErrSnapshotVolumeChanged, what)
 	}
 	return err
 }

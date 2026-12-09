@@ -67,15 +67,19 @@ the Rust kernel, the only kernel Jerboa runs, so they are refused
 
 ```sh
 jerboa snapshot create <vm> <name>
-jerboa snapshot restore <vm> <name>
+jerboa snapshot restore <vm> <name> [--discard-volume-changes]
 jerboa snapshot ls --output json
 jerboa snapshot inspect <name>
 jerboa snapshot rm <name>
 ```
 
 Creation pauses and resumes a running VM. Restore requires the same VM to be
-stopped and resumes its captured memory and ephemeral root disk in place.
-VMs with volumes or without a named network are rejected. Existing TCP
+stopped and resumes its captured memory and ephemeral root disk in place,
+with its volumes opened in place. A volume that changed since the snapshot
+(a plain `jerboa stop` writes to it as the guest unmounts it) is refused;
+`--discard-volume-changes` puts the snapshot's copy back in each writable
+volume first, discarding everything written to it since the snapshot.
+VMs without a named network are rejected. Existing TCP
 connections do not survive; snapshots are not portable backups and restore
 only on the host, VMM version and CPU they were taken on. See
 [VM snapshots]({% link snapshots.md %}) for quotas, compatibility and recovery.

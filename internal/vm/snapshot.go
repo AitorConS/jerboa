@@ -219,11 +219,19 @@ func (m *FirecrackerManager) resumeAfterSnapshot(v *VM, socket string) error {
 	return fmt.Errorf("resume after snapshot failed: %w; VM %s was force-stopped so a paused guest is not reported as running", err, v.ID)
 }
 
+// RestoreOptions are the choices of one snapshot restore.
+type RestoreOptions struct {
+	// DiscardVolumeChanges puts the snapshot's copy of each writable volume
+	// back in the volume before the load, discarding everything written to
+	// it since the snapshot, instead of refusing a volume that changed.
+	DiscardVolumeChanges bool
+}
+
 // SnapshotRestore restores a stopped VM in place. The VM keeps its ID, MAC,
 // IP, name, aliases and published ports; the network policy is the daemon's
 // current one. Any failure rolls back to stopped; a daemon crash is finished
 // by RecoverSnapshotOperations.
-func (m *FirecrackerManager) SnapshotRestore(ctx context.Context, id, name string) (err error) {
+func (m *FirecrackerManager) SnapshotRestore(ctx context.Context, id, name string, opts RestoreOptions) (err error) {
 	if m.snapshots == nil {
 		return fmt.Errorf("%w: the snapshot store is not configured", ErrSnapshotUnsupported)
 	}
@@ -321,7 +329,7 @@ func (m *FirecrackerManager) SnapshotRestore(ctx context.Context, id, name strin
 	if err = journal("loading"); err != nil {
 		return err
 	}
-	if err = m.loadRestoreSnapshot(ctx, v, socket, artifactPath, artifact); err != nil {
+	if err = m.loadRestoreSnapshot(ctx, v, socket, artifactPath, artifact, opts); err != nil {
 		return fail("%w", err)
 	}
 	if err = journal("resuming"); err != nil {

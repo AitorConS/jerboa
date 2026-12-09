@@ -64,7 +64,9 @@ func TestHandlers_SnapshotRestoreRefusesAVolumeInUse(t *testing.T) {
 			})
 
 			before := sm.restores
-			_, rpcErr := e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s"})
+			// Discarding volume changes would overwrite the volume: the
+			// in-use refusal comes first all the same.
+			_, rpcErr := e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s", DiscardVolumeChanges: true})
 			if tc.refused {
 				requireRPCError(t, rpcErr, -32000, `volume "data" is in use by running VM `+other.ID)
 				require.Equal(t, before, sm.restores, "a refused restore reached the backend")
@@ -82,4 +84,25 @@ func TestHandlers_SnapshotRestoreRefusesAVolumeInUse(t *testing.T) {
 	_, rpcErr = e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s"})
 	requireRPCError(t, rpcErr, -32000, `volume "gone"`)
 	require.Equal(t, before, sm.restores)
+}
+
+// --discard-volume-changes reaches the backend as asked, and a client that
+// does not send it (an older one) gets the default refusal of changed
+// volumes.
+func TestHandlers_SnapshotRestoreDiscardVolumeChanges(t *testing.T) {
+	e := newFaultEnv(t)
+	sm := &failingSnapshots{MockManager: e.mgr}
+	e.s.mgr = sm
+	info, rpcErr := e.run(api.RunParams{Name: "web", NetworkName: faultNet})
+	require.Nil(t, rpcErr)
+	require.NoError(t, e.mgr.Stop(context.Background(), info.ID))
+
+	_, rpcErr = e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s", DiscardVolumeChanges: true})
+	requireRPCError(t, rpcErr, -32000, errInjected.Error())
+	require.True(t, sm.opts.DiscardVolumeChanges)
+
+	_, rpcErr = e.call("VM.SnapshotRestore", map[string]string{"id": info.ID, "name": "s"})
+	requireRPCError(t, rpcErr, -32000, errInjected.Error())
+	require.False(t, sm.opts.DiscardVolumeChanges)
+	require.Equal(t, 2, sm.restores)
 }

@@ -431,14 +431,17 @@ func TestHandlers_SnapshotFailures(t *testing.T) {
 type failingSnapshots struct {
 	*vm.MockManager
 	restores int
+	// opts are those of the last restore that reached the backend.
+	opts vm.RestoreOptions
 }
 
 func (m *failingSnapshots) SnapshotCreate(context.Context, string, string) (snapshot.Info, error) {
 	return snapshot.Info{}, errInjected
 }
 
-func (m *failingSnapshots) SnapshotRestore(context.Context, string, string) error {
+func (m *failingSnapshots) SnapshotRestore(_ context.Context, _, _ string, opts vm.RestoreOptions) error {
 	m.restores++
+	m.opts = opts
 	return errInjected
 }
 func (m *failingSnapshots) SnapshotList() ([]snapshot.Entry, error) { return nil, errInjected }

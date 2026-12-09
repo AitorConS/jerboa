@@ -60,13 +60,18 @@ A restore of a VM with volumes is also refused when a volume
 ```sh
 jerboa snapshot create <vm> <name>    # pause, capture, resume
 jerboa snapshot restore <vm> <name>   # stopped VM -> running, in place
+jerboa snapshot restore <vm> <name> --discard-volume-changes
+                                      # put the snapshot's copy back in each
+                                      # writable volume first
 jerboa snapshot ls [--output json]
 jerboa snapshot inspect <name>
 jerboa snapshot rm <name>
 ```
 
 JSON-RPC methods: `VM.SnapshotCreate {id, name}` returns `SnapshotInfo`,
-`VM.SnapshotRestore {id, name}` returns `VMInfo`, and `Snapshot.List {}`,
+`VM.SnapshotRestore {id, name, discard_volume_changes}` returns `VMInfo`
+(`discard_volume_changes` is optional and false when absent, so a client that
+does not know it gets the refusal of changed volumes), and `Snapshot.List {}`,
 `Snapshot.Inspect {name}`, `Snapshot.Remove {name}`. Create and restore block
 until they finish. Daemon shutdown cancels them; a client disconnect does not.
 
@@ -139,11 +144,37 @@ volume exactly as its memory remembers it, so a restore:
 
 A volume changes when any VM writes to it after the snapshot, the snapshotted
 VM included, and also when a VM **stops gracefully**: the guest unmounts the
-volume on the way down, which writes to it. To keep a snapshot of a VM with
-volumes restorable, stop that VM with `jerboa stop --force` when you mean to
-go back to the snapshot (everything the guest did after the snapshot is
-discarded either way), and do not run another VM on its volumes meanwhile. A
-snapshot whose volume has changed cannot be restored again; take a new one.
+volume on the way down, which writes to it. So after a plain `jerboa stop` a
+VM with a writable volume is not restored as it is. There are two ways back
+to the snapshot:
+
+- **Stop with `jerboa stop --force`** when you mean to go back to the
+  snapshot, and run no other VM on its volumes meanwhile. The guest is killed
+  without unmounting, the volume still holds what the snapshot copied, and a
+  plain `jerboa snapshot restore` opens it as it is.
+- **Restore with `--discard-volume-changes`.** Before the load, the
+  snapshot's copy of each writable volume is put back in the volume, and the
+  restore then goes on as above. **Everything written to those volumes since
+  the snapshot is lost**, by this VM or by any other. The checks that can
+  refuse the restore (the snapshot's integrity, the VM's configuration, a
+  volume another running VM has, a Spark without `drive_overrides`) all run
+  before anything is overwritten.
+
+`--discard-volume-changes` replaces each volume atomically. The snapshot's
+copy is written to a temporary file beside the volume, with its mode and
+owner, flushed, read back and compared with the size and SHA-256 the
+snapshot's manifest records; only when every writable volume's copy matches
+are they renamed over the volumes, and the directory flushed. A failure
+before that leaves every volume as it was; a daemon killed meanwhile leaves
+a temporary `.disk.img.tmp-restore`, which the daemon removes when it starts.
+The copy keeps the volume sparse, but needs as much free space on the
+volume's file system as the snapshot's copy takes, and a restore is refused
+up front when it plainly does not fit.
+
+A read-only volume is never overwritten, not even with
+`--discard-volume-changes`: the VM mounts it read-only, so whoever writes to
+it is another VM, whose writes are not this snapshot's to discard. Spark still
+compares it, and a read-only volume that changed is refused with that reason.
 
 The comparison reads every volume whole, on create (Spark copies it into the
 snapshot; a clone where the file system makes them, a full copy elsewhere)

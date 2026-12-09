@@ -829,10 +829,12 @@ type snapshotMock struct {
 func (m *snapshotMock) SnapshotCreate(context.Context, string, string) (snapshot.Info, error) {
 	return snapshot.Info{}, nil
 }
-func (m *snapshotMock) SnapshotRestore(context.Context, string, string) error { return nil }
-func (m *snapshotMock) SnapshotList() ([]snapshot.Entry, error)               { return m.entries, m.err }
-func (m *snapshotMock) SnapshotInspect(string) (snapshot.Info, error)         { return snapshot.Info{}, nil }
-func (m *snapshotMock) SnapshotRemove(string) error                           { return nil }
+func (m *snapshotMock) SnapshotRestore(context.Context, string, string, vm.RestoreOptions) error {
+	return nil
+}
+func (m *snapshotMock) SnapshotList() ([]snapshot.Entry, error)       { return m.entries, m.err }
+func (m *snapshotMock) SnapshotInspect(string) (snapshot.Info, error) { return snapshot.Info{}, nil }
+func (m *snapshotMock) SnapshotRemove(string) error                   { return nil }
 
 func TestSystemCheck_Snapshots(t *testing.T) {
 	e := newSysEnv(t)

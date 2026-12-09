@@ -810,10 +810,21 @@ it stopped, another VM run on the volume, or a graceful `jerboa stop`, during
 which the guest unmounts the volume and so writes to it. The VM stays stopped
 and the volume is left as it is.
 
-**Fix**: the snapshot cannot be restored onto that volume any more. Start the
-VM normally, or take a new snapshot. To keep a snapshot restorable, stop the
-VM with `jerboa stop --force` when you intend to restore it, and run no other
-VM on its volumes in between. See [snapshots: volumes](snapshots.md#volumes).
+**Fix**: to go back to the snapshot anyway, restore with
+`--discard-volume-changes`. It puts the snapshot's copy back in each writable
+volume first, so **everything written to the volume since the snapshot is
+lost**, by this VM or any other:
+
+```sh
+jerboa snapshot restore web s1 --discard-volume-changes
+```
+
+To keep what is on the volume, start the VM normally instead, or take a new
+snapshot. Next time, stop a VM you mean to restore with `jerboa stop --force`
+(the guest does not unmount the volume, so it is left as the snapshot copied
+it), and run no other VM on its volumes in between. A read-only volume that
+changed is never overwritten, even with the flag. See
+[snapshots: volumes](snapshots.md#volumes).
 
 ### `volume "NAME" is in use by running VM` on `jerboa snapshot restore`
 

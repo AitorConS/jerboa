@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -167,5 +168,51 @@ func TestSnapshotRestoreRefusesAChangedVolume(t *testing.T) {
 	e.ok("rm", "writer")
 	require.Equal(t, "stopped", e.vmState("snapped"))
 	e.ok("rm", "snapped")
+	e.ok("snapshot", "rm", "s1")
+}
+
+// TestSnapshotRestoreDiscardingVolumeChanges writes to a VM's volume after a
+// snapshot and stops it with a plain `jerboa stop`, which writes to the
+// volume too. The restore is refused and points at
+// --discard-volume-changes; with it, the snapshot's copy is put back in the
+// volume: the restored guest goes on from its memory, the record written
+// before the snapshot is there and the one written after it is gone.
+func TestSnapshotRestoreDiscardingVolumeChanges(t *testing.T) {
+	e := newEnv(t)
+	e.buildProbe()
+	netName, _ := e.network()
+	e.ok("volume", "create", "dropvol", "--size", "16M")
+
+	g := e.startGuest(guestOpts{name: "discard", network: netName, volume: "dropvol"})
+	g.write("before", "kept")
+	require.Equal(t, "1", g.count())
+	res := e.run("snapshot", "create", "discard", "s1")
+	require.Equalf(t, 0, res.code, "snapshot create failed:\n%s", res.all())
+	g.write("after", "dropped")
+	e.ok("stop", "discard")
+	e.waitState("discard", "stopped", 30*time.Second)
+	e.waitNoVMM(g.id, 15*time.Second)
+
+	res = e.run("snapshot", "restore", "discard", "s1")
+	require.NotEqualf(t, 0, res.code, "a snapshot was restored onto a volume that changed since:\n%s", res.all())
+	require.Containsf(t, res.all(), "changed since the snapshot", "the refusal does not say why:\n%s", res.all())
+	require.Containsf(t, res.all(), "--discard-volume-changes", "the refusal does not say how to restore anyway:\n%s", res.all())
+	require.Equal(t, "stopped", e.vmState("discard"))
+	e.waitNoVMM(g.id, 15*time.Second)
+
+	res = e.run("snapshot", "restore", "discard", "s1", "--discard-volume-changes")
+	require.Equalf(t, 0, res.code, "snapshot restore --discard-volume-changes failed:\n%s", res.all())
+	e.waitState("discard", "running", 30*time.Second)
+	g.waitReady()
+	require.Equal(t, "2", g.count(), "the restored guest does not go on from the snapshot's memory")
+	require.Equal(t, "kept", g.read("before"))
+	code, body, err := httpGet(g.url("/read?name=after"))
+	require.NoError(t, err)
+	require.Equalf(t, http.StatusNotFound, code, "the record written after the snapshot is still on the volume: %s", body)
+
+	e.ok("stop", "discard")
+	e.waitState("discard", "stopped", 30*time.Second)
+	e.waitNoVMM(g.id, 15*time.Second)
+	e.ok("rm", "discard")
 	e.ok("snapshot", "rm", "s1")
 }

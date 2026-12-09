@@ -741,10 +741,12 @@ func (c *Client) SnapshotCreate(ctx context.Context, id, name string) (SnapshotI
 	return info, nil
 }
 
-// SnapshotRestore restores stopped VM id in place from snapshot name.
-func (c *Client) SnapshotRestore(ctx context.Context, id, name string) (VMInfo, error) {
+// SnapshotRestore restores stopped VM id in place from snapshot name. With
+// discardVolumeChanges, the snapshot's copy of each writable volume replaces
+// the volume first.
+func (c *Client) SnapshotRestore(ctx context.Context, id, name string, discardVolumeChanges bool) (VMInfo, error) {
 	var info VMInfo
-	if err := c.call(ctx, "VM.SnapshotRestore", SnapshotParams{ID: id, Name: name}, &info); err != nil {
+	if err := c.call(ctx, "VM.SnapshotRestore", SnapshotParams{ID: id, Name: name, DiscardVolumeChanges: discardVolumeChanges}, &info); err != nil {
 		return VMInfo{}, fmt.Errorf("client snapshot restore: %w", err)
 	}
 	return info, nil

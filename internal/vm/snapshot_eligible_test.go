@@ -91,7 +91,7 @@ func TestSnapshotRestoreRefusedOnAGICv2Host(t *testing.T) {
 			v.State = StateStopped
 			close(v.done)
 
-			err = m.SnapshotRestore(context.Background(), v.ID, "snap")
+			err = m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 			require.Error(t, err)
 			if refused {
 				require.ErrorIs(t, err, ErrSnapshotUnsupported)

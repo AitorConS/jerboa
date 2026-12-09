@@ -122,6 +122,14 @@ func TestVolumeChangedNamesTheVolume(t *testing.T) {
 	require.ErrorIs(t, err, ErrSnapshotVolumeChanged)
 	require.Contains(t, err.Error(), `volume "logs" (mounted at /logs)`)
 	require.Contains(t, err.Error(), "changed since the snapshot")
+	// The way out, and what it costs.
+	require.Contains(t, err.Error(), "--discard-volume-changes")
+	require.Contains(t, err.Error(), "discards everything written to the volume since the snapshot")
+
+	ro := Config{Volumes: []VolumeMount{{DiskPath: "/v/data/disk.img", GuestPath: "/data", ReadOnly: true}}}
+	err = volumeChanged(errors.New(`drive "vol0" changed since the snapshot`), ro)
+	require.ErrorIs(t, err, ErrSnapshotVolumeChanged)
+	require.Contains(t, err.Error(), "read-only volume is never overwritten")
 
 	for _, msg := range []string{
 		`operation 3 failed: drive "rootfs" changed since the snapshot`,
@@ -172,8 +180,13 @@ type fakeRestoreSpark struct {
 	caps    string
 	opFault string // the load operation fails with this message
 
+	// disk is the volume; the fake records what it holds when the load
+	// arrives.
+	disk string
+
 	mu      sync.Mutex
 	loads   []json.RawMessage
+	atLoad  []string
 	state   string
 	process *exec.Cmd
 }
@@ -182,6 +195,12 @@ func (f *fakeRestoreSpark) sentLoads() []json.RawMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]json.RawMessage(nil), f.loads...)
+}
+
+func (f *fakeRestoreSpark) volumeAtLoad() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.atLoad...)
 }
 
 func (f *fakeRestoreSpark) mkCmd(t *testing.T, socket string) CommandFunc {
@@ -198,12 +217,22 @@ func (f *fakeRestoreSpark) mkCmd(t *testing.T, socket string) CommandFunc {
 			case "/capabilities":
 				_, _ = w.Write([]byte(f.caps))
 			case "/actions":
-				f.state = "Exited"
+				var action map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&action)
+				if action["action_type"] == "Resume" {
+					f.state = "Running"
+				} else {
+					f.state = "Exited"
+				}
 				w.WriteHeader(http.StatusAccepted)
 			case "/snapshot/load":
 				var body json.RawMessage
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				f.loads = append(f.loads, body)
+				if f.disk != "" {
+					held, _ := os.ReadFile(f.disk)
+					f.atLoad = append(f.atLoad, string(held))
+				}
 				if f.opFault != "" {
 					f.state = "Failed"
 				} else {
@@ -239,6 +268,17 @@ func (f *fakeRestoreSpark) mkCmd(t *testing.T, socket string) CommandFunc {
 // volume.
 func volumeSnapshotVM(t *testing.T) (*FirecrackerManager, *snapshot.Store, *VM, string) {
 	t.Helper()
+	return volumeSnapshotVMWith(t, false)
+}
+
+// snapshotVolumeBytes is what the snapshot's copy of the volume holds.
+const snapshotVolumeBytes = "what the snapshot copied"
+
+// volumeSnapshotVMWith is volumeSnapshotVM with the volume mounted
+// read-only when readOnly is set. The artifact holds the snapshot's copy of
+// the volume as disk-1.bin.
+func volumeSnapshotVMWith(t *testing.T, readOnly bool) (*FirecrackerManager, *snapshot.Store, *VM, string) {
+	t.Helper()
 	root := isolateRuntimeDir(t)
 	snaps, err := snapshot.Open(filepath.Join(root, "snapshots"), snapshot.Limits{})
 	require.NoError(t, err)
@@ -250,7 +290,7 @@ func volumeSnapshotVM(t *testing.T) (*FirecrackerManager, *snapshot.Store, *VM, 
 	require.NoError(t, os.WriteFile(disk, []byte("what the guest wrote"), 0o600))
 	v, err := m.store.Create(Config{Memory: "256M", CPUs: 1, ImagePath: "/img", ImageKernel: imageKernelJerboa,
 		NetworkName: "shared", IPAddress: "172.30.0.5", GatewayIP: "172.30.0.1", SubnetMask: "24",
-		Volumes: []VolumeMount{{DiskPath: disk, GuestPath: "/data", Label: "data"}}})
+		Volumes: []VolumeMount{{DiskPath: disk, GuestPath: "/data", Label: "data", ReadOnly: readOnly}}})
 	require.NoError(t, err)
 	v.State = StateStopped
 	close(v.done)
@@ -263,15 +303,20 @@ func volumeSnapshotVM(t *testing.T) (*FirecrackerManager, *snapshot.Store, *VM, 
 	data := []byte("ram")
 	sum := sha256.Sum256(data)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ram.bin"), data, 0o600))
+	volSum := sha256.Sum256([]byte(snapshotVolumeBytes))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "disk-1.bin"), []byte(snapshotVolumeBytes), 0o600))
 	manifest, err := json.Marshal(map[string]any{
 		"format_version": 1,
 		"compatibility":  map[string]any{"host": "test"},
 		"config": map[string]any{
 			"machine-config":     map[string]any{"vcpu_count": 1, "mem_size_mib": 256},
-			"drives":             []any{map[string]any{"drive_id": "rootfs", "is_root_device": true}, map[string]any{"drive_id": "vol0", "is_read_only": false}},
+			"drives":             []any{map[string]any{"drive_id": "rootfs", "is_root_device": true}, map[string]any{"drive_id": "vol0", "is_read_only": readOnly}},
 			"network-interfaces": []any{map[string]any{"iface_id": "eth0", "guest_mac": mac, "backend": "unix-stream"}},
 		},
-		"components": map[string]any{"ram.bin": map[string]any{"size": len(data), "sha256": hex.EncodeToString(sum[:])}},
+		"components": map[string]any{
+			"ram.bin":    map[string]any{"size": len(data), "sha256": hex.EncodeToString(sum[:])},
+			"disk-1.bin": map[string]any{"size": len(snapshotVolumeBytes), "sha256": hex.EncodeToString(volSum[:])},
+		},
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o600))
@@ -318,7 +363,7 @@ func TestSnapshotRestoreOfAChangedVolumeRollsBack(t *testing.T) {
 	_, _, artifactPath, err := snaps.Verify("snap")
 	require.NoError(t, err)
 
-	err = m.SnapshotRestore(context.Background(), v.ID, "snap")
+	err = m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 	require.ErrorIs(t, err, ErrSnapshotVolumeChanged)
 	require.Contains(t, err.Error(), `volume "data" (mounted at /data)`)
 	require.Contains(t, err.Error(), "changed since the snapshot")
@@ -343,7 +388,7 @@ func TestSnapshotRestoreWithVolumesNeedsDriveOverrides(t *testing.T) {
 			f := &fakeRestoreSpark{caps: caps}
 			m.mkCmd = f.mkCmd(t, m.vmSockPath(v.ID))
 
-			err := m.SnapshotRestore(context.Background(), v.ID, "snap")
+			err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 			require.ErrorIs(t, err, ErrSnapshotUnsupported)
 			require.Contains(t, err.Error(), "snapshot_drive_overrides")
 			require.Empty(t, f.sentLoads(), "the snapshot was loaded")
@@ -362,7 +407,7 @@ func TestSnapshotRestoreRefusesChangedVolumeSet(t *testing.T) {
 		return exec.CommandContext(ctx, "false")
 	}
 	v.Cfg.Volumes[0].ReadOnly = true
-	err := m.SnapshotRestore(context.Background(), v.ID, "snap")
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 	require.ErrorContains(t, err, "configuration differs")
 	require.ErrorContains(t, err, "volumes")
 	require.False(t, launched)
@@ -431,4 +476,85 @@ func TestSnapshotCreateReservesTheVolumes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// requireVolumeHolds asserts the volume's bytes and that no staged copy is
+// left beside it.
+func requireVolumeHolds(t *testing.T, disk, want string) {
+	t.Helper()
+	got, err := os.ReadFile(disk)
+	require.NoError(t, err)
+	require.Equal(t, want, string(got))
+	entries, err := os.ReadDir(filepath.Dir(disk))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "a staged copy was left beside the volume")
+}
+
+// With --discard-volume-changes the snapshot's copy is put back in the
+// volume before the load, so Spark finds it as the snapshot left it. Here the
+// load then fails for another reason: the restore rolls back, and the volume
+// keeps the snapshot's content, which the user asked for.
+func TestSnapshotRestoreDiscardsVolumeChanges(t *testing.T) {
+	m, snaps, v, disk := volumeSnapshotVM(t)
+	f := &fakeRestoreSpark{caps: `{"snapshots":true,"snapshot_drive_overrides":true}`, opFault: "injected load failure", disk: disk}
+	m.mkCmd = f.mkCmd(t, m.vmSockPath(v.ID))
+
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{DiscardVolumeChanges: true})
+	require.ErrorContains(t, err, "injected load failure")
+	require.Equal(t, []string{snapshotVolumeBytes}, f.volumeAtLoad(), "the load did not find the snapshot's copy in the volume")
+	require.Len(t, f.sentLoads(), 1)
+	require.Contains(t, string(f.sentLoads()[0]), `"drive_overrides"`)
+	requireVolumeHolds(t, disk, snapshotVolumeBytes)
+	require.Equal(t, StateStopped, v.GetState())
+	ops, err := snaps.Operations()
+	require.NoError(t, err)
+	require.Empty(t, ops)
+}
+
+// A restore that would be refused anyway overwrites nothing: without
+// drive_overrides the volume is left as it is.
+func TestSnapshotRestoreDiscardRefusedBeforeOverwriting(t *testing.T) {
+	m, snaps, v, disk := volumeSnapshotVM(t)
+	f := &fakeRestoreSpark{caps: `{"snapshots":true}`, disk: disk}
+	m.mkCmd = f.mkCmd(t, m.vmSockPath(v.ID))
+
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{DiscardVolumeChanges: true})
+	require.ErrorIs(t, err, ErrSnapshotUnsupported)
+	require.Empty(t, f.sentLoads())
+	requireRolledBack(t, m, snaps, v, f, disk)
+	requireVolumeHolds(t, disk, "what the guest wrote")
+}
+
+// A copy that cannot be staged beside the volume (here, its directory is
+// read-only) fails the restore before the load, and the volume is as it was.
+func TestSnapshotRestoreDiscardFailureLeavesTheVolume(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	m, snaps, v, disk := volumeSnapshotVM(t)
+	f := &fakeRestoreSpark{caps: `{"snapshots":true,"snapshot_drive_overrides":true}`, disk: disk}
+	m.mkCmd = f.mkCmd(t, m.vmSockPath(v.ID))
+	require.NoError(t, os.Chmod(filepath.Dir(disk), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(disk), 0o700) })
+
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{DiscardVolumeChanges: true})
+	require.ErrorContains(t, err, `discard changes to volume "data"`)
+	require.Empty(t, f.sentLoads(), "the snapshot was loaded onto a volume that was not put back")
+	requireRolledBack(t, m, snaps, v, f, disk)
+	requireVolumeHolds(t, disk, "what the guest wrote")
+}
+
+// A read-only volume is never overwritten: Spark still compares it, and the
+// refusal says the flag does not apply to it.
+func TestSnapshotRestoreDiscardLeavesReadOnlyVolumes(t *testing.T) {
+	m, snaps, v, disk := volumeSnapshotVMWith(t, true)
+	f := &fakeRestoreSpark{caps: `{"snapshots":true,"snapshot_drive_overrides":true}`, opFault: `drive "vol0" changed since the snapshot`, disk: disk}
+	m.mkCmd = f.mkCmd(t, m.vmSockPath(v.ID))
+
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{DiscardVolumeChanges: true})
+	require.ErrorIs(t, err, ErrSnapshotVolumeChanged)
+	require.Contains(t, err.Error(), "never overwritten")
+	require.NotContains(t, err.Error(), "run the restore again")
+	require.Equal(t, []string{"what the guest wrote"}, f.volumeAtLoad())
+	requireRolledBack(t, m, snaps, v, f, disk)
 }

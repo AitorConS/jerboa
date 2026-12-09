@@ -69,7 +69,11 @@ upgraded in place: their history is in the git history of this file.
   volumes untouched, when a volume changed since the snapshot (`a volume
   changed since the snapshot`, naming it) or another running VM has it. A
   graceful `jerboa stop` writes to the volumes as the guest unmounts them:
-  stop a VM you mean to restore with `jerboa stop --force`. Restoring a VM
+  stop a VM you mean to restore with `jerboa stop --force`, or restore with
+  `jerboa snapshot restore --discard-volume-changes`, which puts the
+  snapshot's copy back in each writable volume first and so discards
+  everything written to it since the snapshot (`discard_volume_changes` in
+  `VM.SnapshotRestore`; read-only volumes are never overwritten). Restoring a VM
   with volumes needs Spark 0.2.0, which this release ships; creating and
   restoring take longer, and snapshots take more space, with large volumes.
 

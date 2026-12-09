@@ -24,7 +24,7 @@ import (
 // (Firecracker on Linux, Spark on macOS); vm.Manager is not widened.
 type snapshotManager interface {
 	SnapshotCreate(ctx context.Context, id, name string) (snapshot.Info, error)
-	SnapshotRestore(ctx context.Context, id, name string) error
+	SnapshotRestore(ctx context.Context, id, name string, opts vm.RestoreOptions) error
 	SnapshotList() ([]snapshot.Entry, error)
 	SnapshotInspect(name string) (snapshot.Info, error)
 	SnapshotRemove(name string) error
@@ -92,7 +92,9 @@ func (s *Server) handleSnapshotRestore(ctx context.Context, params json.RawMessa
 	if err := s.checkRestoreVolumes(v); err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("snapshot restore %s: %v", v.ID, err)}
 	}
-	if err := sm.SnapshotRestore(ctx, v.ID, p.Name); err != nil {
+	// checkRestoreVolumes ran first: a volume another VM has is refused
+	// before any volume is overwritten.
+	if err := sm.SnapshotRestore(ctx, v.ID, p.Name, vm.RestoreOptions{DiscardVolumeChanges: p.DiscardVolumeChanges}); err != nil {
 		s.recordVMError()
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
