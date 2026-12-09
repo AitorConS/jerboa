@@ -133,6 +133,10 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (a
 		DiskSize:      r.DiskSize,
 		Recipe:        res.Recipe,
 	}
+	// A disk recipe is the disk of an image of the Rust kernel.
+	if r.IsDisk() {
+		manifest.SchemaVersion, manifest.Kernel = image.SchemaKernel, image.KernelJerboa
+	}
 	var m image.Manifest
 	if res.AlreadyCached {
 		// The store holds the recipe's disk: only the tag is written.

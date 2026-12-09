@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,9 +184,9 @@ func Push(ctx context.Context, o PushOptions) (PushResult, error) {
 }
 
 func dryRun(ctx context.Context, r *recipe.Recipe, store *cas.Store, mkfsFor MkfsFor, dir string) error {
-	mkfs, err := mkfsFor(ctx, r.Toolset.Version)
+	mkfs, err := mkfsOf(ctx, r, mkfsFor)
 	if err != nil {
-		return fmt.Errorf("push: mkfs %s: %w", r.Toolset.Version, err)
+		return fmt.Errorf("push: %w", err)
 	}
 	tmp, err := os.MkdirTemp(dir, "jerboa-push-*")
 	if err != nil {
@@ -196,6 +197,22 @@ func dryRun(ctx context.Context, r *recipe.Recipe, store *cas.Store, mkfsFor Mkf
 		return fmt.Errorf("push: the recipe does not rebuild this image: %w", err)
 	}
 	return nil
+}
+
+// mkfsOf returns the mkfs that assembles r: the one of its toolset for a
+// recipe of the C kernel, none for a disk recipe, which needs no tool.
+func mkfsOf(ctx context.Context, r *recipe.Recipe, mkfsFor MkfsFor) (string, error) {
+	if r.IsDisk() {
+		return "", nil
+	}
+	if mkfsFor == nil {
+		return "", fmt.Errorf("mkfs %s: this daemon has no kernel toolset", r.Toolset.Version)
+	}
+	mkfs, err := mkfsFor(ctx, r.Toolset.Version)
+	if err != nil {
+		return "", fmt.Errorf("mkfs %s: %w", r.Toolset.Version, err)
+	}
+	return mkfs, nil
 }
 
 // PullOptions describe one pull.
@@ -274,8 +291,16 @@ const assembledDiskMargin = 64 << 20
 // writes the recipe's files and the filesystem's metadata, and leaves the
 // rest of the declared size unallocated where the filesystem holding out
 // keeps files sparse. Counting the declared size would refuse a pull of a
-// large, mostly empty disk that fits.
+// large, mostly empty disk that fits. A disk recipe writes its chunks and
+// leaves its runs of zeros as holes, except on Windows, where a file
+// extended to its size is not sparse and takes all of it.
 func assembledDiskNeed(r *recipe.Recipe) int64 {
+	if r.IsDisk() {
+		if runtime.GOOS == "windows" {
+			return r.DiskSize
+		}
+		return r.AssembledBytes()
+	}
 	content := r.BlobBytes()
 	margin := max(int64(assembledDiskMargin), content/8)
 	if content > r.DiskSize-margin {
@@ -420,9 +445,9 @@ func Pull(ctx context.Context, o PullOptions) (PullResult, error) {
 			return res, err
 		}
 	}
-	mkfs, err := o.Mkfs(ctx, r.Toolset.Version)
+	mkfs, err := mkfsOf(ctx, r, o.Mkfs)
 	if err != nil {
-		return res, fmt.Errorf("pull: mkfs %s: %w", r.Toolset.Version, err)
+		return res, fmt.Errorf("pull: %w", err)
 	}
 	if err := recipe.Assemble(ctx, r, o.Store, mkfs, o.Out); err != nil {
 		// The blobs just downloaded were checked as they arrived; the ones

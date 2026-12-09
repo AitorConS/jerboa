@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -245,6 +247,10 @@ func (s *Server) serveWrite(w http.ResponseWriter, r *http.Request, ns, repo, ki
 			fail(w, http.StatusBadRequest, "RECIPE_INVALID", "digest mismatch")
 			return
 		}
+		if err := checkRecipe(body); err != nil {
+			fail(w, http.StatusBadRequest, "RECIPE_INVALID", err.Error())
+			return
+		}
 		var rec struct {
 			Blobs []struct {
 				Digest string `json:"digest"`
@@ -385,4 +391,76 @@ func (s *Server) Packs() []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// The registry's own checks of a recipe (src/recipe.ts of the registry,
+// checkRecipe), so that what the client pushes here is what the registry
+// takes: the schema, only the known fields, the digests it stores and a
+// sorted list of blobs.
+const (
+	recipeMediaType = "application/vnd.jerboa.image.recipe.v1+json"
+	maxRecipe       = 16 << 20
+	maxRecipeBlobs  = 100_000
+	// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER.
+	maxSafeInteger = 1<<53 - 1
+)
+
+var (
+	recipeFields = map[string]bool{
+		"schemaVersion": true, "mediaType": true, "platform": true, "architecture": true, "layout": true,
+		"config": true, "packages": true, "toolset": true, "manifest": true, "blobs": true,
+		"diskDigest": true, "diskSize": true,
+	}
+	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+func isDigest(v any) bool {
+	s, ok := v.(string)
+	return ok && digestRE.MatchString(s)
+}
+
+func checkRecipe(body []byte) error {
+	if len(body) > maxRecipe {
+		return fmt.Errorf("recipe is over %d bytes", maxRecipe)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(body, &r); err != nil || r == nil {
+		return errors.New("recipe is not a JSON object")
+	}
+	if v, _ := r["schemaVersion"].(float64); v != 1 || r["mediaType"] != recipeMediaType {
+		return errors.New("unsupported recipe schema")
+	}
+	for k := range r {
+		if !recipeFields[k] {
+			return fmt.Errorf("unknown recipe field %q", k)
+		}
+	}
+	if _, ok := r["manifest"].(string); !ok || !isDigest(r["diskDigest"]) {
+		return errors.New("recipe is incomplete")
+	}
+	toolset, _ := r["toolset"].(map[string]any)
+	if _, ok := toolset["version"].(string); !ok || !isDigest(toolset["boot"]) || !isDigest(toolset["kernel"]) {
+		return errors.New("recipe toolset is incomplete")
+	}
+	blobs, _ := r["blobs"].([]any)
+	if len(blobs) == 0 {
+		return errors.New("recipe lists no blobs")
+	}
+	if len(blobs) > maxRecipeBlobs {
+		return fmt.Errorf("recipe lists over %d blobs", maxRecipeBlobs)
+	}
+	prev := ""
+	for _, b := range blobs {
+		blob, _ := b.(map[string]any)
+		size, ok := blob["size"].(float64)
+		if !isDigest(blob["digest"]) || !ok || size < 0 || size > maxSafeInteger || size != float64(int64(size)) {
+			return errors.New("invalid blob")
+		}
+		d, _ := blob["digest"].(string)
+		if d <= prev {
+			return errors.New("blobs must be sorted and unique")
+		}
+		prev = d
+	}
+	return nil
 }

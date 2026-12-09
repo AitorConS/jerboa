@@ -258,6 +258,10 @@ func FuzzParse(f *testing.F) {
 		require.NoError(t, err)
 		require.Equal(t, data, again)
 		require.NoError(t, r.Validate())
+		if r.IsDisk() {
+			// A disk recipe names no host file: FuzzParseDisk checks it.
+			return
+		}
 		hosts, err := image.ManifestHosts(r.Manifest)
 		require.NoError(t, err)
 		listed := map[string]bool{}

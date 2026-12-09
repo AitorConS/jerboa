@@ -257,3 +257,40 @@ func TestBuild_ForTheRustKernelWithBurrow(t *testing.T) {
 	require.Equal(t, []string{"/app.js", "--port", "8080"}, got.Args)
 	require.Equal(t, []string{"ALPHA=a=b", "ZED=z"}, got.Env)
 }
+
+// recordedBuild is a Recorder that keeps what it was told.
+type recordedBuild struct {
+	rec  BuildRecord
+	disk []byte
+}
+
+func (r *recordedBuild) Record(_ context.Context, b BuildRecord) (string, error) {
+	r.rec = b
+	disk, err := os.ReadFile(b.DiskPath)
+	if err != nil {
+		return "", err
+	}
+	r.disk = disk
+	return "sha256:" + strings.Repeat("e", 64), nil
+}
+
+// A build for the Rust kernel is recorded, without a kernel toolset, with the
+// stored disk for the recorder to read, so the image can be pushed.
+func TestBuild_RecordsAnImageOfTheRustKernel(t *testing.T) {
+	store := makeStore(t)
+	rec := &recordedBuild{}
+	cfg := burrowConfig(t, &fakeBurrow{})
+	require.Nil(t, cfg.Toolset)
+	m, err := NewBuilder(store).WithRecorder(rec).Build(context.Background(), cfg)
+	require.NoError(t, err)
+	require.Equal(t, "sha256:"+strings.Repeat("e", 64), m.Recipe)
+	require.Equal(t, KernelJerboa, rec.rec.Manifest.Kernel)
+	require.Equal(t, m.DiskDigest, rec.rec.Manifest.DiskDigest)
+	_, disk, err := store.Get(m.Ref())
+	require.NoError(t, err)
+	require.Equal(t, disk, rec.rec.DiskPath)
+	require.Equal(t, "burrow image", string(rec.disk))
+	stored, _, err := store.Get(m.Ref())
+	require.NoError(t, err)
+	require.Equal(t, m.Recipe, stored.Recipe, "the recipe is remembered with the tag")
+}

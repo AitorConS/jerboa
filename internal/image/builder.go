@@ -146,6 +146,8 @@ type BuildRecord struct {
 	// RenderManifest renders the mkfs manifest with each host path replaced
 	// by hostRef(path).
 	RenderManifest func(hostRef func(string) string) string
+	// DiskPath is the stored disk, which a Recorder only reads.
+	DiskPath string
 }
 
 // Recorder keeps a record of a build, such as its image recipe, and returns
@@ -272,9 +274,9 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if err != nil {
 		return Manifest{}, fmt.Errorf("build: store: %w", err)
 	}
-	// A recipe says how mkfs of a C kernel toolset makes the disk: an image
-	// for the Rust kernel has none yet, and so cannot be pushed.
-	if b.recorder != nil && cfg.Toolset != nil && cfg.Kernel == KernelC {
+	// An image of the C kernel is recorded as the inputs mkfs of its
+	// toolset reads, one of the Rust kernel as its disk.
+	if b.recorder != nil && (cfg.Kernel == KernelJerboa || cfg.Toolset != nil) {
 		m = b.record(ctx, m, cfg)
 	}
 	return m, nil
@@ -288,6 +290,11 @@ func (b *Builder) record(ctx context.Context, m Manifest, cfg BuildConfig) Manif
 		program = "program"
 	}
 	files := append(append([]pkg.File{}, cfg.PkgFiles...), pkg.File{HostPath: cfg.BinaryPath, GuestPath: program})
+	disk, err := b.store.DiskPath(m.Ref())
+	if err != nil {
+		slog.Warn("build: image recipe not recorded; the image cannot be pushed", "image", m.Ref(), "err", err)
+		return m
+	}
 	digest, err := b.recorder.Record(ctx, BuildRecord{
 		Manifest: m,
 		Config:   cfg,
@@ -295,6 +302,7 @@ func (b *Builder) record(ctx context.Context, m Manifest, cfg BuildConfig) Manif
 		RenderManifest: func(hostRef func(string) string) string {
 			return buildManifest(cfg, hostRef)
 		},
+		DiskPath: disk,
 	})
 	if err != nil {
 		slog.Warn("build: image recipe not recorded; the image cannot be pushed", "image", m.Ref(), "err", err)

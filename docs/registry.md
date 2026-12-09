@@ -22,6 +22,18 @@ Because of this, pushes and pulls move only what changed:
 - A new version of an app uploads and downloads only the files that differ.
 - A runtime already used by any image on the registry (Node, Python…) is stored once and fetched once per machine.
 
+### Images of the Rust kernel
+
+An image built for the Rust kernel (`jerboa build --kernel jerboa`) has no `mkfs` that rebuilds its disk elsewhere, so its recipe carries the disk itself, cut into chunks of 1 MiB:
+- **The recipe** lists the disk in order, each chunk by its SHA-256, and says how many chunks of zeros lie between them. Its toolset version is `jerboa-disk/1`, which is how the hub shows it.
+- **On push** only the chunks that hold data are uploaded, and a chunk the registry already has, from this image or another, is not uploaded again.
+- **On pull:**
+  1. Your daemon fetches the chunks it doesn't have yet.
+  2. It writes them where the recipe places them, leaving the zeros as holes. No tool runs on what was downloaded.
+  3. It checks the disk byte-for-byte against the published digest, and stores it as an image of the Rust kernel.
+
+Clients that predate these recipes refuse them with an invalid toolset version instead of pulling them.
+
 ## Log in
 
 ```sh
@@ -125,7 +137,7 @@ The Sigstore trusted root is fetched through its TUF repository and cached in `~
 
 ### What a pull checks
 
-Every file, pack and recipe a pull downloads is checked against its SHA-256 digest, and the assembled disk is checked against the recipe's digest. Before assembling, the daemon also checks that the recipe's manifest reads only the recipe's own files, so a recipe cannot make `mkfs` read anything else on your machine.
+Every file, pack and recipe a pull downloads is checked against its SHA-256 digest, and the assembled disk is checked against the recipe's digest. Before assembling, the daemon also checks that the recipe's manifest reads only the recipe's own files, so a recipe cannot make `mkfs` read anything else on your machine. The recipe of an image of the Rust kernel must list exactly the disk it describes: every chunk once in its place, each the size of that place, and no file it does not use.
 
 The image's run defaults are checked too, because they reach the hypervisor's command line: a memory size such as `256M`, `1G` or `512Mi` (or a bare number of MiB) from 1 MiB to 1 TiB, at most 256 CPUs, and a VM disk of at most 16 TiB. A recipe with anything else is refused, and so is running a stored image whose defaults break these rules.
 

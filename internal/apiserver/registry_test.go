@@ -124,6 +124,80 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "jerboa tag")
 }
 
+// An image of the Rust kernel is pushed and pulled as its disk, in chunks:
+// no mkfs or kernel toolset is involved, and the pulled image boots with the
+// Rust kernel as the built one did.
+func TestRustImagePushAndPullThroughTheDaemon(t *testing.T) {
+	dir := t.TempDir()
+	store, err := image.NewStore(filepath.Join(dir, "images"))
+	require.NoError(t, err)
+	blobs, err := cas.New(filepath.Join(dir, "blobs"))
+	require.NoError(t, err)
+	socket := filepath.Join(dir, "jerboad.sock")
+	mgr := vmfake.Manager(t, "exit:0")
+	netStore, err := network.NewStore(t.TempDir())
+	require.NoError(t, err)
+	srv, err := apiserver.NewServer(mgr, netStore, socket, nil, "")
+	require.NoError(t, err)
+	srv.SetImageStore(store)
+	srv.EnableImageBuild(func(ctx context.Context, _, _ string, _ string) *exec.Cmd {
+		t.Error("a build for the Rust kernel ran mkfs")
+		return exec.CommandContext(ctx, "false")
+	})
+	srv.EnableBurrow(fakeBurrow)
+	srv.EnableRecipes(blobs, func(string) (*image.Toolset, error) {
+		t.Error("a build for the Rust kernel asked for a kernel toolset")
+		return nil, os.ErrNotExist
+	})
+	srv.EnableRegistry(func(context.Context, string) (string, error) {
+		t.Error("a push or pull of an image of the Rust kernel asked for mkfs")
+		return "", os.ErrNotExist
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	var c *api.Client
+	require.Eventually(t, func() bool {
+		var dialErr error
+		c, dialErr = api.DialWithToken(socket, "")
+		return dialErr == nil
+	}, 2*time.Second, 10*time.Millisecond)
+	defer func() { _ = c.Close() }()
+
+	reg := registrytest.New()
+	defer reg.Close()
+	ref := reg.Host() + "/alice/rust:v1"
+
+	built, err := c.ImageBuild(ctx, runnableBuild(api.BuildParams{Name: "rust", Tag: "latest", Program: "app"}),
+		buildContextTar(t, map[string][]byte{"app": hostBuildELF(), "lib/extra.so": []byte("library")}))
+	require.NoError(t, err)
+	require.Equal(t, image.KernelJerboa, built.Kernel)
+	require.NotEmpty(t, built.Recipe, "a build for the Rust kernel records a recipe")
+	_, err = c.ImageTag(ctx, api.ImageTagParams{Source: "rust:latest", Name: reg.Host() + "/alice/rust", Tag: "v1"})
+	require.NoError(t, err)
+
+	pushed, err := c.ImagePush(ctx, api.ImagePushParams{Reference: ref, Token: "push-token"})
+	require.NoError(t, err)
+	require.Equal(t, built.Recipe, pushed.Recipe)
+	require.Equal(t, pushed.Blobs, pushed.BlobsUploaded)
+
+	// Another machine: no image and no blobs.
+	require.NoError(t, c.ImageRemove(ctx, "rust:latest"))
+	require.NoError(t, c.ImageRemove(ctx, ref))
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, "blobs")))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "blobs"), 0o755))
+
+	pulled, err := c.ImagePull(ctx, api.ImagePullParams{Reference: ref})
+	require.NoError(t, err)
+	require.Equal(t, built.DiskDigest, pulled.Image.DiskDigest)
+	require.Equal(t, image.KernelJerboa, pulled.Image.Kernel)
+	m, disk, err := store.Get(ref)
+	require.NoError(t, err)
+	require.Equal(t, image.SchemaKernel, m.SchemaVersion)
+	require.Equal(t, image.KernelJerboa, m.Kernel)
+	require.FileExists(t, disk)
+}
+
 // Registry names contain a slash; run must resolve them in the store rather
 // than treat them as a disk path.
 func TestRunResolvesRegistryNamedImage(t *testing.T) {
