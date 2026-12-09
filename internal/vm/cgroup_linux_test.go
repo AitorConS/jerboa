@@ -329,6 +329,31 @@ func TestCgroupRestore_ReattachesRunningAndRemovesStale(t *testing.T) {
 	require.Nil(t, v.cgroupMgr)
 }
 
+// A daemon that dies between starting the VMM and marking the VM running
+// leaves a live VMM in its cgroup with the VM still "starting". The next
+// daemon must keep that VMM under its limits, not move it out.
+func TestCgroupRestore_KeepsLimitsOfALiveVMMWhateverTheState(t *testing.T) {
+	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+	_, err := f.apply("booting", 7, CgroupLimit{CPUShares: 100, MemoryMax: 64 << 20})
+	require.NoError(t, err)
+	_, err = f.apply("orphan", 8, CgroupLimit{CPUShares: 100})
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/daemon\n"), 0o644))
+	tree := newCgroupTree(f.mount, f.tree.selfCgroup)
+	tree.write, tree.rmdir = f.write, f.rmdir
+	v := &VM{ID: "booting", State: StateStarting}
+	tree.restore(map[string]*VM{"booting": v})
+
+	require.Equal(t, "7", f.read(t, "/svc/vm-booting", "cgroup.procs"))
+	require.Equal(t, "67108864", f.read(t, "/svc/vm-booting", "memory.max"))
+	require.NotNil(t, v.cgroupMgr, "the cgroup goes when the VM stops")
+	// A live process in a cgroup no VM claims is left where it is.
+	require.Equal(t, "8", f.read(t, "/svc/vm-orphan", "cgroup.procs"))
+	require.NotContains(t, strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs")), "7")
+	require.NotContains(t, strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs")), "8")
+}
+
 func TestCgroupApplyLimits_StopRemovesCgroup(t *testing.T) {
 	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
 	mgr := fakeManager(t, true)

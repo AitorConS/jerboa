@@ -363,12 +363,16 @@ func (t *cgroupTree) removeDir(dir string) error {
 	return fmt.Errorf("cgroup rmdir %s: %w", dir, err)
 }
 
-// restore runs at daemon start. A VM cgroup whose VM is running (its VMM
-// survived the previous daemon) is reattached so it goes when the VM stops;
-// any other VM cgroup is left from a daemon that died and is removed. It only
-// reads the tree and removes VM cgroups: the daemon moves into its leaf the
-// first time a VM asks for limits.
-func (t *cgroupTree) restore(running map[string]*VM) {
+// restore runs at daemon start. A VM cgroup that still holds processes keeps
+// them and its limits: its VMM survived the previous daemon, whether the VM
+// was running or still starting when that daemon died, and moving it out
+// would leave a VM the user limited running without limits. Such a cgroup is
+// reattached to its VM, when the store knows it, so it goes when the VM
+// stops. An empty VM cgroup is left from a VMM that exited with the previous
+// daemon and is removed. It only reads the tree and removes empty VM
+// cgroups: the daemon moves into its leaf the first time a VM asks for
+// limits.
+func (t *cgroupTree) restore(known map[string]*VM) {
 	if !t.available() {
 		return
 	}
@@ -390,7 +394,18 @@ func (t *cgroupTree) restore(running map[string]*VM) {
 			continue
 		}
 		m := &CgroupManager{vmID: id, tree: t, root: root, path: filepath.Join(root, e.Name())}
-		if v, ok := running[id]; ok {
+		pids, err := readCgroupProcs(m.path)
+		if err != nil {
+			slog.Warn("cgroup: read VM cgroup; leaving it", "vm_id", id, "cgroup", m.path, "err", err)
+			continue
+		}
+		if len(pids) > 0 {
+			v, ok := known[id]
+			if !ok {
+				slog.Warn("cgroup: VM cgroup of an unknown VM still holds processes; leaving it",
+					"vm_id", id, "cgroup", m.path, "pids", pids)
+				continue
+			}
 			v.mu.Lock()
 			v.cgroupMgr = m
 			v.mu.Unlock()
@@ -491,11 +506,9 @@ func releaseLimits(v *VM) {
 
 // restoreLimits reattaches or removes the VM cgroups a previous daemon left.
 func restoreLimits(vms []*VM) {
-	running := make(map[string]*VM)
+	known := make(map[string]*VM, len(vms))
 	for _, v := range vms {
-		if v.GetState() == StateRunning {
-			running[v.ID] = v
-		}
+		known[v.ID] = v
 	}
-	hostCgroups.restore(running)
+	hostCgroups.restore(known)
 }
