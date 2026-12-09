@@ -56,7 +56,7 @@ func TestRemoveVMLease(t *testing.T) {
 			ctx := context.Background()
 			store, err := network.NewStore(t.TempDir())
 			require.NoError(t, err)
-			_, err = store.Create("bench", "10.100.0.0/29", "bridge")
+			_, err = store.Create("bench", "10.100.0.0/29")
 			require.NoError(t, err)
 			mgr := vm.NewMockManager()
 			s := &Server{mgr: mgr, netStore: store}
@@ -84,7 +84,7 @@ func TestRemoveVMLease(t *testing.T) {
 func TestRemoveVMFailureRetainsLease(t *testing.T) {
 	store, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = store.Create("bench", "10.100.0.0/24", "bridge")
+	_, err = store.Create("bench", "10.100.0.0/24")
 	require.NoError(t, err)
 	ip, err := store.AllocateIP("bench")
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestRemoveVMReleasesStaticIP(t *testing.T) {
 	ctx := context.Background()
 	store, err := network.NewStore(t.TempDir())
 	require.NoError(t, err)
-	_, err = store.Create("bench", "10.100.0.0/24", "bridge")
+	_, err = store.Create("bench", "10.100.0.0/24")
 	require.NoError(t, err)
 	mgr := vm.NewMockManager()
 	s := &Server{mgr: mgr, netStore: store}

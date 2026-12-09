@@ -170,7 +170,7 @@ The first command that needs the daemon also starts it. See
 Requires **Go 1.27+** (`go.mod` pins the toolchain).
 
 ```bash
-git clone https://github.com/AitorConS/jerboa.git
+git clone https://github.com/JerboaVM/jerboa.git
 cd jerboa
 make build
 ```
@@ -218,7 +218,7 @@ tests/integration/, tests/e2e/                   higher-level test suites
 ## Documentation
 
 Full documentation is published at [docs.jerboa.dev](https://docs.jerboa.dev),
-maintained and deployed from [Jerboa_Public_Docs](https://github.com/AitorConS/Jerboa_Public_Docs).
+maintained and deployed from [Jerboa_Public_Docs](https://github.com/JerboaVM/Jerboa_Public_Docs).
 Its sync workflow still consumes [`docs/`](docs/) from this repository; the engine
 no longer builds or deploys the old Jekyll site. Local source references:
 

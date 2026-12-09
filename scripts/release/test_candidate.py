@@ -212,7 +212,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertRegex(c.generated_now(), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
 
     def test_promotion_rejects_failed_or_untrusted_run(self):
-        with patch.dict(os.environ,{'CANDIDATE_RUN':'1','GITHUB_REPOSITORY':'AitorConS/jerboa','MACOS_EVIDENCE':'https://example.org/report'}):
+        with patch.dict(os.environ,{'CANDIDATE_RUN':'1','GITHUB_REPOSITORY':'JerboaVM/jerboa','MACOS_EVIDENCE':'https://example.org/report'}):
             for field,value in [('conclusion','failure'),('head_branch','feature'),('event','pull_request'),('path','.github/workflows/main.yml')]:
                 result={'path':'.github/workflows/release.yml','event':'workflow_dispatch','conclusion':'success','head_branch':'main'};result[field]=value
                 with patch.object(c,'api',return_value=result),self.assertRaises(ValueError):c.authorize()
@@ -319,7 +319,7 @@ class ProtocolTests(unittest.TestCase):
                 # The Spark commit a release builds is the one its spark.lock pins.
                 Path('spark.lock').write_text(f'repo=JerboaVM/Spark\nversion=0.1.0\ncommit={"c"*40}\n')
                 values={'VERSION':'v1.0.0','GITHUB_SHA':'a'*40,'DESKTOP_SHA':'b'*40,
-                        'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'AitorConS/jerboa','GITHUB_OUTPUT':'out',**env}
+                        'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'JerboaVM/jerboa','GITHUB_OUTPUT':'out',**env}
                 with patch.dict(os.environ,values),patch.object(c,'FLOOR_SOURCE',root/c.FLOOR_SOURCE),patch.object(c,'api',side_effect=api) as called,patch.object(c,'release_notes',side_effect=notes) as noted,\
                         patch.object(c,'download',side_effect=download),patch.object(c,'verify_signature') as verify:
                     c.lock()

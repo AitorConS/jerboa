@@ -17,7 +17,7 @@ services:
       - "5432:5432"
     # Ephemeral data: postgres uses the pre-initialized /db baked into the image
     # (the app's `people` table is recreated on first request). The image also
-    # bakes an open /pg_hba.conf so bridge clients can connect — see
+    # bakes an open /pg_hba.conf so clients on the network can connect — see
     # examples/postgresql.
 
   web:

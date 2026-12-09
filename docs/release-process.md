@@ -38,7 +38,7 @@ enforces it is outside the pull request's reach:
 - **Runner job-started hook.** Install `scripts/release/kvm-runner-guard.py` and
   its launcher `kvm-runner-guard.sh` on the runner, with the launcher as the
   `ACTIONS_RUNNER_HOOK_JOB_STARTED` script (the runner accepts only `.sh`, `.ps1`
-  and `.js` hooks) and `JERBOA_KVM_REPOSITORY=AitorConS/jerboa` (see the
+  and `.js` hooks) and `JERBOA_KVM_REPOSITORY=JerboaVM/jerboa` (see the
   script's header). Before any step
   of a job it refuses pull requests whose head is another repository, events other
   than push, pull_request, workflow_dispatch and schedule, and workflows other than
@@ -220,7 +220,7 @@ checks signed published metadata, verifies both download URLs, preserves existin
 editorial notes and commits generated metadata. Verify the website workflow and Vercel
 status separately; successful dispatch means queued, not deployed.
 
-Public documentation is maintained in `AitorConS/Jerboa_Public_Docs`, with its own
+Public documentation is maintained in `JerboaVM/Jerboa_Public_Docs`, with its own
 CI and scheduled/manual sync workflow. Product promotion does not dispatch a
 documentation deployment. The old engine `Deploy Docs` workflow has been removed;
 keep `docs/` as an input to the public documentation sync.

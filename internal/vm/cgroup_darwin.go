@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os/exec"
 	"sync"
 	"syscall"
 	"time"
@@ -19,6 +20,14 @@ type CgroupManager struct {
 
 func (c *CgroupManager) Remove() error { c.once.Do(func() { close(c.done) }); return nil }
 func IsCgroupV2Available() bool        { return false }
+
+// The watchdog stops by itself once the process it samples is gone, and an
+// adopted VM has none, so there is nothing to release or restore.
+func releaseLimits(*VM)   {}
+func restoreLimits([]*VM) {}
+
+// Limits apply to the running process (defaultApplyLimits): nothing to ready.
+func defaultPrepareLimits(*VM, *exec.Cmd) (func(), error) { return func() {}, nil }
 func nativeNice(weight uint64) int {
 	if weight >= 10000 {
 		return 0

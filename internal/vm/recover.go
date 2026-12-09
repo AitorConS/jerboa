@@ -87,6 +87,7 @@ func adoptMonitor(s Store, v *VM) {
 		if cleanup != nil {
 			cleanup()
 		}
+		releaseLimits(v)
 		removeVMRuntimeFiles(v.ID)
 		if err := v.transition(StateStopped); err != nil {
 			slog.Debug("adopt monitor: transition to stopped", "vm_id", v.ID, "err", err)

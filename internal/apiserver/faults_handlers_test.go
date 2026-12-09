@@ -420,7 +420,7 @@ func TestHandlers_SnapshotFailures(t *testing.T) {
 	require.NoError(t, e.nets.Remove(faultNet))
 	_, rpcErr = e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s"})
 	requireRPCError(t, rpcErr, -32000, "not registered")
-	_, err = e.nets.Create(faultNet, "10.77.0.0/24", "bridge")
+	_, err = e.nets.Create(faultNet, "10.77.0.0/24")
 	require.NoError(t, err)
 	_, rpcErr = e.call("VM.SnapshotRestore", api.SnapshotParams{ID: info.ID, Name: "s"})
 	requireRPCError(t, rpcErr, -32000, "changed subnet or gateway")

@@ -42,7 +42,6 @@ services:
 
 networks:
   app:
-    driver: bridge
     subnet: 192.168.77.0/24
 
 volumes:
@@ -77,6 +76,8 @@ private range; on Linux it must not overlap the host's own addresses or routes
 gateway is always the first host of the subnet. An alias shared by several
 services is answered with all of them (see
 [Service Discovery]({% link getting-started.md %}#service-discovery-guest-dns)).
+A network's `driver:` (`bridge` in many Docker Compose files) is accepted and
+ignored: every network is the daemon's own switch.
 
 A `health_check` is probed every 10 seconds with a 3-second timeout, and
 three failures in a row mark the service unhealthy. An HTTP check passes on

@@ -51,7 +51,6 @@ type Collectors struct {
 
 	// Network
 	PortForwardsActive prometheus.Gauge
-	BridgeCount        prometheus.Gauge
 
 	// Up
 	StartTime prometheus.Gauge
@@ -129,10 +128,6 @@ func NewCollectors(version string) *Collectors {
 			Name: "jerboa_port_forwards_active",
 			Help: "Number of active port forwarding rules",
 		}),
-		BridgeCount: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "jerboa_bridge_count",
-			Help: "Number of active network bridges",
-		}),
 		StartTime: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "jerboa_start_time_seconds",
 			Help: "Unix timestamp of daemon start time",
@@ -144,7 +139,7 @@ func NewCollectors(version string) *Collectors {
 		c.VMStartsTotal, c.VMStopsTotal, c.VMRestartsTotal, c.VMErrorsTotal,
 		c.BuildInfo, c.ImagesTotal,
 		c.PushTotal, c.PullTotal, c.PushErrorsTotal, c.PullErrorsTotal,
-		c.PortForwardsActive, c.BridgeCount,
+		c.PortForwardsActive,
 		c.StartTime,
 	)
 

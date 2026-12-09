@@ -71,11 +71,11 @@ func TestCreateRejectsSubnetOnHostNetwork(t *testing.T) {
 	s, err := NewStore(t.TempDir())
 	require.NoError(t, err)
 
-	_, err = s.Create("lan", "192.168.1.0/24", "bridge")
+	_, err = s.Create("lan", "192.168.1.0/24")
 	require.ErrorContains(t, err, "on this host")
-	_, err = s.Create("wide", "192.168.0.0/16", "bridge")
+	_, err = s.Create("wide", "192.168.0.0/16")
 	require.ErrorContains(t, err, "on this host")
-	_, err = s.Create("other", "192.168.2.0/24", "bridge")
+	_, err = s.Create("other", "192.168.2.0/24")
 	require.NoError(t, err)
 }
 
@@ -95,7 +95,7 @@ func TestHoldsAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, held, "no networks yet")
 
-	_, err = s.Create("app", "10.100.0.0/24", "bridge")
+	_, err = s.Create("app", "10.100.0.0/24")
 	require.NoError(t, err)
 	for ip, want := range map[string]bool{"10.100.0.5": true, "10.100.0.1": true, "10.100.1.5": false, "192.168.1.20": false} {
 		held, err := s.HoldsAddress(net.ParseIP(ip))
@@ -116,7 +116,7 @@ func TestHoldsAddressDoesNotCacheAFailedRead(t *testing.T) {
 	root := t.TempDir()
 	s, err := NewStore(root)
 	require.NoError(t, err)
-	_, err = s.Create("app", "10.100.0.0/24", "bridge")
+	_, err = s.Create("app", "10.100.0.0/24")
 	require.NoError(t, err)
 	held, err := s.HoldsAddress(net.ParseIP("10.100.0.5"))
 	require.NoError(t, err)
@@ -145,7 +145,7 @@ func TestHoldsAddressSeesOutsideChangesAfterTheTTL(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, held)
 
-	_, err = other.Create("app", "10.100.0.0/24", "bridge")
+	_, err = other.Create("app", "10.100.0.0/24")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		held, err := s.HoldsAddress(net.ParseIP("10.100.0.5"))

@@ -4,7 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('guard',HERE/'kvm-runner-guard.py')
 g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
-REPO='AitorConS/jerboa'
+REPO='JerboaVM/jerboa'
 
 class GuardTests(unittest.TestCase):
     def setUp(self):

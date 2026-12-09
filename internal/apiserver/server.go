@@ -746,7 +746,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	// VM gets its own userspace network), one that publishes ports without
 	// naming a network joins the default network, created on first use.
 	// VMs that publish nothing stay without a network, as they always have:
-	// giving each of them outbound access and a neighbor on a shared bridge
+	// giving each of them outbound access and a neighbor on a shared network
 	// is not something a run without --network should do silently.
 	joinedDefault := false
 	if p.NetworkName == "" && !noNetwork && portsJoinDefaultNetwork && (len(p.PortMaps) > 0 || len(bakedPorts) > 0) {
@@ -773,11 +773,8 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	// The daemon owns each reservation until creation succeeds, rolling it back on failure.
 	assignedIP := ""
 	if p.NetworkName != "" {
-		// Only networks the daemon created can be joined. Their bridge,
-		// gateway and mask always come from the store: the daemon applies them
-		// to the host with network privileges, so a client must not be able to
-		// name another interface (eth0, docker0, a bridge of another network)
-		// or choose host routes.
+		// Only networks the daemon created can be joined. Their gateway and
+		// mask always come from the store, never from the client.
 		n, nerr := s.netStore.Get(p.NetworkName)
 		if nerr != nil {
 			return nil, &api.RPCError{Code: -32000, Message: nerr.Error()}
@@ -795,10 +792,9 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 			assignedIP = p.IPAddress
 		}
 		p.GatewayIP = n.Gateway
-		p.BridgeName = n.Bridge
 		p.SubnetMask = maskFromCIDR(n.Subnet)
 	} else {
-		p.GatewayIP, p.BridgeName, p.SubnetMask = "", "", ""
+		p.GatewayIP, p.SubnetMask = "", ""
 	}
 
 	// Inherit defaults baked into the image manifest ([run] in unikernel.toml)
@@ -847,7 +843,6 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		Attach:         p.Attach,
 		IPAddress:      p.IPAddress,
 		GatewayIP:      p.GatewayIP,
-		BridgeName:     p.BridgeName,
 		SubnetMask:     p.SubnetMask,
 		CPUShares:      p.CPUShares,
 		MemoryMax:      p.MemoryMax,
@@ -1635,14 +1630,14 @@ func (s *Server) ensureDefaultNetwork() (bool, *api.RPCError) {
 	if s.netStore == nil {
 		return false, &api.RPCError{Code: -32000, Message: "publishing ports needs a network, and this daemon has no network store"}
 	}
-	n, created, err := s.netStore.Ensure(netconst.DefaultNetwork, "bridge")
+	n, created, err := s.netStore.Ensure(netconst.DefaultNetwork)
 	if err != nil {
 		return false, &api.RPCError{Code: -32000, Message: fmt.Sprintf(
 			"publishing ports without --network uses the %q network, which cannot be used: %v. Pass --network <name>, or, if the network is damaged, remove it with 'jerboa network rm %s' and the next run creates it again",
 			netconst.DefaultNetwork, err, netconst.DefaultNetwork)}
 	}
 	if created {
-		slog.Info("created the default network for VMs that publish ports without one", "network", n.Name, "subnet", n.Subnet, "bridge", n.Bridge)
+		slog.Info("created the default network for VMs that publish ports without one", "network", n.Name, "subnet", n.Subnet)
 	}
 	return created, nil
 }
@@ -1682,7 +1677,7 @@ func (s *Server) handleNetworkCreate(params json.RawMessage) (any, *api.RPCError
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	n, err := s.netStore.Create(p.Name, p.Subnet, p.Driver)
+	n, err := s.netStore.Create(p.Name, p.Subnet)
 	if err != nil {
 		return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 	}
@@ -1722,10 +1717,9 @@ func (s *Server) handleNetworkRemove(params json.RawMessage) (any, *api.RPCError
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
 	}
-	// Refuse to remove a network that running VMs still use: Store.Remove now
-	// tears down the Linux bridge, and doing that under a live VM would sever its
-	// connectivity. Stopped VMs have already had their taps deleted, so only
-	// running ones block removal.
+	// Refuse to remove a network that running VMs still use: their leases
+	// and the subnet would go with it while they hold them. Only running VMs
+	// block removal.
 	inUse := 0
 	for _, v := range s.mgr.List() {
 		if st := v.GetState(); v.Cfg.NetworkName == p.Name && (st == vm.StateRunning || st == vm.StateRestoring) {
@@ -1742,17 +1736,10 @@ func (s *Server) handleNetworkRemove(params json.RawMessage) (any, *api.RPCError
 }
 
 func networkToInfo(n *network.Network) api.NetworkInfo {
-	driver := n.Driver
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		// The daemon's own switch, not a host bridge.
-		driver = "userspace"
-	}
 	return api.NetworkInfo{
 		Name:      n.Name,
-		Driver:    driver,
 		Subnet:    n.Subnet,
 		Gateway:   n.Gateway,
-		Bridge:    n.Bridge,
 		CreatedAt: n.CreatedAt.Format(time.RFC3339),
 	}
 }

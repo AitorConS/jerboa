@@ -441,7 +441,7 @@ func TestSystemPrune_VMs(t *testing.T) {
 
 func TestSystemPrune_VMsReleaseTheirAddresses(t *testing.T) {
 	e := newSysEnv(t)
-	_, err := e.s.netStore.Create("appnet", "10.80.0.0/24", "")
+	_, err := e.s.netStore.Create("appnet", "10.80.0.0/24")
 	require.NoError(t, err)
 	ip, err := e.s.netStore.AllocateIP("appnet")
 	require.NoError(t, err)
@@ -628,7 +628,7 @@ func TestSystemCheck_HealthyDaemonIsAllOK(t *testing.T) {
 	e := newSysEnv(t)
 	disk := e.image("web", "latest", "web disk")
 	vol := e.volume("data")
-	_, err := e.s.netStore.Create("appnet", "10.81.0.0/24", "")
+	_, err := e.s.netStore.Create("appnet", "10.81.0.0/24")
 	require.NoError(t, err)
 	e.vm("app", running, vm.Config{ImagePath: disk, NetworkName: "appnet", Volumes: []vm.VolumeMount{{DiskPath: vol.DiskPath}}})
 
@@ -804,7 +804,7 @@ func TestSystemCheck_Volumes(t *testing.T) {
 
 func TestSystemCheck_Networks(t *testing.T) {
 	e := newSysEnv(t)
-	_, err := e.s.netStore.Create("appnet", "10.82.0.0/24", "")
+	_, err := e.s.netStore.Create("appnet", "10.82.0.0/24")
 	require.NoError(t, err)
 	e.vm("ok", running, vm.Config{NetworkName: "appnet"})
 	e.vm("lost-a", stopped, vm.Config{NetworkName: "removed"})

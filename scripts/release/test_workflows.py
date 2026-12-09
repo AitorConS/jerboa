@@ -231,7 +231,7 @@ class WorkflowContracts(unittest.TestCase):
   cli=re.search(r'const PublicKeyB64 = "(RW[A-Za-z0-9+/=]+)"',(ROOT/'internal/release/config.go').read_text()).group(1)
   self.assertEqual(installer,cli)
   self.assertEqual(set(re.findall(r'RW[A-Za-z0-9+/=]{50,}',policy)),{cli})
-  self.assertIn('https://github.com/AitorConS/jerboa/security/advisories/new',policy)
+  self.assertIn('https://github.com/JerboaVM/jerboa/security/advisories/new',policy)
  def test_release_binaries_carry_no_build_paths(self):
   # Released jerboa and jerboad are built like `make build`: without the
   # runner's checkout and module cache paths.

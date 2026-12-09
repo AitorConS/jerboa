@@ -38,23 +38,9 @@ func TestManager_Start_NoPrivateRuntimeDir(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root ignores the read-only temp dir this test relies on")
 	}
-	runtimeDir.mu.Lock()
-	saved := runtimeDir.path
-	runtimeDir.path = ""
-	runtimeDir.mu.Unlock()
-	t.Cleanup(func() {
-		runtimeDir.mu.Lock()
-		runtimeDir.path = saved
-		runtimeDir.mu.Unlock()
-	})
-	// A short base: the API socket in it must fit macOS's 104-byte limit.
-	base, err := os.MkdirTemp("/tmp", "jrt")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := isolateRuntimeDir(t)
 	require.NoError(t, os.Symlink(t.TempDir(), expectedRuntimeDir(base, os.Getuid())))
 	require.NoError(t, os.Chmod(base, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(base, 0o700) })
-	t.Setenv("TMPDIR", base)
 
 	mgr := fakeManager(t, true)
 	v, err := mgr.Create(context.Background(), faultCfg(t))

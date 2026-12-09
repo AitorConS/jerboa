@@ -6,7 +6,7 @@ A two-service Jerboa compose stack:
 - **web** — a Flask app that reads rows from PostgreSQL and renders them as an
   HTML table
 
-Both services join the `app` bridge network and reach each other by service name
+Both services join the `app` network and reach each other by service name
 over the daemon's guest DNS: the web app connects to PostgreSQL at host `db`
 (`PGHOST=db` in `stack.yaml`).
 
@@ -46,7 +46,7 @@ jerboa compose down stack.yaml
 - **Open `pg_hba.conf`**: the package's baked `pg_hba` only trusts localhost and
   the old SLIRP host, so `examples/postgresql` copies an open `pg_hba.conf` into
   the image and points postgres at it with `-c hba_file=/pg_hba.conf`. Without
-  this, a client on the bridge network is rejected.
+  this, a client on the network is rejected.
 
 ## Restarting postgres
 

@@ -136,7 +136,7 @@ func TestClient_AllMethods(t *testing.T) {
 	_, err = c.Stats(ctx, "id")
 	require.NoError(t, err)
 
-	_, err = c.NetworkCreate(ctx, "net", "10.0.0.0/24", "bridge")
+	_, err = c.NetworkCreate(ctx, "net", "10.0.0.0/24")
 	require.NoError(t, err)
 	_, err = c.NetworkList(ctx)
 	require.NoError(t, err)

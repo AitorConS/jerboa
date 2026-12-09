@@ -6,7 +6,7 @@ A two-service Jerboa compose stack:
 - **web** — a Flask app that reads documents from MongoDB and renders them as an
   HTML table
 
-Both services join the `app` bridge network and reach each other by service name
+Both services join the `app` network and reach each other by service name
 over the daemon's guest DNS: the web app connects to MongoDB at host `db`
 (`MONGO_HOST=db` in `stack.yaml`).
 

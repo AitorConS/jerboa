@@ -18,7 +18,6 @@ func TestNetworkCreateAndInspect(t *testing.T) {
 	net, err := client.NetworkGet(context.Background(), "mynet")
 	require.NoError(t, err)
 	require.Equal(t, "mynet", net.Name)
-	require.Equal(t, "bridge", net.Driver)
 	require.NotEmpty(t, net.Subnet)
 }
 

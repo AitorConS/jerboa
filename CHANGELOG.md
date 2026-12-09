@@ -46,6 +46,13 @@ upgraded in place: their history is in the git history of this file.
   `/usr/local/libexec/jerboa`, beside `jerboa` and `jerboad`, each checked
   against the SHA-256 the installer pins. The `jerboad` service runs as the
   `jerboa` user in the `kvm` group with `CAP_NET_BIND_SERVICE` only.
+- **`--cpu-shares` and `--memory-max` work without root on Linux.** Each
+  VM's Spark starts in a cgroup below the daemon's own, which the
+  `jerboad` service now delegates (`Delegate=cpu memory`), instead of in
+  `/sys/fs/cgroup/jerboa`, which only root could create. Spark's VMM and
+  network processes are in it from the start, and it is removed when the VM
+  stops or, after a crash, when the daemon starts again. A daemon whose
+  cgroup is not delegated refuses the run and says how to delegate it.
 - **The macOS app carries the kernel and `burrow`** beside `jerboad`, so the
   daemon finds them without flags.
 
@@ -101,6 +108,13 @@ upgraded in place: their history is in the git history of this file.
   every platform. A VM of the C kernel is refused as such, and so is any VM
   on an ARM64 host whose VMs get a GICv2 (a Raspberry Pi 4 or 5), which
   Spark cannot snapshot: the daemon reads it from `spark --capabilities`.
+- **Network bridges and drivers.** Every network is the daemon's own switch,
+  so `jerboa network ls` no longer prints the `DRIVER` and `BRIDGE` columns,
+  its JSON and that of `network create` and `network inspect` drop the
+  `driver` and `bridge` fields, `jerboa network create --driver` is gone,
+  and so is the `jerboa_bridge_count` metric. A network created by an
+  earlier version is listed and used as before. A compose file's `driver:`
+  is still accepted, and ignored.
 
 ### Fixed
 
@@ -113,5 +127,17 @@ upgraded in place: their history is in the git history of this file.
   was ready, so a daemon killed during the boot came back with no record of
   it, and the process outlived the VM. It is now recorded as soon as it is
   launched, and the restarted daemon adopts it like any other running VM.
+- **The daemon recovers when its runtime directory is removed from the temp
+  directory.** A temp-dir cleaner (systemd-tmpfiles, macOS's periodic sweep)
+  that removed `jerboa-run-<uid>` under a running daemon made every later
+  VM start and snapshot restore fail with "bind: no such file or directory"
+  until the daemon restarted. The daemon now makes the directory again.
+- **`jerboa build`, `jerboa pkg load`, `jerboa volume seed` and
+  `jerboa volume migrate` no longer wait forever on a daemon that dies while
+  answering.** On Windows the
+  daemon's close does not always reach the CLI, which kept waiting for the
+  rest of a reply that had already begun. The CLI now gives up when a begun
+  reply sends nothing more for 15 seconds; how long the daemon works before
+  it answers is still not limited.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main

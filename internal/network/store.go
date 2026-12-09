@@ -3,8 +3,6 @@
 package network
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,33 +31,16 @@ const (
 	metaFile          = "meta.json"
 	stateFile         = "state.json"
 	defaultSubnetCIDR = "10.100.0.0/16"
-	bridgePrefix      = "jerboa-br-"
-	tapPrefix         = "jerboa-tap-"
-	// maxIfaceNameLen is the Linux interface name limit (IFNAMSIZ - 1). A bridge
-	// name derived from a network name must fit within it.
-	maxIfaceNameLen = 15
 )
 
-// deriveBridgeName returns a Linux bridge name for a network that always fits
-// within maxIfaceNameLen. Short names are used verbatim (readable, e.g.
-// "jerboa-br-app"); longer names fall back to a short hash so that a valid
-// network name can never produce an over-long, unusable bridge name.
-func deriveBridgeName(name string) string {
-	candidate := bridgePrefix + name
-	if len(candidate) <= maxIfaceNameLen {
-		return candidate
-	}
-	sum := sha256.Sum256([]byte(name))
-	return bridgePrefix + hex.EncodeToString(sum[:])[:maxIfaceNameLen-len(bridgePrefix)]
-}
-
+// Network is a network's record (meta.json). Records written before every
+// platform ran on the daemon's own switch also hold "bridge" and "driver";
+// reading ignores them, and nothing writes them any more.
 type Network struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Subnet    string    `json:"subnet"`
 	Gateway   string    `json:"gateway"`
-	Bridge    string    `json:"bridge"`
-	Driver    string    `json:"driver"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -101,7 +82,7 @@ func NewStore(dir string) (*Store, error) {
 	return &Store{root: dir}, nil
 }
 
-func (s *Store) Create(name, subnet, driver string) (*Network, error) {
+func (s *Store) Create(name, subnet string) (*Network, error) {
 	if err := validateNewNetworkName(name); err != nil {
 		return nil, err
 	}
@@ -109,7 +90,7 @@ func (s *Store) Create(name, subnet, driver string) (*Network, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.gen.Add(1)
-	return s.createLocked(name, subnet, driver)
+	return s.createLocked(name, subnet)
 }
 
 // Ensure returns the network called name, creating it with a subnet the
@@ -118,7 +99,7 @@ func (s *Store) Create(name, subnet, driver string) (*Network, error) {
 // ensure the same network all get it and exactly one creates it. A network
 // whose metadata cannot be read is reported, not replaced: it may still have
 // VMs and leases, and only the operator can decide to remove it.
-func (s *Store) Ensure(name, driver string) (n *Network, created bool, err error) {
+func (s *Store) Ensure(name string) (n *Network, created bool, err error) {
 	if err := validateNewNetworkName(name); err != nil {
 		return nil, false, err
 	}
@@ -134,7 +115,7 @@ func (s *Store) Ensure(name, driver string) (n *Network, created bool, err error
 		return nil, false, err
 	}
 	defer s.gen.Add(1)
-	n, err = s.createLocked(name, "", driver)
+	n, err = s.createLocked(name, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -156,7 +137,7 @@ func validateNewNetworkName(name string) error {
 }
 
 // createLocked is Create with s.mu held.
-func (s *Store) createLocked(name, subnet, driver string) (*Network, error) {
+func (s *Store) createLocked(name, subnet string) (*Network, error) {
 	dir, err := s.networkDir(name)
 	if err != nil {
 		return nil, err
@@ -172,15 +153,10 @@ func (s *Store) createLocked(name, subnet, driver string) (*Network, error) {
 		}
 	}
 
-	if driver == "" {
-		driver = "bridge"
-	}
-
 	// Existing subnets are needed by both branches: the auto-allocator must skip
 	// them, and an explicit subnet must be rejected if it overlaps one. Two
-	// networks sharing (or overlapping) a subnet produce duplicate kernel routes
-	// to the same range on different bridges, so traffic is routed ambiguously and
-	// published ports / inter-VM connectivity silently break.
+	// networks sharing (or overlapping) a subnet put one address on two
+	// networks, which the daemon cannot tell apart.
 	allocated, err := s.allocatedSubnetsLocked()
 	if err != nil {
 		return nil, fmt.Errorf("read existing subnets: %w", err)
@@ -210,12 +186,7 @@ func (s *Store) createLocked(name, subnet, driver string) (*Network, error) {
 		Name:      name,
 		Subnet:    ipNet.String(),
 		Gateway:   gatewayIP.String(),
-		Bridge:    deriveBridgeName(name),
-		Driver:    driver,
 		CreatedAt: time.Now().UTC(),
-	}
-	if err := s.ensureBridgeAvailableLocked(name, n.Bridge); err != nil {
-		return nil, err
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -339,8 +310,8 @@ func (s *Store) Remove(name string) error {
 // ReserveIP records ip as allocated within the named network, failing if it is
 // already assigned (ErrIPAlreadyAllocated) or falls outside the subnet. It backs
 // static-IP validation: a user-supplied --ip must be reserved so a second VM
-// cannot be given the same address (which collides on the bridge and breaks
-// both VMs' connectivity), and so the dynamic allocator skips it.
+// cannot be given the same address (which collides on the network's switch and
+// breaks both VMs' connectivity), and so the dynamic allocator skips it.
 func (s *Store) ReserveIP(name, ip string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -652,26 +623,6 @@ func overlappingSubnet(candidate *net.IPNet, allocated []allocatedNet) string {
 	return ""
 }
 
-func (s *Store) ensureBridgeAvailableLocked(name, bridge string) error {
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		return fmt.Errorf("read network dirs: %w", err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		n, err := s.readMeta(e.Name())
-		if err != nil {
-			continue
-		}
-		if n.Name != name && n.Bridge == bridge {
-			return fmt.Errorf("network %q bridge name %q collides with existing network %q", name, bridge, n.Name)
-		}
-	}
-	return nil
-}
-
 func writeNetworkMeta(dir string, n *Network) error {
 	data, err := json.MarshalIndent(n, "", "  ")
 	if err != nil {
@@ -722,7 +673,7 @@ func allocateSubnet(baseNet *net.IPNet, allocated []allocatedNet) (*net.IPNet, n
 		// Skip any candidate that overlaps an existing network, not just an exact
 		// string match: an operator-created network with a wider or offset mask
 		// must not be silently re-used under a different /24. Skip the host's own
-		// networks too, so a bridge never shadows a route the host relies on.
+		// networks too, so a network never shadows a route the host relies on.
 		if overlappingSubnet(cidr, allocated) == "" && hostConflict(cidr) == "" {
 			return cidr, firstHost(cidr), nil
 		}

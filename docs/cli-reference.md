@@ -126,6 +126,14 @@ Key flags:
 
 Notes:
 
+- On Linux, `--cpu-shares` and `--memory-max` start Spark in a cgroup
+  `vm-<id>` below the cgroup `jerboad` runs in, which must be delegated to it
+  with the controllers asked for: the service `install.sh` writes has
+  `Delegate=cpu memory`, and a daemon started by hand can run under
+  `systemd-run --user -p Delegate=yes jerboad ...`. The daemon moves itself
+  into the child cgroup `daemon` the first time a VM asks for a limit, as
+  cgroup v2 requires. Without delegation the run fails and says which
+  controllers are missing; it never starts the VM without its limits.
 - `--attach` requests an opt-in framed `VM.Attach` stream: console bytes remain
   separate from a terminal result, so a failed VM makes the CLI exit nonzero.
   Older daemons still send raw console bytes and cannot report terminal status
@@ -581,11 +589,16 @@ Flags:
   route the host already has, nor hold the guest DNS address 10.53.0.53. The
   gateway is the subnet's first address. Without `--subnet`, a free /24 in
   10.100.0.0/16 is chosen.
-- `--driver` (currently `bridge`)
 
-The name `none` is reserved: `jerboa run --network none` means no network.
+Every network is the daemon's own userspace switch, on every platform, so
+there is no driver to choose. The name `none` is reserved: `jerboa run
+--network none` means no network.
 
 ### `jerboa network ls`
+
+Prints `NAME`, `SUBNET` and `GATEWAY`; `--output json` prints `name`,
+`subnet`, `gateway` and `created_at` for each network.
+
 ### `jerboa network inspect <name>`
 ### `jerboa network rm <name>`
 
@@ -594,7 +607,7 @@ The name `none` is reserved: `jerboa run --network none` means no network.
 On Linux, a VM reaches its published ports through a
 managed network. `jerboa run -p 8080:80 app` without `--network`, and a run of
 an image with `[run] ports`, put the VM on a network called `default`, as
-Docker's default bridge does. The daemon creates it the first time a VM needs
+Docker's default bridge network does. The daemon creates it the first time a VM needs
 it, with a free /24 in 10.100.0.0/16 chosen like `network create` without
 `--subnet`, and reuses it afterwards. The daemon makes this choice, so it
 holds for every client of the daemon, not only the CLI.
