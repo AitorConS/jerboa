@@ -191,6 +191,9 @@ aliases and publications from the VM's own configuration.
 
 ## macOS acceptance harnesses
 
+The harness below has not been updated for the Rust kernel yet: it still
+passes `--tools-dir`, which `jerboad` no longer takes, and fails until it is.
+
 The daemon/CLI acceptance runs an isolated `jerboad` (its own `HOME`,
 `TMPDIR`, socket and dynamic ports) against real HVF guests:
 
