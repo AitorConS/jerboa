@@ -273,6 +273,14 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 		slog.Warn("jerboad: image store unavailable", "err", ierr)
 	} else {
 		imgStore = store
+		// Images of the C kernel are no longer listed or run; say which
+		// ones still take space, and how to remove them.
+		if old, err := store.CKernelRefs(); err != nil {
+			slog.Warn("jerboad: cannot look for images of the C kernel", "err", err)
+		} else if len(old) > 0 {
+			slog.Warn("jerboad: images built for the C kernel are kept on disk but no longer listed or run; rebuild them, or remove each with jerboa rmi",
+				"count", len(old), "images", strings.Join(old, " "))
+		}
 	}
 	trusted := func(path, digest string) bool { return imgStore != nil && imgStore.Trusted(path, digest) }
 

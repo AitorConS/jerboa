@@ -29,6 +29,9 @@ func TestStore_ImageOfTheCKernel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1, "the other images are still listed")
 	require.Equal(t, "rust", list[0].Name)
+	old2, err := s.CKernelRefs()
+	require.NoError(t, err)
+	require.Equal(t, []string{"hello:latest"}, old2, "the daemon names the images it no longer lists")
 
 	_, _, err = s.Get("hello:latest")
 	require.ErrorIs(t, err, ErrCKernel)
@@ -37,4 +40,7 @@ func TestStore_ImageOfTheCKernel(t *testing.T) {
 	require.NoError(t, s.Remove("hello:latest"))
 	_, _, err = s.Get("hello:latest")
 	require.ErrorIs(t, err, ErrNotFound)
+	old2, err = s.CKernelRefs()
+	require.NoError(t, err)
+	require.Empty(t, old2)
 }

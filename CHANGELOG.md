@@ -65,8 +65,10 @@ Which versions exist, and where:
   only, on every platform. `jerboa build --kernel` and `--layout`,
   `jerboad --tools-dir` and `--spark-kernel`, and `jerboa kernel` are gone,
   and `~/.jerboa/tools` is no longer read or written. An image of the C
-  kernel (manifest schema 1) is refused with a message to rebuild it, and
-  `jerboa pull` refuses a C-kernel recipe. Volumes are Burrow only: TFS
+  kernel (manifest schema 1) is no longer listed and is refused with a
+  message to rebuild or remove it; its disk stays until `jerboa rmi`, and
+  `jerboad` names such images in a warning when it starts and `jerboa
+  system check` reports each one. `jerboa pull` refuses a C-kernel recipe. Volumes are Burrow only: TFS
   volumes and `jerboa volume convert` are gone. The kernel source moved out
   of this repository; `rust-kernel.lock` at the root pins the Rust kernel.
 

@@ -776,7 +776,7 @@ Checks that this machine, the daemon and everything the daemon stores are in ord
                        -> jerboa rmi web:latest, then build or pull it again
 ```
 
-What it looks at: the CLI's config and credentials files, hardware virtualization, whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations), and the kernel toolset.
+What it looks at: the CLI's config and credentials files, hardware virtualization, whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations). An image built for the C kernel by a release before 0.1.0 is reported as an error with the `jerboa rmi` that removes it: such images are no longer listed or run, but their disks stay until removed.
 
 | Flag | Meaning |
 |---|---|

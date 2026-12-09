@@ -318,6 +318,11 @@ func (s *Store) List() ([]Manifest, error) {
 			// prune drops it.
 			continue
 		}
+		if errors.Is(err, ErrCKernel) {
+			// Reported once at daemon start (CKernelRefs) and by jerboa
+			// system check, with how to remove it.
+			continue
+		}
 		if err != nil {
 			// A manifest that no longer parses names one broken image; the
 			// rest of the store is still there and must stay listed.
@@ -326,6 +331,26 @@ func (s *Store) List() ([]Manifest, error) {
 		}
 		out = append(out, m)
 	}
+	return out, nil
+}
+
+// CKernelRefs returns, sorted, the names of the images in the store that were
+// built for the C kernel. List leaves them out and they no longer run, but
+// their disks stay until they are removed by name, so the daemon names them.
+func (s *Store) CKernelRefs() ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	refs, err := s.readRefs()
+	if err != nil {
+		return nil, fmt.Errorf("image store: %w", err)
+	}
+	var out []string
+	for ref, sha := range refs {
+		if _, err := s.readRefManifest(sha, ref); errors.Is(err, ErrCKernel) {
+			out = append(out, ref)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

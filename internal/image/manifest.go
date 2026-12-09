@@ -75,7 +75,7 @@ type Config struct {
 
 // ErrCKernel is the error of an image built for the C kernel, which Jerboa no
 // longer runs.
-var ErrCKernel = errors.New("the image was built for the C kernel, which Jerboa no longer runs: rebuild it with this version of jerboa")
+var ErrCKernel = errors.New("the image was built for the C kernel, which Jerboa no longer runs: rebuild it with this version of jerboa, or remove it with jerboa rmi")
 
 // Ref returns the canonical name:tag reference string.
 func (m Manifest) Ref() string {
