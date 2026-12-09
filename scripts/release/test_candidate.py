@@ -303,9 +303,11 @@ class ProtocolTests(unittest.TestCase):
         with patch.object(c,'FLOOR_SOURCE',Path(__file__).resolve().parents[2]/c.FLOOR_SOURCE):
             self.assertRegex(c.committed_floor(),r'^\d{4}-')
 
-    def lock(self,stable,runtime=None,notes=None,**env):
+    def lock(self,stable,runtime=None,notes=None,tagged='c'*40,**env):
         compare,checks=runtime or ({'status':'ahead'},{'check_runs':[{'name':'tests','status':'completed','conclusion':'success'},{'name':'ab','status':'completed','conclusion':'skipped'}]})
-        def api(path):return compare if '/compare/' in path else checks
+        def api(path):
+            if path==f'repos/{c.RUNTIME_REPOSITORY}/commits/v0.1.0':return {'sha':tagged}
+            return compare if '/compare/' in path else checks
         def download(url,target):
             if url.endswith('.minisig'):Path(target).write_bytes(b'signature')
             else:c.write_json(target,stable)
@@ -339,6 +341,10 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn(f'runtime_sha={"c"*40}\n',out)
         # A dispatch input cannot name another Spark commit.
         self.assertEqual(self.lock(self.stable(),RUNTIME_SHA='d'*40)[0]['runtime_sha'],'c'*40)
+        # The lock must pin the commit its release tag points at: an annotated
+        # tag object, or any other commit, is refused before anything is built.
+        with self.assertRaisesRegex(ValueError,'tag v0.1.0 of JerboaVM/Spark is commit '+'e'*40):
+            self.lock(self.stable(),tagged='e'*40)
         self.assertEqual(lock['min_stable_generated'],'2026-11-13T19:07:13Z')
         self.assertIn('min_stable_generated=2026-11-13T19:07:13Z\n',out)
         self.assertFalse([k for k in lock if 'kernel' in k])

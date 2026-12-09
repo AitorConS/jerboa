@@ -231,8 +231,16 @@ def dependabot_update(run):
     return run.get('name') == 'Dependabot' and (run.get('app') or {}).get('slug') == 'github-actions'
 
 
-def check_runtime(revision):
-    """The hypervisor commit must be on its repository's main with green checks."""
+def check_runtime(revision, release):
+    """The hypervisor commit must be the one its release tag points at, on its
+    repository's main, with green checks."""
+    # The commits API peels an annotated tag to its commit. A lock that pins
+    # the tag object, or another commit, would build a Spark on macOS that is
+    # not the one the other platforms download.
+    tagged = api(f'repos/{RUNTIME_REPOSITORY}/commits/v{release}').get('sha')
+    if tagged != revision:
+        raise ValueError(f'spark.lock pins commit {revision}, but tag v{release} of {RUNTIME_REPOSITORY} is commit {tagged}; '
+                         'pin the commit the tag points at')
     compare = api(f'repos/{RUNTIME_REPOSITORY}/compare/{revision}...main')
     if compare.get('status') not in ('identical', 'ahead'):
         raise ValueError(f'runtime_sha {revision} is not on the main branch of {RUNTIME_REPOSITORY}; '
@@ -328,7 +336,7 @@ def lock():
              'run_id': os.environ['GITHUB_RUN_ID'], 'repository': os.environ['GITHUB_REPOSITORY'],
              'toolchains': {'go': '1.27.4', 'node': '22', 'rust': '1.97.0'}}
     release_notes(v)
-    check_runtime(value['runtime_sha'])
+    check_runtime(value['runtime_sha'], read_lock(SPARK_LOCK)['version'])
     with tempfile.TemporaryDirectory() as tmp:
         stable = live_stable(tmp)
     value['min_stable_generated'] = stable_floor(stable)

@@ -166,7 +166,8 @@ Nothing below is entered or remembered by the operator; the `inputs` job
   the pinned tag (`gh attestation verify --signer-workflow --source-ref`). The Mac package carries the
   kernel (`bin/jkernel`, aarch64) and burrow beside `jerboad`, fetched the
   same way by `scripts/rust-kernel.sh` with `REQUIRE_PROVENANCE=1`; its Spark
-  is built from source at `spark.lock`'s commit.
+  is built from source at `spark.lock`'s commit, which `candidate.py lock`
+  requires to be the commit of the Spark release tag.
 - **Restart.** Promotion refuses a version lower than the live one, except
   once: the stable manifest of v0.64.0, the last release before the restart
   at 0.1.0, may be replaced by a 0.1.x release.
