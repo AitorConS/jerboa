@@ -5,6 +5,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -195,4 +196,30 @@ func TestRecover_EndsTheVMMOfAStartThatWasNotRecorded(t *testing.T) {
 			assert.NoFileExists(t, nativeFCSocketPath(v.ID))
 		})
 	}
+}
+
+// A start that fails before any VMM is launched (here its boot disk cannot
+// be copied) records the VM as stopped: the starting record written before
+// the launch does not stay on disk, where the next daemon would take it for
+// a VM it had to recover.
+func TestStart_FailureBeforeLaunchRecordsStopped(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "vms")
+	spawns := always("block")
+	m := newFakeSparkManager(t, spawns.cmd, WithFCStore(NewFileStore(dir)))
+	cfg := faultCfg(t)
+	v, err := m.Create(context.Background(), cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(cfg.ImagePath))
+
+	err = m.Start(context.Background(), v.ID)
+	require.ErrorContains(t, err, "copy rootfs")
+	assert.Zero(t, spawns.n.Load())
+	assert.Equal(t, StateStopped, v.GetState())
+
+	reopened := NewFileStore(dir)
+	require.NoError(t, reopened.Restore())
+	got, err := reopened.Get(v.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StateStopped, got.GetState(), "the store kept the record of a start that never launched")
+	assert.False(t, got.DaemonRecovered)
 }
