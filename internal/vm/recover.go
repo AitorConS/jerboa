@@ -30,7 +30,9 @@ const adoptPollInterval = 2 * time.Second
 // the VM is re-adopted: its process handle is reattached so
 // stop/signal keep working, and a goroutine polls for the process's eventual
 // exit. Otherwise the VM is marked stopped and flagged as daemon-recovered
-// (the historical behavior). A non-positive pid always takes the stopped path.
+// (the historical behavior). A non-positive pid always takes the stopped path;
+// a VM starting with no pid first has a VMM launched for it ended
+// (endUnrecordedSupervisor).
 //
 // It returns true when the in-memory state diverged from the store (the dead
 // path) and must be persisted by the caller. The caller is responsible for
@@ -45,6 +47,9 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 		go adoptMonitor(s, v)
 		return false
 	}
+	if v.State == StateStarting && pid <= 0 {
+		endUnrecordedSupervisor(v.ID)
+	}
 	slog.Info("restore: marking vm as stopped (daemon restart)", "vm_id", v.ID)
 	v.State = StateStopped
 	now := time.Now()
@@ -53,6 +58,33 @@ func recoverVM(s Store, v *VM, pid int) (needsSave bool) {
 	close(v.done)
 	removeVMRuntimeFiles(v.ID)
 	return true
+}
+
+// unrecordedSupervisorExitWait bounds how long recovery waits for the VMM it
+// ended to be gone before it removes the files that VMM had open.
+const unrecordedSupervisorExitWait = 5 * time.Second
+
+// endUnrecordedSupervisor ends the VMM of a VM the last daemon was starting
+// when it died. Start records the VM as starting before it launches the VMM
+// and records the VMM's pid only once it is launched, so a VM recorded as
+// starting with no pid may have a VMM that nothing knows of and nothing would
+// ever stop. It is found by its API socket, which names the VM, and ended the
+// way a start that fails after launch ends it: the guest never finished
+// booting, and the user's start already failed with the daemon.
+func endUnrecordedSupervisor(id string) {
+	pid := findNativeFCSupervisor(id)
+	if pid <= 0 {
+		return
+	}
+	slog.Warn("restore: ending the VMM of a start the daemon did not finish", "vm_id", id, "pid", pid)
+	killPID(pid)
+	deadline := time.Now().Add(unrecordedSupervisorExitWait)
+	for processAlive(pid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if processAlive(pid) {
+		slog.Warn("restore: the VMM of an unfinished start is still exiting", "vm_id", id, "pid", pid)
+	}
 }
 
 // removeVMRuntimeFiles removes what the supervisor of a VM known to be dead

@@ -21,24 +21,24 @@ type savedState struct {
 }
 
 // recordingStore remembers every state it was asked to persist and can fail
-// the save of one state.
+// the saves failOn picks.
 type recordingStore struct {
 	Store
 	mu     sync.Mutex
 	saves  []savedState
-	failOn State
+	failOn func(savedState) bool
 }
 
 func (s *recordingStore) Save(v *VM) error {
-	st := v.GetState()
+	saved := savedState{v.GetState(), vmPID(v)}
 	err := errors.New("injected disk failure")
-	if st != s.failOn {
+	if s.failOn == nil || !s.failOn(saved) {
 		err = s.Store.Save(v)
 	}
 	// Noted once the write is over, so a test that waits for a save does
 	// not go on while it is still being written.
 	s.mu.Lock()
-	s.saves = append(s.saves, savedState{st, vmPID(v)})
+	s.saves = append(s.saves, saved)
 	s.mu.Unlock()
 	return err
 }
@@ -75,22 +75,26 @@ func TestStart_RecordsTheVMMBeforeItIsReady(t *testing.T) {
 		store.stopRecorded(t)
 	})
 
-	var starting *savedState
+	var starting []savedState
 	for _, s := range store.saved() {
 		if s.state == StateStarting {
-			starting = &s
-			break
+			starting = append(starting, s)
 		}
 	}
-	require.NotNil(t, starting, "the VM was never recorded while it was starting")
+	require.Len(t, starting, 2, "the VM was not recorded as starting before and after its VMM was launched")
+	// Recorded before the launch, so a daemon that dies before it records
+	// the pid leaves a VM whose VMM the next one looks for:
+	// TestRecover_EndsTheVMMOfAStartThatWasNotRecorded.
+	assert.Zero(t, starting[0].pid, "a pid was recorded before the VMM was launched")
 	// A starting record that names a live VMM is adopted on the next start:
 	// TestFaults_SurvivingHypervisorIsAdoptedAndStaysControllable.
-	assert.Equal(t, vmPID(v), starting.pid, "the starting record does not name the VMM")
+	assert.Equal(t, vmPID(v), starting[1].pid, "the starting record does not name the VMM")
 }
 
 // A start whose VMM cannot be recorded does not leave the VMM running.
 func TestStart_UnrecordableStartEndsTheVMM(t *testing.T) {
-	store := &recordingStore{Store: NewFileStore(filepath.Join(t.TempDir(), "vms")), failOn: StateStarting}
+	store := &recordingStore{Store: NewFileStore(filepath.Join(t.TempDir(), "vms")),
+		failOn: func(s savedState) bool { return s.state == StateStarting && s.pid > 0 }}
 	m := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
 	v, err := m.Create(context.Background(), faultCfg(t))
 	require.NoError(t, err)
@@ -109,4 +113,86 @@ func TestStart_UnrecordableStartEndsTheVMM(t *testing.T) {
 	require.Positive(t, pid)
 	assert.Eventually(t, func() bool { return !processAlive(pid) }, 10*time.Second, 20*time.Millisecond,
 		"the VMM of a start that failed is still running")
+}
+
+// A start that cannot be recorded before its VMM is launched launches none.
+func TestStart_UnrecordableStartLaunchesNoVMM(t *testing.T) {
+	store := &recordingStore{Store: NewFileStore(filepath.Join(t.TempDir(), "vms")),
+		failOn: func(s savedState) bool { return s.state == StateStarting }}
+	spawns := always("block")
+	m := newFakeSparkManager(t, spawns.cmd, WithFCStore(store))
+	v, err := m.Create(context.Background(), faultCfg(t))
+	require.NoError(t, err)
+
+	err = m.Start(context.Background(), v.ID)
+	require.ErrorContains(t, err, "record start: injected disk failure")
+	assert.Equal(t, StateStopped, v.GetState())
+	assert.Zero(t, spawns.n.Load(), "a VMM was launched for a start that was not recorded")
+}
+
+// dyingStore is the registry of a daemon that dies the moment its VMM is
+// launched: the save that would record the VMM's pid never reaches the disk,
+// and the start that asked for it goes no further until released.
+type dyingStore struct {
+	Store
+	died    chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *dyingStore) Save(v *VM) error {
+	if v.GetState() == StateStarting && vmPID(v) > 0 {
+		s.once.Do(func() { close(s.died) })
+		<-s.release
+		return errors.New("the daemon is dead")
+	}
+	return s.Store.Save(v)
+}
+
+// A daemon killed after it launched a VMM and before it recorded the VMM's
+// pid leaves the VMM running. The next daemon must end it: nothing else
+// knows of it, and it would outlive its VM.
+func TestRecover_EndsTheVMMOfAStartThatWasNotRecorded(t *testing.T) {
+	for _, kind := range []string{"file", "sqlite"} {
+		t.Run(kind, func(t *testing.T) {
+			var first Store
+			var reopen func() Store
+			switch kind {
+			case "file":
+				dir := t.TempDir()
+				first = restored(t, dir)
+				reopen = func() Store { return restored(t, dir) }
+			case "sqlite":
+				path := filepath.Join(t.TempDir(), "vms.db")
+				first = restoredSQLite(t, path)
+				reopen = func() Store { return restoredSQLite(t, path) }
+			}
+			store := &dyingStore{Store: first, died: make(chan struct{}), release: make(chan struct{})}
+			m := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
+			v, err := m.Create(context.Background(), faultCfg(t))
+			require.NoError(t, err)
+			started := make(chan error, 1)
+			go func() { started <- m.Start(context.Background(), v.ID) }()
+			t.Cleanup(func() {
+				close(store.release)
+				<-started
+				waitDone(t, v)
+			})
+			select {
+			case <-store.died:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the VMM was never launched")
+			}
+			pid := vmPID(v)
+			require.True(t, processOwnsVM(pid, v.ID), "the launched process is not the VM's VMM")
+
+			// The next daemon opens the same registry.
+			got, err := reopen().Get(v.ID)
+			require.NoError(t, err)
+			assert.Equal(t, StateStopped, got.GetState())
+			assert.True(t, got.DaemonRecovered)
+			assert.False(t, processAlive(pid), "the VMM of a start the daemon did not record outlived it")
+			assert.NoFileExists(t, nativeFCSocketPath(v.ID))
+		})
+	}
 }

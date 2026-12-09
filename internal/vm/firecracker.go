@@ -189,6 +189,15 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if err := v.transition(StateStarting); err != nil {
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
 	}
+	// Recorded before the VMM is launched: a daemon that dies between the
+	// launch and the record of its pid below leaves a VM that is starting
+	// with no pid, whose VMM the next daemon looks for by its socket and
+	// ends. A VM still recorded as created would be left with a VMM nothing
+	// knows of.
+	if err := m.store.Save(v); err != nil {
+		_ = v.transition(StateStopped)
+		return fmt.Errorf(vmmName+" start %s: record start: %w", id, err)
+	}
 
 	// Boot off a private per-VM clone of the base image. Firecracker opens the
 	// root drive read-write with no copy-on-write, so pointing several VMs at the

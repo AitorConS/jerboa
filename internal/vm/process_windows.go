@@ -5,6 +5,7 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"unsafe"
 
@@ -24,6 +25,25 @@ func processIsNativeFCSupervisor(pid int, vmID string) bool {
 	}
 	args, err := windows.DecomposeCommandLine(line)
 	return err == nil && supervisorArgs(args, nativeFCSocketPath(vmID))
+}
+
+// findNativeFCSupervisor returns the pid of a live Spark supervisor of vmID,
+// or 0 when there is none. It is for a VMM whose pid was never recorded: the
+// API socket on its command line names the VM, as processOwnsVM checks.
+func findNativeFCSupervisor(vmID string) int {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(snap) //nolint:errcheck // read-only snapshot handle
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	self := uint32(os.Getpid())
+	for err = windows.Process32First(snap, &entry); err == nil; err = windows.Process32Next(snap, &entry) {
+		if entry.ProcessID != 0 && entry.ProcessID != self && processIsNativeFCSupervisor(int(entry.ProcessID), vmID) {
+			return int(entry.ProcessID)
+		}
+	}
+	return 0
 }
 
 // supervisorArgs reports whether args name socket as the API socket.

@@ -629,12 +629,14 @@ func TestFaults_LifecycleIsPersistedAtEachStep(t *testing.T) {
 }
 
 func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
-	// Start records the VM twice once its VMM is launched: starting, with
-	// the VMM's pid, then running. Either write may fail.
+	// Start records the VM as starting before it launches the VMM, then
+	// twice once the VMM is launched: starting, with the VMM's pid, then
+	// running. Any of the writes may fail.
 	writes := []struct {
-		name string
-		want string
-	}{{"starting", "record starting state"}, {"running", "record running state"}}
+		name     string
+		want     string
+		launched bool
+	}{{"start", "record start", false}, {"starting", "record starting state", true}, {"running", "record running state", true}}
 	for nth, w := range writes {
 		for _, f := range durabletest.Failures() {
 			t.Run(w.name+"/"+f.Name, func(t *testing.T) {
@@ -652,6 +654,9 @@ func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
 				// its own goroutine. Wait for that write, or it lands in the
 				// directory while the test removes it.
 				t.Cleanup(func() {
+					if vmPID(v) == 0 {
+						return // never launched: no monitor writes
+					}
 					_ = mgr.Kill(context.Background(), v.ID)
 					deadline := time.Now().Add(10 * time.Second)
 					for !stopRecorded() && time.Now().Before(deadline) {
@@ -667,6 +672,13 @@ func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
 				// knows about the running VM. A fault after the rename leaves the
 				// state written, so both outcomes are legitimate; what must never
 				// happen is a running process the registry does not know.
+				if err != nil && !w.launched {
+					// Nothing was launched: there is no process to end.
+					require.ErrorContains(t, err, w.want)
+					assert.Equal(t, StateStopped, v.GetState())
+					assert.Zero(t, vmPID(v), "a VMM was launched for a start that was not recorded")
+					return
+				}
 				if err != nil {
 					require.ErrorContains(t, err, w.want)
 					waitDone(t, v)

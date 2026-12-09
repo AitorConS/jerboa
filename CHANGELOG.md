@@ -146,6 +146,13 @@ upgraded in place: their history is in the git history of this file.
   was ready, so a daemon killed during the boot came back with no record of
   it, and the process outlived the VM. It is now recorded as soon as it is
   launched, and the restarted daemon adopts it like any other running VM.
+- **A daemon killed just as it launched a VM's Spark process no longer leaves
+  that process running.** Between the launch and the record of its process
+  the VM was still recorded as created (or, for a snapshot restore, the
+  restore journal named no process), so the restarted daemon knew of nothing
+  to stop. A VM is now recorded as starting before its Spark process is
+  launched, and the restarted daemon finds the process of a start or restore
+  it did not finish by the VM's API socket, ends it and marks the VM stopped.
 - **The daemon recovers when its runtime directory is removed from the temp
   directory.** A temp-dir cleaner (systemd-tmpfiles, macOS's periodic sweep)
   that removed `jerboa-run-<uid>` under a running daemon made every later
