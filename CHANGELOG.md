@@ -144,6 +144,11 @@ Which versions exist, and where:
   Spark tells that kernel to ask the network's gateway for names, and the
   daemon answered only at its own resolver address, so lookups of other VMs
   and of public hosts timed out. The daemon now answers at the gateway too.
+- **A VM that was booting when the daemon was killed no longer leaves its
+  Spark process running.** The daemon recorded the process only once the VM
+  was ready, so a daemon killed during the boot came back with no record of
+  it, and the process outlived the VM. It is now recorded as soon as it is
+  launched, and the restarted daemon adopts it like any other running VM.
 
 ## [0.64.0] - 2026-12-04
 

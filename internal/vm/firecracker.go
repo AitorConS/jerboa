@@ -286,6 +286,13 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		_ = cmd.Process.Kill()
 		m.monitor(v, cmd, exit, sockPath, cfgPath, vmmLog, rootfs)
 	}
+	// The VMM outlives a daemon that dies while it boots. Recording its pid
+	// now, while the VM is still starting, lets the next daemon start adopt
+	// it (or find it gone) instead of leaving a process nothing knows of.
+	if err := m.store.Save(v); err != nil {
+		abort()
+		return fmt.Errorf(vmmName+" start %s: record starting state: %w", id, err)
+	}
 	if err := awaitFCReady(ctx, sockPath, exit); err != nil {
 		// Before abort: the monitor deletes the config the VMM is asked about.
 		err = m.explainFCStart(ctx, cfgPath, err)
