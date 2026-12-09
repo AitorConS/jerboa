@@ -359,12 +359,17 @@ func TestCgroupRestore_ReattachesRunningAndRemovesStale(t *testing.T) {
 	require.Nil(t, v.cgroupMgr)
 }
 
-// A daemon that dies between starting the VMM and marking the VM running
-// leaves a live VMM in its cgroup with the VM still "starting". The next
-// daemon must keep that VMM under its limits, not move it out.
-func TestCgroupRestore_KeepsLimitsOfALiveVMMWhateverTheState(t *testing.T) {
+// By the time limits are restored the store has re-adopted every VM whose
+// VMM survived (one saved while starting included) as running. A VM that is
+// not running has no VMM to adopt: what is left in its cgroup (a
+// --vmm-child or usernet that outlived its supervisor) is killed and the
+// cgroup removed, since nothing would stop it otherwise. A live cgroup no VM
+// claims is left where it is.
+func TestCgroupRestore_KillsWhatOutlivedAVMThatIsNotRunning(t *testing.T) {
 	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
-	_, err := f.apply("booting", 7, CgroupLimit{CPUShares: 100, MemoryMax: 64 << 20})
+	_, err := f.apply("adopted", 6, CgroupLimit{CPUShares: 100, MemoryMax: 64 << 20})
+	require.NoError(t, err)
+	_, err = f.apply("stopped", 7, CgroupLimit{CPUShares: 100})
 	require.NoError(t, err)
 	_, err = f.apply("orphan", 8, CgroupLimit{CPUShares: 100})
 	require.NoError(t, err)
@@ -372,16 +377,23 @@ func TestCgroupRestore_KeepsLimitsOfALiveVMMWhateverTheState(t *testing.T) {
 	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/svc/daemon\n"), 0o644))
 	tree := newCgroupTree(f.mount, f.tree.selfCgroup)
 	tree.write, tree.rmdir, tree.kill = f.write, f.rmdir, f.kill
-	v := &VM{ID: "booting", State: StateStarting}
-	tree.restore(map[string]*VM{"booting": v})
+	adopted := &VM{ID: "adopted", State: StateRunning}
+	stopped := &VM{ID: "stopped", State: StateStopped}
+	tree.restore(map[string]*VM{"adopted": adopted, "stopped": stopped})
 
-	require.Equal(t, "7", f.read(t, "/svc/vm-booting", "cgroup.procs"))
-	require.Equal(t, "67108864", f.read(t, "/svc/vm-booting", "memory.max"))
-	require.NotNil(t, v.cgroupMgr, "the cgroup goes when the VM stops")
-	// A live process in a cgroup no VM claims is left where it is.
+	require.Equal(t, "6", f.read(t, "/svc/vm-adopted", "cgroup.procs"))
+	require.Equal(t, "67108864", f.read(t, "/svc/vm-adopted", "memory.max"))
+	require.NotNil(t, adopted.cgroupMgr, "the cgroup goes when the VM stops")
+
+	require.NoDirExists(t, f.dir("/svc/vm-stopped"))
+	require.Nil(t, stopped.cgroupMgr)
+	require.Equal(t, []string{"7"}, f.killed)
+
 	require.Equal(t, "8", f.read(t, "/svc/vm-orphan", "cgroup.procs"))
-	require.NotContains(t, strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs")), "7")
-	require.NotContains(t, strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs")), "8")
+	daemon := strings.Fields(f.read(t, "/svc/daemon", "cgroup.procs"))
+	for _, pid := range []string{"6", "7", "8"} {
+		require.NotContains(t, daemon, pid)
+	}
 }
 
 func TestCgroupApplyLimits_StopRemovesCgroup(t *testing.T) {

@@ -397,13 +397,15 @@ func (t *cgroupTree) removeDir(dir string) error {
 	return fmt.Errorf("cgroup rmdir %s: %w", dir, err)
 }
 
-// restore runs at daemon start. A VM cgroup that still holds processes keeps
-// them and its limits: its VMM survived the previous daemon, whether the VM
-// was running or still starting when that daemon died, and moving it out
-// would leave a VM the user limited running without limits. Such a cgroup is
-// reattached to its VM, when the store knows it, so it goes when the VM
-// stops. An empty VM cgroup is left from a VMM that exited with the previous
-// daemon and is removed. It only reads the tree and removes empty VM
+// restore runs at daemon start, after the store has recovered its VMs: a VM
+// whose VMM survived the previous daemon is running again by then (the store
+// re-adopts it, including one saved while still starting), and every other VM
+// has been marked stopped. The cgroup of a running VM is reattached so it
+// goes when the VM stops. The cgroup of a VM that is not running is removed,
+// which kills what is left in it (a --vmm-child or usernet that outlived its
+// supervisor): nothing would ever stop them otherwise. A cgroup that still
+// holds processes but whose VM the store does not know is left alone with a
+// warning, and an empty one is removed. It only reads the tree and removes VM
 // cgroups: the daemon moves into its leaf the first time a VM asks for
 // limits.
 func (t *cgroupTree) restore(known map[string]*VM) {
@@ -433,13 +435,13 @@ func (t *cgroupTree) restore(known map[string]*VM) {
 			slog.Warn("cgroup: read VM cgroup; leaving it", "vm_id", id, "cgroup", m.path, "err", err)
 			continue
 		}
-		if len(pids) > 0 {
-			v, ok := known[id]
-			if !ok {
-				slog.Warn("cgroup: VM cgroup of an unknown VM still holds processes; leaving it",
-					"vm_id", id, "cgroup", m.path, "pids", pids)
-				continue
-			}
+		v, ok := known[id]
+		if len(pids) > 0 && !ok {
+			slog.Warn("cgroup: VM cgroup of an unknown VM still holds processes; leaving it",
+				"vm_id", id, "cgroup", m.path, "pids", pids)
+			continue
+		}
+		if ok && v.GetState() == StateRunning {
 			v.mu.Lock()
 			v.cgroupMgr = m
 			v.mu.Unlock()
