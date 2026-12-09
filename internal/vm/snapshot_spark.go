@@ -86,10 +86,12 @@ func requireSnapshotsOffered(ctx context.Context, socket string) error {
 }
 
 // snapshotsQualifiedHere is whether Spark's snapshot of a v1 guest of the
-// Rust kernel, with its control channel, network and volumes, has been
-// qualified on this platform: it has on macOS (HVF) and Linux (KVM). On
-// Windows (WHP) the qualification has not run yet, so snapshots are refused
-// there with that reason.
+// Rust kernel, with its control channel and network, has been qualified on
+// this platform: it has on macOS (HVF) and Linux (KVM). On Windows (WHP) the
+// qualification has not run yet, so snapshots are refused there with that
+// reason. VMs with volumes are refused on every platform (snapshotEligible):
+// Spark restores a drive as a private copy, so the guest's writes after a
+// restore would not reach the volume.
 var snapshotsQualifiedHere = runtime.GOOS != "windows"
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
