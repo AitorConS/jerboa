@@ -18,11 +18,17 @@ import (
 // permissions) is never used: the daemon falls back to a fresh private one,
 // and when it cannot make one either it fails closed with an error rather
 // than use the rejected path. Only a private directory is remembered, so a
-// transient failure (a full temp dir) is retried on the next call. The
-// remembered directory is checked again on every call: a temp-dir cleaner
-// (systemd-tmpfiles, macOS's periodic /tmp sweep, a user's rm) can remove it
-// under a long-running daemon, and every later bind in it would then fail
-// with "no such file or directory" until the daemon restarted.
+// transient failure (a full temp dir) is retried on the next call.
+//
+// The remembered directory is checked again on every call: a temp-dir
+// cleaner (systemd-tmpfiles, macOS's periodic /tmp sweep, a user's rm) can
+// remove it under a long-running daemon, and every later bind in it would
+// then fail with "no such file or directory" until the daemon restarted. It
+// is made again at the same path, so running VMs, whose socket and log paths
+// runtimeDirPath names from it, keep one directory for their whole life. Only
+// when that path cannot be ours again (someone else took it after it was
+// removed) is a new one chosen; the running VMs' entries went with the old
+// directory anyway.
 func vmRuntimeDir() (string, error) {
 	runtimeDir.mu.Lock()
 	defer runtimeDir.mu.Unlock()
@@ -31,7 +37,14 @@ func vmRuntimeDir() (string, error) {
 		if err == nil {
 			return runtimeDir.path, nil
 		}
-		slog.Warn("vm runtime dir is gone or no longer private, choosing it again", "dir", runtimeDir.path, "err", err)
+		if os.IsNotExist(err) {
+			_ = os.Mkdir(runtimeDir.path, 0o700)
+			if again := checkPrivateDir(runtimeDir.path); again == nil {
+				slog.Warn("vm runtime dir was removed, made it again", "dir", runtimeDir.path)
+				return runtimeDir.path, nil
+			}
+		}
+		slog.Warn("vm runtime dir is no longer private, choosing a new one", "dir", runtimeDir.path, "err", err)
 		runtimeDir.path = ""
 	}
 	dir, err := resolveRuntimeDir(os.TempDir(), os.Getuid(), os.MkdirTemp)
@@ -74,7 +87,17 @@ func expectedRuntimeDir(base string, uid int) string {
 // without a private directory, so the expected path this returns when none
 // could be made is only compared against or cleaned up, never written
 // through.
+//
+// Once a directory has been chosen it returns it as it is, without checking
+// or making it again: naming a path has no side effects, and a VM started in
+// that directory is stopped and cleaned up there.
 func runtimeDirPath() string {
+	runtimeDir.mu.Lock()
+	chosen := runtimeDir.path
+	runtimeDir.mu.Unlock()
+	if chosen != "" {
+		return chosen
+	}
 	dir, err := vmRuntimeDir()
 	if err != nil {
 		return expectedRuntimeDir(os.TempDir(), os.Getuid())

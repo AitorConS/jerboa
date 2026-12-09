@@ -229,6 +229,38 @@ func TestFaults_RuntimeDirRemovedIsMadeAgain(t *testing.T) {
 	require.NoError(t, l.Close())
 }
 
+// Naming a path in the runtime dir neither checks nor makes it, so a stop or
+// cleanup of a VM names the directory it was started in.
+func TestRuntimeDirPath_NamesTheChosenDirWithoutMakingIt(t *testing.T) {
+	isolateRuntimeDir(t)
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+
+	assert.Equal(t, dir, runtimeDirPath())
+	assert.NoDirExists(t, dir)
+}
+
+// When the removed directory's path has been taken by something that is not
+// ours, it is never used again: a new private directory is chosen.
+func TestFaults_RuntimeDirTakenAfterRemovalIsReplaced(t *testing.T) {
+	base := isolateRuntimeDir(t)
+	dir, err := vmRuntimeDir()
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+	elsewhere := t.TempDir()
+	require.NoError(t, os.Symlink(elsewhere, dir))
+
+	again, err := vmRuntimeDir()
+	require.NoError(t, err)
+	assert.NotEqual(t, dir, again)
+	assert.Equal(t, base, filepath.Dir(again))
+	fi, err := os.Lstat(again)
+	require.NoError(t, err)
+	assert.True(t, fi.IsDir())
+	assert.Equal(t, again, runtimeDirPath())
+}
+
 // isolateRuntimeDir points the temp dir at a fresh short directory and has
 // the process-wide runtime dir chosen again under it, restoring both when the
 // test ends. Without it a test sees whatever runtime dir an earlier test left
