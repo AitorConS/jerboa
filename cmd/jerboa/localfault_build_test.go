@@ -31,19 +31,6 @@ import (
 
 // lfWrite creates a file with its parent directories.
 
-// lfBuildKernel is the kernel jerboa build makes an image for when none is
-// named: the C kernel on macOS, the jerboa kernel elsewhere.
-func lfBuildKernel() string {
-	if runtime.GOOS == "darwin" {
-		return ""
-	}
-	return image.KernelJerboa
-}
-
-// lfLayoutRefusal is how a build refuses --layout floppy: an unknown layout
-// for the C kernel, a layout at all for the jerboa kernel.
-var lfLayoutRefusal = map[bool]string{true: "floppy", false: "does not apply to an image for the jerboa kernel"}[runtime.GOOS == "darwin"]
-
 func lfWrite(t *testing.T, path, content string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -443,7 +430,7 @@ func TestLocalFault_BuildRejectsBadInputBeforeTheDaemon(t *testing.T) {
 		{"unknown package source", []string{"--pkg-source", "nowhere", binary}, "nowhere"},
 		{"unknown platform", []string{"--platform", "plan9/mips", binary}, "plan9/mips"},
 		{"platform of another architecture", []string{"--platform", lfOtherPlatform(), binary}, "conflicts"},
-		{"unknown layout", []string{"--layout", "floppy", binary}, lfLayoutRefusal},
+		{"removed --layout", []string{"--layout", "floppy", binary}, "unknown flag: --layout"},
 		{"unknown size report", []string{"--size-report=yaml", binary}, "--size-report must be text or json"},
 		{"sbom path is a directory", []string{"--sbom", sbomDir, binary}, "write sbom"},
 		{"directory without a project", []string{emptyDir}, "build"},
@@ -556,7 +543,7 @@ func TestLocalFault_BuildDaemonFailsDuringAssembly(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		lfFakeGo(t, "cp '"+elfPath+"' \"$OUT\"")
 		project := lfGoProject(t)
-		d := fdNew(t).on("Image.Build", drainThen(fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096, Kernel: lfBuildKernel()})))
+		d := fdNew(t).on("Image.Build", drainThen(fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096, Kernel: image.KernelJerboa})))
 		sbomPath := filepath.Join(t.TempDir(), "sbom.json")
 		res := lfBuild(t, d.endpoint, "--no-preflight", "--memory", "512M", "--sbom", sbomPath, project)
 		require.NoError(t, res.err, "stderr: %s", res.stderr)

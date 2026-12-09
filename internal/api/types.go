@@ -346,12 +346,13 @@ type BuildParams struct {
 	// Use when the default content-based size leaves insufficient free space
 	// for runtime writes (e.g. database temp tablespaces, log files).
 	DiskSize string `json:"disk_size,omitempty"`
-	// Layout is "" (standard, BIOS-bootable) or "compact" (root filesystem
-	// only; for Firecracker and QEMU direct kernel boot).
+	// Layout was the C kernel's disk layout. The daemon refuses any value
+	// but "": a CLI that sends one asks for an image it cannot build.
 	Layout string `json:"layout,omitempty"`
-	// Kernel is the kernel the image is for: "" (the C kernel) or "jerboa"
-	// (the Rust kernel, an image made with burrow). A daemon that predates
-	// it builds for the C kernel; the result's Kernel says which it did.
+	// Kernel is the kernel the image is for: "jerboa" (the Rust kernel). A
+	// CLI from before the Rust kernel sends "", which is built the same way;
+	// a daemon from before it builds for the C kernel, which the result's
+	// Kernel says.
 	Kernel string `json:"kernel,omitempty"`
 	// Created is the image creation time (RFC 3339). Empty means the time of
 	// the build; the CLI sets it from SOURCE_DATE_EPOCH for reproducible builds.
@@ -397,7 +398,8 @@ type ImageManifestResult struct {
 	DiskSize     int64           `json:"disk_size"`
 	Created      string          `json:"created"`
 	Layout       string          `json:"layout,omitempty"`
-	// Kernel is the kernel the image is for: "" for the C kernel.
+	// Kernel is the kernel the image is for: "jerboa"; "" from a daemon
+	// that built it for the C kernel.
 	Kernel string `json:"kernel,omitempty"`
 	// Warnings are what the build has to tell whoever asked for it; they
 	// do not stop it. Not stored with the image.
@@ -442,20 +444,6 @@ type SnapshotInfo struct {
 type VolumeRemoveParams struct {
 	Name     string `json:"name"`
 	DiskPath string `json:"disk_path"`
-}
-
-// VolumeConvertParams names the volume Volume.Convert moves to the jerboa
-// kernel's file system.
-type VolumeConvertParams struct {
-	Name string `json:"name"`
-}
-
-// VolumeConvertResult says what Volume.Convert did: Converted is false for
-// a volume that was Burrow already. Kept is where the TFS disk was kept.
-type VolumeConvertResult struct {
-	Name      string `json:"name"`
-	Converted bool   `json:"converted"`
-	Kept      string `json:"kept,omitempty"`
 }
 
 // ImageTagParams gives a stored image another name:tag.
@@ -511,7 +499,8 @@ type ImagePullResult struct {
 
 // SystemUsage is the disk space one kind of thing the daemon stores takes.
 type SystemUsage struct {
-	// Kind is "images", "vms", "volumes", "snapshots", "build-cache" or "tools".
+	// Kind is "images", "vms", "volumes", "snapshots" or "build-cache";
+	// daemons that downloaded the C kernel's toolsets also report "tools".
 	Kind string `json:"kind"`
 	// Count is how many there are, and Active how many of them are in use.
 	Count  int `json:"count"`

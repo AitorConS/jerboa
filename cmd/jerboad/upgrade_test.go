@@ -63,7 +63,7 @@ func (u *upgraded) serve(ctx context.Context) error {
 	data := u.f.Data()
 	sparkBin, jerboaKernel := fakeSparkHost(u.t)
 	return serve(ctx, u.endpoint, u.token, "", filepath.Join(data, "images"), "file",
-		"", "", "text", "", sparkBin, "", jerboaKernel, filepath.Join(data, "tools"), filepath.Join(data, "vm-disks"),
+		"", "", "text", "", sparkBin, jerboaKernel, filepath.Join(data, "vm-disks"),
 		// As main opens it: the released home's snapshots are served too.
 		snapshotStoreOption(filepath.Join(data, "snapshots"), snapshot.Limits{}))
 }
@@ -226,16 +226,15 @@ func (u *upgraded) assertRecordedState(client *api.Client) {
 	}
 
 	var images, volumes, networks []map[string]any
+	// The released images are of the C kernel, which this version does not
+	// run: they are not listed as images to run (rebuilding them is the way
+	// out), and the rest of the home is served as it was.
+	require.NotEmpty(t, want.Images)
 	u.cliJSON("", &images, "images", "--output", "json")
-	require.Len(t, images, len(want.Images))
-	got := byKey(images, "name", "tag")
-	for key, img := range byKey(want.Images, "name", "tag") {
-		require.Contains(t, got, key)
-		assertStillPrints(t, img, got[key], "image "+key)
-	}
+	assert.Empty(t, images)
 	u.cliJSON("", &volumes, "volume", "ls", "--output", "json")
 	require.Len(t, volumes, len(want.Volumes))
-	got = byKey(volumes, "id")
+	got := byKey(volumes, "id")
 	for key, vol := range byKey(want.Volumes, "id") {
 		require.Contains(t, got, key)
 		assertStillPrints(t, vol, got[key], "volume "+key)
@@ -288,24 +287,19 @@ func TestUpgrade_DaemonServesAReleasedHome(t *testing.T) {
 		kept := strings.TrimPrefix(f.Expected.ReplacedImages.InUse, "sha256:")
 		assert.FileExists(t, filepath.Join(f.Data(), "images", kept, "disk.img"))
 
-		// The signature made with the released version verifies. Releases
-		// before 0.56.0 signed in a format that is no longer accepted: the
-		// CLI says so, and the key they generated signs again.
+		// An image of the released home is of the C kernel: using it says to
+		// rebuild it rather than failing on something else.
 		require.True(t, f.Expected.Signed)
 		out, err := u.cli("", "verify", "probe:latest")
-		if f.Before(scopedComposeSince) {
-			require.Error(t, err, out)
-			assert.Contains(t, out, "legacy format; sign the image again")
-			out, err = u.cli("", "sign", "probe:latest")
-			require.NoError(t, err, out)
-			out, err = u.cli("", "verify", "probe:latest")
-		}
-		require.NoError(t, err, out)
+		require.Error(t, err, out)
+		assert.Contains(t, out, "rebuild it")
 
 		// The daemon's own consistency check finds nothing wrong with what
-		// it inherited, reading every image disk.
+		// it inherited, except the images of the C kernel, each of which it
+		// names with the way out.
 		check, err := client.SystemCheck(context.Background(), api.SystemCheckParams{Deep: true})
 		require.NoError(t, err)
+		refused := 0
 		for _, finding := range check.Findings {
 			// Network isolation reports this host (whether nft may load the
 			// guard), not the inherited state: an unprivileged test host
@@ -313,11 +307,17 @@ func TestUpgrade_DaemonServesAReleasedHome(t *testing.T) {
 			if finding.Check == "network isolation" {
 				continue
 			}
+			if finding.Check == "images" && finding.Severity == api.SeverityError {
+				assert.Contains(t, finding.Message, "rebuild it")
+				refused++
+				continue
+			}
 			assert.NotEqual(t, api.SeverityError, finding.Severity, "%s: %s", finding.Check, finding.Message)
 			if finding.Severity != api.SeverityOK {
 				t.Logf("doctor: [%s] %s: %s", finding.Severity, finding.Check, finding.Message)
 			}
 		}
+		assert.Equal(t, len(f.Expected.Images), refused, "every C-kernel image is named")
 
 		// A second start finds the same, and no volume was written to.
 		stop()

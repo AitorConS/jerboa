@@ -34,12 +34,10 @@ import (
 //	                       (default: dist, or dist/macos-arm64 on macOS)
 //	JERBOA_E2E_SPARK       the Spark executable (default: <bin>/spark, else
 //	                       spark on PATH)
-//	JERBOA_E2E_KERNEL      the Rust kernel the guests boot outside macOS
+//	JERBOA_E2E_KERNEL      the Rust kernel the guests boot
 //	                       (default: <bin>/jkernel)
 //	JERBOA_E2E_BURROW      the burrow tool that makes their images and
 //	                       volumes (default: <bin>/burrow, else on PATH)
-//	JERBOA_E2E_TOOLS       macOS: the C kernel's toolchain directory
-//	                       (default: <bin>/tools)
 //	JERBOA_E2E_SLOW=1      also run the slow and host-level scenarios
 //
 // With CI set, a missing prerequisite fails the test instead of skipping it:
@@ -50,9 +48,8 @@ var suite struct {
 	repo   string // repository root
 	bin    string // directory of jerboa and jerboad
 	spark  string // --spark-bin
-	kernel string // --jerboa-kernel, outside macOS
-	burrow string // --burrow, outside macOS
-	tools  string // --tools-dir, on macOS
+	kernel string // --jerboa-kernel
+	burrow string // --burrow
 	cache  string // tool caches of sandboxed build steps (Linux)
 	lacks  []lack // prerequisites this machine does not meet
 	seq    atomic.Uint32
@@ -72,7 +69,6 @@ func TestMain(m *testing.M) {
 			suite.bin = filepath.Join(repo, "dist", "macos-arm64")
 		}
 	}
-	suite.tools = os.Getenv("JERBOA_E2E_TOOLS")
 	suite.spark = beside("JERBOA_E2E_SPARK", "spark", true)
 	suite.kernel = beside("JERBOA_E2E_KERNEL", "jkernel", false)
 	suite.burrow = beside("JERBOA_E2E_BURROW", "burrow", true)
@@ -124,20 +120,6 @@ func beside(env, name string, onPath bool) string {
 	return path
 }
 
-// toolsDir returns the C kernel's toolchain the macOS daemons use.
-func toolsDir(t *testing.T) string {
-	t.Helper()
-	if suite.tools != "" {
-		return suite.tools
-	}
-	dir := filepath.Join(suite.bin, "tools")
-	if _, err := os.Stat(filepath.Join(dir, "mkfs")); err != nil {
-		missing(t, "kernel toolchain missing in %s (run scripts/build-macos.sh)", dir)
-	}
-	suite.tools = dir
-	return dir
-}
-
 // env is one daemon with its own HOME, and the CLI pointed at it.
 type env struct {
 	t    *testing.T
@@ -178,9 +160,6 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 		o(e)
 	}
 	for _, f := range []string{suite.spark, suite.kernel, suite.burrow} {
-		if runtime.GOOS == "darwin" && f != suite.spark {
-			continue
-		}
 		if _, err := os.Stat(f); err != nil {
 			missing(t, "%s is missing (see the suite's environment variables)", f)
 		}
@@ -214,14 +193,8 @@ func (e *env) environ(extra ...string) []string {
 }
 
 func (e *env) daemonArgs() []string {
-	args := []string{"--host", "unix://" + e.sock, "--spark-bin", suite.spark}
-	if runtime.GOOS == "darwin" {
-		// The C kernel boots only there, from its toolchain.
-		args = append(args, "--tools-dir", toolsDir(e.t))
-	} else {
-		args = append(args, "--jerboa-kernel", suite.kernel, "--burrow", suite.burrow)
-	}
-	return args
+	return []string{"--host", "unix://" + e.sock, "--spark-bin", suite.spark,
+		"--jerboa-kernel", suite.kernel, "--burrow", suite.burrow}
 }
 
 // startDaemon launches jerboad and waits until it answers.

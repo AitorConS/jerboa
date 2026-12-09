@@ -11,7 +11,7 @@ The native macOS port is a **development preview**. The CLI, daemon, Desktop and
 
 The port covers the VM, image, volume, shared-network, DNS, health-check, restart, Compose, snapshot and observability workflows. Linux-specific mechanisms have explicit native alternatives below; scheduler priority and a sampled memory watchdog are **not equivalent to cgroup isolation**. macOS is the only platform where Spark boots the C kernel as well as the Rust kernel.
 
-The published stable kernel toolset targets Linux/x86_64. Native builds compile their own ARM64 tools.
+Guests run the Rust kernel that `rust-kernel.lock` pins; `scripts/rust-kernel.sh` fetches it and `burrow` for the daemon.
 
 ## Build
 
@@ -24,16 +24,11 @@ export PATH="/opt/homebrew/bin:$PATH"
 JERBOA_SPARK_BIN="$PWD/../Spark/build/macos-arm64/spark" python3 scripts/test-spark-macos.py
 ```
 
-The build fetches the kernel's existing pinned source dependencies. Outputs are under `dist/macos-arm64/`: `jerboa`, `jerboad`, native `mkfs` and `dump`, and the ARM64 kernel. `tools/platform.txt` distinguishes this toolset from old Linux caches. The kernel includes the MMIO `fw_cfg` driver for runtime environment and mount injection and supports the GICv3/V2M combination used by HVF.
+Outputs are under `dist/macos-arm64/`: `jerboa` and `jerboad`.
 
 The smoke test uses an isolated temporary home and exercises one- and four-vCPU boots, environment injection, persistent volumes, TCP/UDP, occupied ports, guest exit, daemon recovery, failure restart and stop. Test data and test VMs are cleaned up afterward.
 
 The implementation has been exercised on one Apple Silicon Mac. This is not a certification of every M-series chip or macOS version. The build explicitly enables cgo for Apple's native resource-accounting API.
-
-Kernel host tests also require Fourmilab `ent` and Python 3. Run
-`brew install ent`, then `make test-kernel`. This includes loopback HTTP tests
-for the poll/select notifiers and a UDP echo test; no external server is needed.
-Set an absolute `OUTDIR` to keep test build output isolated.
 
 ## Start the native engine
 
@@ -47,13 +42,12 @@ Set an absolute `OUTDIR` to keep test build output isolated.
 
 `daemon start` registers `dev.jerboa.daemon` in the current user's GUI launchd domain. It uses a private Unix socket at `~/.jerboa/jerboad.sock`, shares the CLI/Desktop token in `~/.jerboa/daemon.json`, and logs to `~/.jerboa/jerboad.log`. It requires a logged-in GUI session. `restart` and `stop` operate on that named service, never on a PID from a stale file. This preview does not register automatic startup at login.
 
-The bundled daemon and tools are resolved beside the CLI. Spark is found at `JERBOA_SPARK_BIN`, beside `jerboad`, on PATH or at `/opt/homebrew/bin/spark`. To control a different endpoint, use the regular client commands with `--host`; managed start/stop require the default local endpoint.
+The bundled daemon is resolved beside the CLI. Spark is found at `JERBOA_SPARK_BIN`, beside `jerboad`, on PATH or at `/opt/homebrew/bin/spark`. To control a different endpoint, use the regular client commands with `--host`; managed start/stop require the default local endpoint.
 
 Managed launches accept and persist `--metrics-addr`, `--ui-addr`, `--trace-addr` and `--log-format`, just as on Linux. For foreground operation, run `jerboad` directly:
 
 ```sh
 ./dist/macos-arm64/jerboad \
-  --tools-dir "$PWD/dist/macos-arm64/tools" \
   --spark-bin "$PWD/../Spark/build/macos-arm64/spark"
 ```
 
@@ -68,7 +62,7 @@ pnpm install
 pnpm run dist:mac
 ```
 
-The ARM64 DMG is written to `dist/` and requires macOS 26+. Its app is self-contained: `Contents/Resources/bin` holds the CLI, daemon, kernel tools, Spark and `engine-version.txt`, and `Contents/Resources/lib` the libraries Spark loads, so nothing else needs installing. Finder launches use the same native launchd lifecycle as the CLI; the app refuses to start the engine outside Applications because launchd keeps the absolute daemon path. Once the engine runs it offers to install `/usr/local/bin/jerboa` and `jerboad` wrappers (administrator prompt) and leaves commands it did not create, such as the pkg installer's, untouched. The native engine updates with the app.
+The ARM64 DMG is written to `dist/` and requires macOS 26+. Its app is self-contained: `Contents/Resources/bin` holds the CLI, daemon, Spark and `engine-version.txt`, and `Contents/Resources/lib` the libraries Spark loads, so nothing else needs installing. Finder launches use the same native launchd lifecycle as the CLI; the app refuses to start the engine outside Applications because launchd keeps the absolute daemon path. Once the engine runs it offers to install `/usr/local/bin/jerboa` and `jerboad` wrappers (administrator prompt) and leaves commands it did not create, such as the pkg installer's, untouched. The native engine updates with the app.
 
 On a release, `build-macos` in the candidate workflow builds the runtime and this DMG on a GitHub-hosted macOS 26 runner and stages it as the `desktop` component's `darwin-arm64` asset. A separate promotion publishes it together with the Windows installer after candidate validation. Neither the runtime nor the DMG is Developer ID signed or notarized yet (binaries keep ad-hoc signatures), so macOS blocks the first launch of a downloaded copy until it is allowed in System Settings → Privacy & Security. See [distribution]({% link macos-distribution.md %}). The Windows and macOS packages are part of the same coordinated product release.
 
@@ -82,7 +76,7 @@ On a release, `build-macos` in the candidate workflow builds the runtime and thi
 | Go / Rust source builds | Linux guest targets selected by architecture; Rust requires its cross-toolchain |
 | Python dependencies | manylinux ARM64/x86 wheels selected by target; cache stamp includes architecture |
 | Ops runtime packages | Architecture-specific package lookup, SHA-256 and separate ARM64 cache; Node and Python tested |
-| Environment and volume mounts | `opt/uni/*` firmware files; persistent volumes (TFS for the C kernel, Burrow for the Rust kernel) and ephemeral root disks |
+| Environment and volume mounts | `opt/uni/*` firmware files; persistent Burrow volumes and ephemeral root disks |
 | Networks, IPAM and static guest IPs | Private Ethernet switches and gVisor IP stacks, without a kernel TAP driver |
 | Guest service DNS | Network-scoped DNS over the virtual gateway; supports the previous preview resolver too |
 | Guest outbound networking | Userspace TCP/UDP forwarding to public addresses; the Mac's loopback through the gateway and private addresses only when a `--spark-security` policy allows them |
@@ -96,7 +90,7 @@ On a release, `build-macos` in the candidate workflow builds the runtime and thi
 | Disk IOPS/BPS limits | Spark's aggregate device limits |
 | Daemon crash recovery | Reconnects surviving Spark processes to networks, published ports, probes and collectors |
 | Metrics / dashboard / tracing | Shared daemon implementation; managed launchd flags supported |
-| Snapshots | VMs of the C kernel on named networks; see [VM snapshots]({% link snapshots.md %}) |
+| Snapshots | Not yet available for VMs of the Rust kernel; see [VM snapshots]({% link snapshots.md %}) |
 | Image registries, package stores and signing | Shared implementation; Go test suite passes, external service deployments not retested here |
 
 ### Native alternatives and exact Linux semantics

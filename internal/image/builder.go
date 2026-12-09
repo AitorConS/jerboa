@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -19,11 +18,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/netconst"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
-
-// MkfsFunc creates an exec.Cmd that runs mkfs to package binaryPath into imgPath.
-// manifest is the Nanos manifest string to pass on stdin.
-// Defined here so callers can satisfy it without importing internal/tools.
-type MkfsFunc func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd
 
 // BuildConfig holds the parameters for building a unikernel image.
 type BuildConfig struct {
@@ -37,23 +31,20 @@ type BuildConfig struct {
 	BinaryPath string
 	// ProgramPath, when non-empty, is the in-image guest path at which the
 	// program is placed and from which it is executed (e.g.
-	// "usr/local/postgresql/bin/postgres"). The Nanos manifest's program field,
+	// "usr/local/postgresql/bin/postgres"). The program the image runs,
 	// argv[0], and /proc/self/exe all resolve to this path, so binaries that
 	// locate their installation prefix relative to their own executable (e.g.
 	// postgres) and binaries with $ORIGIN-relative RPATHs resolve correctly.
 	// Empty places the program flat at /program (the default for compiled and
 	// interpreted-runtime builds, where the layout is irrelevant).
 	ProgramPath string
-	// MkfsRun invokes mkfs to produce the disk image.
-	// Use internal/tools.ResolveMkfs to obtain a platform-appropriate func.
-	MkfsRun MkfsFunc
 	// Memory is the default VM memory string (e.g. "256M").
 	Memory string
 	// CPUs is the default number of virtual CPUs.
 	CPUs int
 	// PkgFiles is a list of package files to include in the image.
 	// Each entry carries both the host path (on the build machine) and the
-	// guest path (inside the Nanos image). For jerboa packages, GuestPath is
+	// guest path (inside the image). For jerboa packages, GuestPath is
 	// typically filepath.Base(HostPath). For ops packages, GuestPath
 	// preserves the sysroot/ hierarchy (e.g. "lib/x86_64-linux-gnu/libc.so").
 	PkgFiles []pkg.File
@@ -81,29 +72,20 @@ type BuildConfig struct {
 	// space for runtime writes. It is recorded as Config.MinDiskSize and
 	// applied when a VM starts; the stored image is not padded with zeros.
 	DiskSize string
-	// Layout is LayoutStandard (BIOS-bootable) or LayoutCompact (root
-	// filesystem only, for hypervisors that load the kernel directly).
-	Layout string
-	// Output is where mkfs subprocess output is written. Nil defaults to os.Stderr.
+	// Output is where burrow's output is written. Nil defaults to os.Stderr.
 	Output io.Writer
 	// Warn, when set, is told each warning the build has for whoever asked
-	// for it: for an image for the jerboa kernel, the system calls the
-	// program makes that the kernel does not have.
+	// for it: the system calls the program makes that the kernel does not
+	// have.
 	Warn func(string)
-	// UUID is the root filesystem UUID (32 hex digits) written to the manifest
-	// for mkfs. Build fills it from the image contents (see ContentUUID), so
-	// identical inputs produce a byte-identical disk.
+	// UUID is the root filesystem UUID (32 hex digits) given to burrow.
+	// Build fills it from the image contents (see ContentUUID), so identical
+	// inputs produce a byte-identical disk.
 	UUID string
 	// Created is the image creation time; zero means now. Builds pass the
 	// time from SOURCE_DATE_EPOCH to make the manifest reproducible too.
 	Created time.Time
-	// Toolset identifies the kernel toolset MkfsRun uses. When it is set and
-	// the builder has a Recorder, the build is recorded as an image recipe.
-	Toolset *Toolset
-	// Kernel is the kernel the image is for: KernelC (the default), made
-	// with MkfsRun, or KernelJerboa, made with BurrowRun.
-	Kernel string
-	// BurrowRun runs the burrow tool. Required for KernelJerboa.
+	// BurrowRun runs the burrow tool that makes the image. Required.
 	BurrowRun BurrowFunc
 }
 
@@ -118,20 +100,10 @@ func NewBuilder(store *Store) *Builder {
 	return &Builder{store: store}
 }
 
-// WithRecorder returns the builder with r told about every build whose
-// config names its Toolset.
+// WithRecorder returns the builder with r told about every build.
 func (b *Builder) WithRecorder(r Recorder) *Builder {
 	b.recorder = r
 	return b
-}
-
-// Toolset identifies the kernel toolset an image is built with: its version
-// and the boot and kernel images mkfs reads. An image recipe records them so
-// any host can assemble the same disk.
-type Toolset struct {
-	Version string
-	Boot    string
-	Kernel  string
 }
 
 // BuildRecord describes a finished build to a Recorder. It is only valid
@@ -139,13 +111,6 @@ type Toolset struct {
 type BuildRecord struct {
 	// Manifest is the stored manifest, with its disk digest.
 	Manifest Manifest
-	// Config is the final build config, including injected files and the UUID.
-	Config BuildConfig
-	// Files lists every host file in the image, the program included.
-	Files []pkg.File
-	// RenderManifest renders the mkfs manifest with each host path replaced
-	// by hostRef(path).
-	RenderManifest func(hostRef func(string) string) string
 	// DiskPath is the stored disk, which a Recorder only reads.
 	DiskPath string
 }
@@ -228,20 +193,8 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
 	cfg.UUID = uuid
-	schema := SchemaVersion
-	if cfg.Kernel == KernelJerboa {
-		schema = SchemaKernel
-		if err := buildBurrow(ctx, cfg, tmpPath, minDisk); err != nil {
-			return Manifest{}, fmt.Errorf("build: %w", err)
-		}
-	} else {
-		manifest := BuildManifest(cfg)
-		if err := runMkfs(ctx, cfg.MkfsRun, tmpPath, cfg.BinaryPath, manifest, cfg.Output); err != nil {
-			return Manifest{}, fmt.Errorf("build: %w", err)
-		}
-		if err := checkImageLayout(tmpPath, cfg.Layout); err != nil {
-			return Manifest{}, fmt.Errorf("build: %w", err)
-		}
+	if err := buildBurrow(ctx, cfg, tmpPath, minDisk); err != nil {
+		return Manifest{}, fmt.Errorf("build: %w", err)
 	}
 
 	stat, err := os.Stat(tmpPath)
@@ -250,8 +203,8 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	}
 
 	m := Manifest{
-		SchemaVersion: schema,
-		Kernel:        cfg.Kernel,
+		SchemaVersion: SchemaKernel,
+		Kernel:        KernelJerboa,
 		Architecture:  architecture,
 		Platform:      platform,
 		Packages:      cfg.Packages,
@@ -265,7 +218,6 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 			MinDiskSize: minDisk,
 		},
 		DiskSize: stat.Size(),
-		Layout:   cfg.Layout,
 	}
 
 	// PutMove hashes the image once and renames it into the store instead of
@@ -274,22 +226,16 @@ func (b *Builder) Build(ctx context.Context, cfg BuildConfig) (Manifest, error) 
 	if err != nil {
 		return Manifest{}, fmt.Errorf("build: store: %w", err)
 	}
-	// An image of the C kernel is recorded as the inputs mkfs of its
-	// toolset reads, one of the Rust kernel as its disk.
-	if b.recorder != nil && (cfg.Kernel == KernelJerboa || cfg.Toolset != nil) {
-		m = b.record(ctx, m, cfg)
+	// The image is recorded as its disk (a disk recipe), so it can be pushed.
+	if b.recorder != nil {
+		m = b.record(ctx, m)
 	}
 	return m, nil
 }
 
 // record stores the build's recipe. The image itself is already built and
 // stored, so a failure only means it cannot be pushed until it is rebuilt.
-func (b *Builder) record(ctx context.Context, m Manifest, cfg BuildConfig) Manifest {
-	program := cfg.ProgramPath
-	if program == "" {
-		program = "program"
-	}
-	files := append(append([]pkg.File{}, cfg.PkgFiles...), pkg.File{HostPath: cfg.BinaryPath, GuestPath: program})
+func (b *Builder) record(ctx context.Context, m Manifest) Manifest {
 	disk, err := b.store.DiskPath(m.Ref())
 	if err != nil {
 		slog.Warn("build: image recipe not recorded; the image cannot be pushed", "image", m.Ref(), "err", err)
@@ -297,11 +243,6 @@ func (b *Builder) record(ctx context.Context, m Manifest, cfg BuildConfig) Manif
 	}
 	digest, err := b.recorder.Record(ctx, BuildRecord{
 		Manifest: m,
-		Config:   cfg,
-		Files:    files,
-		RenderManifest: func(hostRef func(string) string) string {
-			return buildManifest(cfg, hostRef)
-		},
 		DiskPath: disk,
 	})
 	if err != nil {
@@ -324,8 +265,8 @@ func (b *Builder) record(ctx context.Context, m Manifest, cfg BuildConfig) Manif
 var resolvConf = "nameserver " + netconst.DNSAnycastIP + "\nnameserver 10.0.2.3\noptions timeout:1\n"
 
 // injectResolvConf writes a temporary /etc/resolv.conf pointing at the daemon's
-// guest DNS server and appends it to cfg.PkgFiles so mkfs bakes it into the
-// image. It returns a cleanup func (always non-nil) to remove the temp file.
+// guest DNS server and appends it to cfg.PkgFiles so the build bakes it into
+// the image. It returns a cleanup func (always non-nil) to remove the temp file.
 // If a package already ships /etc/resolv.conf it is left untouched.
 func injectResolvConf(cfg *BuildConfig) (cleanup func(), err error) {
 	cleanup = func() {}
@@ -358,23 +299,8 @@ func validateBuildConfig(cfg BuildConfig) error {
 	if cfg.BinaryPath == "" {
 		return fmt.Errorf("binary path is required")
 	}
-	switch cfg.Kernel {
-	case KernelC:
-		if cfg.MkfsRun == nil {
-			return fmt.Errorf("MkfsRun is required")
-		}
-		if cfg.Layout != LayoutStandard && cfg.Layout != LayoutCompact {
-			return fmt.Errorf("invalid image layout %q", cfg.Layout)
-		}
-	case KernelJerboa:
-		if cfg.BurrowRun == nil {
-			return fmt.Errorf("an image for the %s kernel needs the burrow tool", cfg.Kernel)
-		}
-		if cfg.Layout != LayoutStandard {
-			return fmt.Errorf("an image for the %s kernel has no layout, got %q", cfg.Kernel, cfg.Layout)
-		}
-	default:
-		return fmt.Errorf("unknown kernel %q", cfg.Kernel)
+	if cfg.BurrowRun == nil {
+		return fmt.Errorf("an image needs the burrow tool")
 	}
 	return nil
 }
@@ -399,46 +325,12 @@ func checkELF(path string) error {
 	return nil
 }
 
-func runMkfs(ctx context.Context, mkfsRun MkfsFunc, imgPath, binaryPath string, manifest string, output io.Writer) error {
-	cmd := mkfsRun(ctx, imgPath, binaryPath, manifest)
-	if output != nil {
-		cmd.Stdout = output
-		cmd.Stderr = output
-	} else {
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
-	}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("mkfs: %w", err)
-	}
-	return nil
-}
-
-// BuildManifest constructs a Nanos manifest that includes the main program and
-// any additional package files. Guest paths with directory separators (e.g.
-// "lib/x86_64-linux-gnu/libc.so.6" from ops sysroot packages) are serialized
-// as nested nodes — the Nanos manifest parser treats '/' as an unknown
-// discriminator and rejects flat slash-separated keys.
-// cfg.Entrypoint, if non-empty, is emitted as arguments:(0:/program 1:/<entrypoint> ...)
-// so that the runtime interpreter (e.g. node, python) receives its own path as
-// argv[0] and the script path as argv[1] on startup. cfg.Args, if non-empty,
-// is appended after the entrypoint (or starting at argv[1] if cfg.Entrypoint
-// is empty) — used by lang="raw" builds to pass arguments such as
-// ["-jar", "/app.jar"] to the resolved program. The Nanos tuple parser
-// reads '(' as a tuple of name:value pairs — not a bare value list — so
-// arguments must use integer-string keys rather than e.g. ("/<entrypoint>").
-// cfg.Env entries are emitted as environment:(KEY:val ...) sorted by key.
-// Static network config is not baked into the manifest: the daemon injects the
-// assigned TAP IP at run time (QEMU fw_cfg or Firecracker boot args).
-func BuildManifest(cfg BuildConfig) string {
-	return buildManifest(cfg, func(host string) string { return host })
-}
-
 // ContentUUID derives the image's filesystem UUID from what the image holds:
-// the manifest with every host path replaced by the SHA-256 of that file's
-// contents. Host paths are temporary build-context locations and never enter
-// it, so the same program, files, arguments, environment and layout give the
-// same UUID on any machine, and mkfs then writes a byte-identical disk.
+// its content description (buildManifest) with every host path replaced by
+// the SHA-256 of that file's contents. Host paths are temporary build-context
+// locations and never enter it, so the same program, files, arguments and
+// environment give the same UUID on any machine, and burrow then writes a
+// byte-identical disk.
 func ContentUUID(cfg BuildConfig) (string, error) {
 	cfg.UUID = ""
 	digests := make(map[string]string)
@@ -471,7 +363,9 @@ func created(t time.Time) time.Time {
 	return t.UTC()
 }
 
-// buildManifest renders the Nanos manifest; hostRef maps each absolute host
+// buildManifest renders what the image holds as a tuple document, the
+// manifest format of the C kernel's mkfs, kept so that ContentUUID, its only
+// reader, gives the UUIDs of earlier builds; hostRef maps each absolute host
 // path to the value written for it.
 func buildManifest(cfg BuildConfig, hostRef func(string) string) string {
 	absBin, _ := filepath.Abs(cfg.BinaryPath)
@@ -534,49 +428,10 @@ func buildManifest(cfg BuildConfig, hostRef func(string) string) string {
 		}
 	}
 	b.WriteString(")\n")
-	// Consumed by mkfs (like imagesize): omit the boot code and boot filesystem.
-	if cfg.Layout == LayoutCompact {
-		b.WriteString("    compact:true\n")
-	}
-	// Consumed by mkfs: a fixed root filesystem UUID. An older mkfs keeps it as
-	// unused metadata and picks a random UUID, which still boots.
 	if cfg.UUID != "" {
 		fmt.Fprintf(&b, "    uuid:%s\n", cfg.UUID)
 	}
-	// Static network config is injected at run time from the daemon-assigned
-	// TAP IP — via QEMU fw_cfg (opt/uni/network → net_inject) or Firecracker
-	// boot args (en1.ipaddr=…). The old build-time "network:(ip:10.0.2.15…)"
-	// section was a SLIRP-era constant that init_network_iface never read (it
-	// looks for an "en1"/root tuple, not a "network" child), so it is gone.
 	b.WriteString(")")
-	return b.String()
-}
-
-// BuildVolumeManifest constructs a Nanos manifest containing only a filesystem
-// tree (no program, no boot/kernel), suitable for seeding a data volume with
-// mkfs. Each entry in files is placed at its guest path; the resulting children
-// tree becomes the volume's root filesystem when mkfs writes it without boot or
-// kernel images. Used to pre-populate a volume with, e.g., an initialized
-// database data directory so it persists across VM lifecycles.
-func BuildVolumeManifest(files []pkg.File) string {
-	root := newManifestNode()
-	for _, f := range files {
-		guestPath := f.GuestPath
-		if guestPath == "" {
-			guestPath = filepath.Base(f.HostPath)
-		}
-		if f.IsDir {
-			insertManifestDir(root, filepath.ToSlash(guestPath))
-		} else {
-			abs, _ := filepath.Abs(f.HostPath)
-			insertManifestFile(root, filepath.ToSlash(guestPath), abs)
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString("(\n    children:(\n")
-	writeManifestChildren(&b, root, "        ", func(host string) string { return host })
-	b.WriteString("    )\n)")
 	return b.String()
 }
 

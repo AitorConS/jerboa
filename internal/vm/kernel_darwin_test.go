@@ -18,7 +18,7 @@ const sparkV1 = `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"profiles"
 func sparkWithJerboaKernel(t *testing.T, capabilities string) (*FirecrackerManager, string) {
 	t.Helper()
 	kernel := fakeKernel(t)
-	m := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(kernel), WithFCCommandFunc(func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+	m := NewFirecrackerManager("fc", kernel, WithFCCommandFunc(func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `echo "$CAPS"`, "fc"}, args...)...)
 		cmd.Env = append(os.Environ(), "CAPS="+capabilities)
 		return cmd
@@ -26,37 +26,23 @@ func sparkWithJerboaKernel(t *testing.T, capabilities string) (*FirecrackerManag
 	return m, kernel
 }
 
-// An image for the Rust kernel boots that kernel in Spark's v1 profile,
-// where the settings the daemon writes reach the guest on the control
-// channel; an image of the C kernel boots as before.
-func TestSparkBootsTheKernelTheImageIsFor(t *testing.T) {
+// A VM boots the Rust kernel in Spark's v1 profile, where the settings the
+// daemon writes reach the guest on the control channel.
+func TestSparkBootsTheRustKernel(t *testing.T) {
 	m, kernel := sparkWithJerboaKernel(t, sparkV1)
-	for _, tc := range []struct {
-		image   string
-		kernel  string
-		profile string
-	}{
-		{"", "/c-kernel", ""},
-		{imageKernelJerboa, kernel, "v1"},
-	} {
-		p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: tc.image, Env: []string{"A=b"}}, "/private-root.img")
-		require.NoError(t, err)
-		t.Cleanup(func() { cleanupFCConfig(p) })
-		data, err := os.ReadFile(p)
-		require.NoError(t, err)
-		var c nativeFCConfig
-		require.NoError(t, json.Unmarshal(data, &c))
-		require.Equal(t, tc.kernel, c.BootSource.Kernel)
-		require.Equal(t, tc.profile, c.Profile)
-		require.Equal(t, tc.image == imageKernelJerboa, c.Machine.MemoryReclaim,
-			"the Rust kernel gives back the memory it frees")
-		env, err := os.ReadFile(c.Firmware["opt/uni/env"])
-		require.NoError(t, err)
-		require.Equal(t, "A=b", string(env), "the same settings for either kernel")
-		if tc.profile == "" {
-			require.NotContains(t, string(data), `"profile"`, "a C kernel VM is configured as before")
-		}
-	}
+	p, err := m.writeNativeFCConfig("test", Config{Memory: "256M", CPUs: 1, ImageKernel: imageKernelJerboa, Env: []string{"A=b"}}, "/private-root.img")
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupFCConfig(p) })
+	data, err := os.ReadFile(p)
+	require.NoError(t, err)
+	var c nativeFCConfig
+	require.NoError(t, json.Unmarshal(data, &c))
+	require.Equal(t, kernel, c.BootSource.Kernel)
+	require.Equal(t, "v1", c.Profile)
+	require.True(t, c.Machine.MemoryReclaim, "the Rust kernel gives back the memory it frees")
+	env, err := os.ReadFile(c.Firmware["opt/uni/env"])
+	require.NoError(t, err)
+	require.Equal(t, "A=b", string(env))
 }
 
 // Where the Rust kernel cannot boot the daemon says why before anything
@@ -64,16 +50,16 @@ func TestSparkBootsTheKernelTheImageIsFor(t *testing.T) {
 func TestSparkRefusesTheRustKernelWithAReason(t *testing.T) {
 	m, _ := sparkWithJerboaKernel(t, sparkV1)
 	require.NoError(t, m.ValidateImageKernel(imageKernelJerboa))
-	require.NoError(t, m.ValidateImageKernel(""))
+	require.ErrorContains(t, m.ValidateImageKernel(""), "C kernel, which Jerboa no longer runs")
 	require.ErrorContains(t, m.ValidateImageKernel("linux"), "unknown kernel")
 
 	old, _ := sparkWithJerboaKernel(t, `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4}`)
 	require.ErrorContains(t, old.ValidateImageKernel(imageKernelJerboa), "v1 profile")
 
-	none := NewFirecrackerManager("fc", "/c-kernel")
+	none := NewFirecrackerManager("fc", "")
 	require.ErrorContains(t, none.ValidateImageKernel(imageKernelJerboa), "--jerboa-kernel")
 
-	gone := NewFirecrackerManager("fc", "/c-kernel", WithFCJerboaKernel(filepath.Join(t.TempDir(), "missing")))
+	gone := NewFirecrackerManager("fc", filepath.Join(t.TempDir(), "missing"))
 	require.ErrorContains(t, gone.ValidateImageKernel(imageKernelJerboa), "not at")
 }
 

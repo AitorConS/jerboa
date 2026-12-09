@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -35,7 +34,6 @@ type daemon struct {
 	sparkBin     string
 	jerboaKernel string
 	store        string
-	tools        string
 	disks        string
 }
 
@@ -50,10 +48,8 @@ func fakeSparkHost(t *testing.T) (sparkBin, jerboaKernel string) {
 	dir := t.TempDir()
 	sparkBin = filepath.Join(dir, "spark")
 	require.NoError(t, os.WriteFile(sparkBin, []byte("#!/bin/sh\nexit 1\n"), 0o700))
-	if runtime.GOOS != "darwin" {
-		jerboaKernel = filepath.Join(dir, "jkernel")
-		require.NoError(t, os.WriteFile(jerboaKernel, []byte("not run"), 0o600))
-	}
+	jerboaKernel = filepath.Join(dir, "jkernel")
+	require.NoError(t, os.WriteFile(jerboaKernel, []byte("not run"), 0o600))
 	return sparkBin, jerboaKernel
 }
 
@@ -77,14 +73,13 @@ func newDaemon(t *testing.T) *daemon {
 		sparkBin:     sparkBin,
 		jerboaKernel: jerboaKernel,
 		store:        filepath.Join(home, ".jerboa", "images"),
-		tools:        filepath.Join(home, ".jerboa", "tools"),
 		disks:        filepath.Join(home, ".jerboa", "vm-disks"),
 	}
 }
 
 func (d *daemon) serve(ctx context.Context) error {
 	return serve(ctx, d.endpoint, d.token, "", d.store, d.vmStore,
-		"", "", "text", "", d.sparkBin, "", d.jerboaKernel, d.tools, d.disks)
+		"", "", "text", "", d.sparkBin, d.jerboaKernel, d.disks)
 }
 
 // fails runs a startup that must not get as far as serving and returns its error.
@@ -170,13 +165,10 @@ func TestFaults_ServeWithoutWhatSparkNeeds(t *testing.T) {
 	require.ErrorContains(t, d.fails(), "no "+d.sparkBin+" executable")
 	assert.NoFileExists(t, socketPath(d.endpoint))
 
-	if runtime.GOOS == "darwin" {
-		return
-	}
 	d = newDaemon(t)
 	d.jerboaKernel = ""
 	err = d.fails()
-	require.ErrorContains(t, err, "boots the jerboa kernel only")
+	require.ErrorContains(t, err, "no kernel to boot")
 	assert.Contains(t, err.Error(), "--jerboa-kernel")
 	assert.NoFileExists(t, socketPath(d.endpoint))
 }
@@ -306,12 +298,11 @@ func TestFaults_ServeWithUnusableVolumeStore(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestFaults_ServeWithUnusableToolsAndDiskDirs(t *testing.T) {
-	// The toolchain is resolved on the first build and boot disks are made
-	// on the first run: neither may block startup.
+func TestFaults_ServeWithUnusableDiskDir(t *testing.T) {
+	// Boot disks are made on the first run: an unusable directory for them
+	// may not block startup.
 	ctx := context.Background()
 	d := newDaemon(t)
-	blockWithFile(t, d.tools)
 	blockWithFile(t, d.disks)
 	c := d.start()
 
@@ -321,8 +312,8 @@ func TestFaults_ServeWithUnusableToolsAndDiskDirs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, images)
 
-	// A volume is formatted with the toolchain when it is first attached,
-	// not when it is created, so creating one still works.
+	// A volume is formatted when it is first attached, not when it is
+	// created, so creating one still works.
 	v, err := c.VolumeCreate(ctx, "data", 1<<20)
 	require.NoError(t, err)
 	assert.Equal(t, "data", v.ID)

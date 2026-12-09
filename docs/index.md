@@ -51,7 +51,7 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 - On Linux the daemon runs unprivileged; it only needs access to `/dev/kvm`.
 - Published ports reach a VM through a managed network; without `--network`, Linux puts a VM that publishes ports on the `default` network.
 - The daemon publishes TCP and UDP ports with a userspace forwarder on every platform.
-- Linux and Windows boot only the Rust kernel; the C kernel boots on macOS only.
+- Images run the Rust kernel, the only kernel Jerboa builds and boots.
 
 ## Repo Shape
 
@@ -63,12 +63,11 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 - `internal/network/` - userspace switch, IPAM, port forwarder
 - `internal/compose/` - compose parser and ordering
 - `tests/integration/` and `tests/e2e/` - higher-level verification
-- `kernel/` - Nanos-derived kernel tree and tooling
 
 ## Versions In This Repo
 
 - CLI version source: `VERSION.md`
-- Kernel version source: `kernel/VERSION`
+- Kernel version source: `rust-kernel.lock`
 
 Current released versions (regenerated from those files on every docs deploy):
 

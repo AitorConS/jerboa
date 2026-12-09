@@ -1,19 +1,18 @@
 # Jerboa
 
 Jerboa runs applications as unikernel microVMs: a Go CLI (`cmd/jerboa`), a
-daemon (`cmd/jerboad`), a Nanos-derived kernel (`kernel/`), and the release
-tooling that signs and publishes what users install. This file tells Claude
+daemon (`cmd/jerboad`) that runs images of the Rust kernel on Spark, and the
+release tooling that signs and publishes what users install. This file tells Claude
 how to work in the repository and, above all, how to review a change to it.
 
 ## Commands
 
 ```bash
 make build              # CLI and daemon
-make test               # unit tests, -race, every package outside kernel/
+make test               # unit tests, -race, every package
 make lint               # golangci-lint (.golangci.yml)
 make tidy-check         # go.mod and go.sum are tidy
 make e2e                # needs Spark and a hypervisor (/dev/kvm on Linux)
-make test-kernel        # kernel host tests
 python3 -m unittest discover -s scripts/release -p 'test_*.py'   # release protocol
 python3 scripts/release/changelog.py check
 ```
@@ -113,8 +112,7 @@ A change here is reviewed against every section above, however small it is:
 - the release protocol: `scripts/release/`, `internal/signing`, `internal/release`, `release.yml`, `promote.yml`, and anything that decides what gets signed or which runner may build it;
 - host networking and firewall rules: `internal/network`, `internal/dnsserver`;
 - archive extraction and image handling: `internal/package`, `internal/ociblob`, `internal/ociregistry`, `internal/image`;
-- anything that runs as root or installs, upgrades or removes Jerboa from a machine;
-- `kernel/`.
+- anything that runs as root or installs, upgrades or removes Jerboa from a machine.
 
 ## Conventions
 

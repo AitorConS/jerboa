@@ -315,13 +315,14 @@ func TestNativeSparkUnsupportedConfigs(t *testing.T) {
 	binary.LittleEndian.PutUint32(header[20:], 1)
 	binary.LittleEndian.PutUint16(header[52:], 64)
 	require.NoError(t, os.WriteFile(kernel, header, 0600))
-	m := NewFirecrackerManager("firecracker", kernel)
-	base := Config{Architecture: "arm64", Memory: "128M", CPUs: 1}
+	m, _ := sparkWithJerboaKernel(t, sparkV1)
+	m.kernelImage = kernel
+	base := Config{Architecture: "arm64", Memory: "128M", CPUs: 1, ImageKernel: imageKernelJerboa}
 	require.NoError(t, m.validateFCPlatform(base))
 	for name, change := range map[string]func(*Config){
 		"x86":          func(c *Config) { c.EmulateX86 = true },
 		"architecture": func(c *Config) { c.Architecture = "amd64" },
-		"cpus":         func(c *Config) { c.CPUs = 5 },
+		"cpus":         func(c *Config) { c.CPUs = 9 },
 		"memory":       func(c *Config) { c.Memory = "32M" },
 		"tap":          func(c *Config) { c.TapName = "tap0" },
 		"volumes":      func(c *Config) { c.Volumes = make([]VolumeMount, 4) },
@@ -350,7 +351,7 @@ func TestNativeSparkGuest(t *testing.T) {
 	udpPort := uint16(udp.LocalAddr().(*net.UDPAddr).Port)
 	require.NoError(t, udp.Close())
 	m := NewFirecrackerManager(bin, kernel)
-	cfg := Config{ImagePath: disk, Architecture: "arm64", Memory: "256M", CPUs: 4, Env: []string{"MARKER=hvf-smoke"},
+	cfg := Config{ImagePath: disk, Architecture: "arm64", Memory: "256M", CPUs: 4, Env: []string{"MARKER=hvf-smoke"}, ImageKernel: imageKernelJerboa,
 		PortMaps:    []PortMap{{HostPort: port, GuestPort: 8080, BindAddr: "127.0.0.1"}, {HostPort: udpPort, GuestPort: 8081, BindAddr: "127.0.0.1", Protocol: ProtocolUDP}},
 		HealthCheck: &HealthCheckConfig{Type: "http", Port: 8080, Interval: 100 * time.Millisecond, Timeout: time.Second}}
 	p, err := m.writeNativeFCConfig("check", cfg, disk)

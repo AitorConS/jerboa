@@ -26,7 +26,7 @@ func TestRunRefusesInvalidImageRunDefaults(t *testing.T) {
 		src := filepath.Join(t.TempDir(), "disk.img")
 		require.NoError(t, os.WriteFile(src, []byte(name), 0o644))
 		m := image.Manifest{
-			SchemaVersion: image.SchemaVersion, Name: name, Tag: "v1", Created: time.Now().UTC(), Architecture: runtime.GOARCH,
+			SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa, Name: name, Tag: "v1", Created: time.Now().UTC(), Architecture: runtime.GOARCH,
 			Config: cfg, DiskSize: int64(len(name)),
 		}
 		require.NoError(t, e.s.imgStore.Put(name, "v1", m, src))

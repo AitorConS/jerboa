@@ -11,7 +11,6 @@ import (
 const (
 	ComponentCLI     = "cli"
 	ComponentDaemon  = "daemon"
-	ComponentKernel  = "kernel"
 	ComponentDistro  = "distro"
 	ComponentDesktop = "desktop"
 )
@@ -36,8 +35,8 @@ type Asset struct {
 func (a Asset) valid() bool { return a.URL != "" && a.SHA256 != "" }
 
 // Component describes a release component and the compatibility bounds that keep
-// an update from breaking a working install. Single-platform components (kernel,
-// distro) carry the asset fields inline; per-platform components (cli, daemon)
+// an update from breaking a working install. Single-platform components
+// (distro) carry the asset fields inline; per-platform components (cli, daemon)
 // populate Platforms keyed by "<goos>-<goarch>" (e.g. "windows-amd64").
 type Component struct {
 	Version string `json:"version"`
@@ -50,14 +49,14 @@ type Component struct {
 	// Per-platform assets for components that ship one binary per OS/arch.
 	Platforms map[string]Asset `json:"platforms,omitempty"`
 
-	// Files holds the named assets of a multi-file component (e.g. the kernel
-	// toolset: kernel.img, boot.img, kernel-fc.img, mkfs, dump).
+	// Files holds the named assets of a multi-file component. Manifests of
+	// releases before the Rust kernel carry one, the C kernel's toolset.
 	Files map[string]Asset `json:"files,omitempty"`
 
 	// Compatibility (optional, component-specific).
 	MinCLI    string `json:"min_cli,omitempty"` // daemon: oldest CLI it speaks to
 	Proto     int    `json:"proto,omitempty"`   // daemon: wire protocol version
-	KernelVer string `json:"kernel,omitempty"`  // distro: kernel version baked in
+	KernelVer string `json:"kernel,omitempty"`  // distro: the C kernel it carried, in earlier releases
 
 	// Release is the version of the release whose manifest named this
 	// component (its cli version), set by the caller that resolved it. It is

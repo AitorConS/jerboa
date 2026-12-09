@@ -109,9 +109,14 @@ func TestPackageBuildPipeline(t *testing.T) {
 		pkgFiles = append(pkgFiles, pkg.File{HostPath: f, GuestPath: filepath.Base(f)})
 	}
 
-	got := image.BuildManifest(image.BuildConfig{BinaryPath: binPath, PkgFiles: pkgFiles})
-
-	require.Contains(t, got, "app:(contents:(host:")
-	require.Contains(t, got, "lib.so:(contents:(host:")
-	require.Contains(t, got, "program:/program")
+	// The extracted files are part of what the image holds: they change its
+	// content UUID, and the same inputs give the same one.
+	with, err := image.ContentUUID(image.BuildConfig{BinaryPath: binPath, PkgFiles: pkgFiles})
+	require.NoError(t, err)
+	again, err := image.ContentUUID(image.BuildConfig{BinaryPath: binPath, PkgFiles: pkgFiles})
+	require.NoError(t, err)
+	without, err := image.ContentUUID(image.BuildConfig{BinaryPath: binPath})
+	require.NoError(t, err)
+	require.Equal(t, with, again)
+	require.NotEqual(t, with, without)
 }

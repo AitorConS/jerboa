@@ -20,7 +20,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/snapshot"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
-	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 // paramMethods are the request/response methods that take parameters.
@@ -42,7 +41,7 @@ func fullEnv(t *testing.T) *faultEnv {
 	blobs, err := cas.New(t.TempDir())
 	require.NoError(t, err)
 	e.s.recipes = blobs
-	e.s.registryMkfs = func(context.Context, string) (string, error) { return "mkfs", nil }
+	e.s.registry = true
 	e.s.mgr = &snapshotMock{MockManager: e.mgr}
 	return e
 }
@@ -343,12 +342,7 @@ func TestHandlers_RemoveInUse(t *testing.T) {
 	e := newFaultEnv(t)
 	vol, err := e.vols.Create("data", 1<<20)
 	require.NoError(t, err)
-	e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-		return func(_ context.Context, disk, _ string, _ int64) error {
-			return os.WriteFile(disk, append([]byte("NVMTFS"), make([]byte, 1<<16)...), 0o600)
-		}, nil
-	})
-	e.s.EnableBurrow(mkfsBurrow(false)) // the jerboa kernel's volumes, outside macOS
+	e.s.EnableBurrow(mkfsBurrow(false))
 	info, rpcErr := e.run(api.RunParams{Name: "web", NetworkName: faultNet, Volumes: []api.VolumeMountSpec{{Name: "data", GuestPath: "/data"}}})
 	require.Nil(t, rpcErr)
 

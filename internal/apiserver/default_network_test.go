@@ -156,7 +156,7 @@ func storeImageWithPorts(t *testing.T, e *faultEnv, name string, ports []string)
 	src := filepath.Join(t.TempDir(), "disk.img")
 	require.NoError(t, os.WriteFile(src, []byte(name), 0o644))
 	m := image.Manifest{
-		SchemaVersion: image.SchemaVersion, Name: name, Tag: "v1", Created: time.Now().UTC(), Architecture: runtime.GOARCH,
+		SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa, Name: name, Tag: "v1", Created: time.Now().UTC(), Architecture: runtime.GOARCH,
 		Config: image.Config{Memory: "256M", CPUs: 1, Ports: ports}, DiskSize: int64(len(name)),
 	}
 	require.NoError(t, e.imgs.Put(name, "v1", m, src))

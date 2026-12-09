@@ -27,9 +27,6 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-// MkfsFor returns the mkfs binary of a toolset version.
-type MkfsFor func(ctx context.Context, version string) (string, error)
-
 // PushOptions describe one push.
 type PushOptions struct {
 	Client *client.Client
@@ -38,7 +35,6 @@ type PushOptions struct {
 	Ref    naming.ImageReference
 	Store  *cas.Store
 	Recipe string
-	Mkfs   MkfsFor
 	// WorkDir holds the dry-run disk; empty means the system temp dir.
 	WorkDir string
 }
@@ -119,7 +115,7 @@ func Push(ctx context.Context, o PushOptions) (PushResult, error) {
 		return res, fmt.Errorf("push: %w", err)
 	}
 	res.Blobs = len(r.Blobs)
-	if err := dryRun(ctx, r, o.Store, o.Mkfs, o.WorkDir); err != nil {
+	if err := dryRun(ctx, r, o.Store, o.WorkDir); err != nil {
 		return res, err
 	}
 
@@ -183,36 +179,16 @@ func Push(ctx context.Context, o PushOptions) (PushResult, error) {
 	return res, nil
 }
 
-func dryRun(ctx context.Context, r *recipe.Recipe, store *cas.Store, mkfsFor MkfsFor, dir string) error {
-	mkfs, err := mkfsOf(ctx, r, mkfsFor)
-	if err != nil {
-		return fmt.Errorf("push: %w", err)
-	}
+func dryRun(ctx context.Context, r *recipe.Recipe, store *cas.Store, dir string) error {
 	tmp, err := os.MkdirTemp(dir, "jerboa-push-*")
 	if err != nil {
 		return fmt.Errorf("push: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	if err := recipe.Assemble(ctx, r, store, mkfs, filepath.Join(tmp, "disk.img")); err != nil {
+	if err := recipe.Assemble(ctx, r, store, filepath.Join(tmp, "disk.img")); err != nil {
 		return fmt.Errorf("push: the recipe does not rebuild this image: %w", err)
 	}
 	return nil
-}
-
-// mkfsOf returns the mkfs that assembles r: the one of its toolset for a
-// recipe of the C kernel, none for a disk recipe, which needs no tool.
-func mkfsOf(ctx context.Context, r *recipe.Recipe, mkfsFor MkfsFor) (string, error) {
-	if r.IsDisk() {
-		return "", nil
-	}
-	if mkfsFor == nil {
-		return "", fmt.Errorf("mkfs %s: this daemon has no kernel toolset", r.Toolset.Version)
-	}
-	mkfs, err := mkfsFor(ctx, r.Toolset.Version)
-	if err != nil {
-		return "", fmt.Errorf("mkfs %s: %w", r.Toolset.Version, err)
-	}
-	return mkfs, nil
 }
 
 // PullOptions describe one pull.
@@ -220,7 +196,6 @@ type PullOptions struct {
 	Client *client.Client
 	Ref    naming.ImageReference
 	Store  *cas.Store
-	Mkfs   MkfsFor
 	// Out is where the assembled disk is written.
 	Out string
 	// Parallel bounds concurrent range requests; zero means 4.
@@ -283,30 +258,16 @@ func LimitsFromEnv(getenv func(string) string) (recipe.Limits, error) {
 // freeSpace is statfsSpace, replaceable so tests can report a full disk.
 var freeSpace = statfsSpace
 
-// assembledDiskMargin is room counted for the filesystem's own metadata on
-// top of the files mkfs writes into the disk.
-const assembledDiskMargin = 64 << 20
-
-// assembledDiskNeed is how much space the assembled disk can take: mkfs
-// writes the recipe's files and the filesystem's metadata, and leaves the
-// rest of the declared size unallocated where the filesystem holding out
-// keeps files sparse. Counting the declared size would refuse a pull of a
-// large, mostly empty disk that fits. A disk recipe writes its chunks and
-// leaves its runs of zeros as holes, except on Windows, where a file
-// extended to its size is not sparse and takes all of it.
+// assembledDiskNeed is how much space the assembled disk can take: its
+// chunks, with its runs of zeros left as holes where the filesystem holding
+// out keeps files sparse. Counting the declared size would refuse a pull of
+// a large, mostly empty disk that fits. On Windows a file extended to its
+// size is not sparse and takes all of it.
 func assembledDiskNeed(r *recipe.Recipe) int64 {
-	if r.IsDisk() {
-		if runtime.GOOS == "windows" {
-			return r.DiskSize
-		}
-		return r.AssembledBytes()
-	}
-	content := r.BlobBytes()
-	margin := max(int64(assembledDiskMargin), content/8)
-	if content > r.DiskSize-margin {
+	if runtime.GOOS == "windows" {
 		return r.DiskSize
 	}
-	return content + margin
+	return r.AssembledBytes()
 }
 
 // checkSpace refuses a pull whose missing blobs and assembled disk do not
@@ -445,11 +406,7 @@ func Pull(ctx context.Context, o PullOptions) (PullResult, error) {
 			return res, err
 		}
 	}
-	mkfs, err := mkfsOf(ctx, r, o.Mkfs)
-	if err != nil {
-		return res, fmt.Errorf("pull: %w", err)
-	}
-	if err := recipe.Assemble(ctx, r, o.Store, mkfs, o.Out); err != nil {
+	if err := recipe.Assemble(ctx, r, o.Store, o.Out); err != nil {
 		// The blobs just downloaded were checked as they arrived; the ones
 		// already in the store were only looked up by name. If one of those
 		// went bad on disk, fetch it again and assemble once more, instead
@@ -465,7 +422,7 @@ func Pull(ctx context.Context, o PullOptions) (PullResult, error) {
 		if ferr := fetch(ctx, o, d.CDN, digest, damaged, sizes, &res); ferr != nil {
 			return res, ferr
 		}
-		if err := recipe.Assemble(ctx, r, o.Store, mkfs, o.Out); err != nil {
+		if err := recipe.Assemble(ctx, r, o.Store, o.Out); err != nil {
 			return res, fmt.Errorf("pull: %w", err)
 		}
 		res.Repaired = len(damaged)

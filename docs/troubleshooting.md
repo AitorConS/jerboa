@@ -617,15 +617,16 @@ without it. The message says which part is missing:
 
 The daemon needs nothing else: no root and no network capabilities.
 
-### `the image is for the C kernel, which Spark does not boot on this host`
+### `the image is for the C kernel, which Jerboa no longer runs`
 
-Spark boots the C kernel on macOS only; Linux and Windows boot only the Rust
-kernel. The image was built for the C kernel, on a Mac or by an older
-`jerboa`.
+The image was built by an earlier `jerboa` for the C kernel, which Jerboa no
+longer builds or boots. A store that holds such images does not list them,
+and a pull of one is refused.
 
-**Fix**: rebuild it with `jerboa build --kernel jerboa` (the default on Linux
-and Windows). A volume written by the C kernel needs `jerboa volume convert`
-before the new image can mount it.
+**Fix**: rebuild it with this version of `jerboa build`, and remove the old
+one with `jerboa rmi`. A volume the C kernel wrote (TFS) is refused when a VM
+mounts it: copy its data out with an earlier release, then create the volume
+again.
 
 ### A guest cannot reach a service on the host or the LAN
 
@@ -781,14 +782,11 @@ curl http://127.0.0.1:8080
 
 ### `UNSUPPORTED_CAPABILITY` on `jerboa snapshot`
 
-Snapshots require a VM of the C kernel, on a named network (`--network`) and
-without volumes. Spark does not snapshot VMs of the Rust kernel yet
-(`a VM of the jerboa kernel`), and the Rust kernel is the only one Linux and
-Windows boot, so snapshots work on macOS only for now.
+Spark does not snapshot VMs of the Rust kernel yet
+(`a VM of the jerboa kernel`), and the Rust kernel is the only one Jerboa
+runs, so snapshots are refused for now.
 
-**Fix**: on macOS, run a C-kernel image with `--network <name>` and without
-`-v`, then create the snapshot. Restore only works on the same VM, while it is
-stopped.
+**Fix**: none yet; stop the VM and keep its volumes instead.
 
 ### `vm lifecycle operation in progress`
 

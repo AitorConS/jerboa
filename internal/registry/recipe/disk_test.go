@@ -93,8 +93,7 @@ func TestDiskRecipe_RecordsTheDiskAndAssemblesIt(t *testing.T) {
 	assert.Equal(t, int64(2*ChunkSize+ChunkSize/2), f.r.AssembledBytes(), "the run of zeros is not written")
 
 	out := filepath.Join(t.TempDir(), "pulled.img")
-	// A disk recipe needs no mkfs.
-	require.NoError(t, Assemble(context.Background(), f.r, f.store, "", out))
+	require.NoError(t, Assemble(context.Background(), f.r, f.store, out))
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(f.data, got), "the assembled disk is not the recorded one")
@@ -105,7 +104,7 @@ func TestDiskRecipe_DiskOfOneShortChunk(t *testing.T) {
 	require.Len(t, f.r.Blobs, 1)
 	require.Equal(t, int64(len("superblock")), f.r.Blobs[0].Size)
 	out := filepath.Join(t.TempDir(), "pulled.img")
-	require.NoError(t, Assemble(context.Background(), f.r, f.store, "", out))
+	require.NoError(t, Assemble(context.Background(), f.r, f.store, out))
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
 	require.Equal(t, "superblock", string(got))
@@ -184,7 +183,7 @@ func TestDiskRecipe_ParseRefusesWhatIsNotADisk(t *testing.T) {
 		"unsorted blobs":           func(r *Recipe) { r.Blobs[0], r.Blobs[1] = r.Blobs[1], r.Blobs[0] },
 		"a boot image":             func(r *Recipe) { r.Toolset.Boot = a },
 		"a kernel image":           func(r *Recipe) { r.Toolset.Kernel = a },
-		"a layout":                 func(r *Recipe) { r.Layout = image.LayoutCompact },
+		"a layout":                 func(r *Recipe) { r.Layout = "compact" },
 		"run defaults a VM cannot": func(r *Recipe) { r.Config.CPUs = 100000 },
 		"no disk":                  func(r *Recipe) { r.DiskSize = 0 },
 	}
@@ -200,14 +199,15 @@ func TestDiskRecipe_ParseRefusesWhatIsNotADisk(t *testing.T) {
 	}
 }
 
-// A client that knows only recipes of the C kernel sees an unknown toolset.
+// A disk manifest under the C kernel's toolset is a recipe of the C kernel,
+// which is refused.
 func TestDiskRecipe_IsNotTakenForAnMkfsRecipe(t *testing.T) {
 	r := validDisk()
 	r.Toolset.Version = "v0.2.3"
 	data, err := r.Encode()
 	require.NoError(t, err)
 	_, err = Parse(data)
-	require.Error(t, err, "a disk manifest read as an mkfs recipe must not validate")
+	require.ErrorIs(t, err, ErrCKernel)
 }
 
 func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
@@ -233,11 +233,16 @@ func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
 			for _, b := range f.r.Blobs {
 				restore := damage(f, b.Digest, how)
 				out := filepath.Join(t.TempDir(), "disk.img")
-				require.Error(t, Assemble(ctx, f.r, f.store, "", out), "blob %s", b.Digest)
+				require.Error(t, Assemble(ctx, f.r, f.store, out), "blob %s", b.Digest)
+				assert.NoFileExists(t, out)
+				// A disk from an earlier assembly does not survive a
+				// failed one, where it could be taken for this image's.
+				require.NoError(t, os.WriteFile(out, []byte("the previous image's disk"), 0o644))
+				require.Error(t, Assemble(ctx, f.r, f.store, out))
 				assert.NoFileExists(t, out)
 				restore()
 			}
-			require.NoError(t, Assemble(ctx, f.r, f.store, "", filepath.Join(t.TempDir(), "disk.img")))
+			require.NoError(t, Assemble(ctx, f.r, f.store, filepath.Join(t.TempDir(), "disk.img")))
 		})
 	}
 
@@ -247,7 +252,7 @@ func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.Remove(p))
 		out := filepath.Join(t.TempDir(), "disk.img")
-		require.ErrorContains(t, Assemble(ctx, f.r, f.store, "", out), "not in the store")
+		require.ErrorContains(t, Assemble(ctx, f.r, f.store, out), "not in the store")
 		assert.NoFileExists(t, out)
 	})
 
@@ -256,7 +261,7 @@ func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
 		r := *f.r
 		r.DiskDigest = "sha256:" + strings.Repeat("d", 64)
 		out := filepath.Join(t.TempDir(), "disk.img")
-		require.ErrorContains(t, Assemble(ctx, &r, f.store, "", out), "does not match")
+		require.ErrorContains(t, Assemble(ctx, &r, f.store, out), "does not match")
 		assert.NoFileExists(t, out)
 	})
 
@@ -265,7 +270,7 @@ func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
 		out := filepath.Join(t.TempDir(), "disk.img")
-		require.ErrorIs(t, Assemble(canceled, f.r, f.store, "", out), context.Canceled)
+		require.ErrorIs(t, Assemble(canceled, f.r, f.store, out), context.Canceled)
 		assert.NoFileExists(t, out)
 	})
 
@@ -273,7 +278,7 @@ func TestFaults_DiskAssemblyLeavesNoDisk(t *testing.T) {
 		f := recordDiskOf(t, sampleDisk())
 		out := filepath.Join(t.TempDir(), "disk.img")
 		require.NoError(t, os.WriteFile(out, bytes.Repeat([]byte{7}, 5*ChunkSize), 0o644))
-		require.NoError(t, Assemble(ctx, f.r, f.store, "", out))
+		require.NoError(t, Assemble(ctx, f.r, f.store, out))
 		got, err := os.ReadFile(out)
 		require.NoError(t, err)
 		require.True(t, bytes.Equal(f.data, got))

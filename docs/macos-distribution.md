@@ -19,14 +19,14 @@ immutable release inputs.
 
 The `release.yml` workflow builds a complete product candidate on explicit
 request. `build-macos` runs on the GitHub-hosted `macos-26` Apple Silicon
-runner and is required before candidate assembly. It installs ARM64 ELF
-binutils with Homebrew, Go 1.27.4 and Rust 1.97.0. The Desktop and Spark
+runner and is required before candidate assembly. It installs Go 1.27.4
+and Rust 1.97.0. The Desktop and Spark
 commits are explicit immutable inputs recorded in the signed inventory.
 The Spark revision has no default: a release names the commit it ships,
 after that commit passed the fork's own validation. Native dependencies are built
 from the fork's SHA-256-locked sources and bundled with their licenses.
 
-The job builds the kernel, native tools and Spark, runs the Go tests and
+The job builds Jerboa and Spark, runs the Go tests and
 installer/package regressions, then packages the relocatable bundle and verifies
 it in ad-hoc mode. It stages the same native build and Spark package into
 JerboaDesktop (checked out with the `DESKTOP_REPO_TOKEN` secret), builds the
@@ -75,7 +75,6 @@ a complete bundle checksum inventory and creates a deterministic `tar.gz`:
 epoch=$(git show -s --format=%ct HEAD)
 python3 scripts/package-macos-distribution.py \
   --jerboa-dir dist/astra-pkg-arm64/review-fixes \
-  --tools-dir dist/macos-arm64/tools \
   --spark-package ../Spark/experiments/hvf/build/astra-shared-network/review-fixes/package \
   --output-dir dist/macos-distribution/v0.0.0-dev \
   --version 0.0.0-dev \
@@ -85,22 +84,21 @@ python3 scripts/verify-macos-distribution.py \
   --mode adhoc
 ```
 
-The layout puts `jerboad`, Spark and `tools/` together under `bin/`, which
+The layout puts `jerboad` and Spark together under `bin/`, which
 matches Jerboa's relative lookup. Spark's `@loader_path/../lib` references
 resolve to the bundled libraries. Its source archives, lockfile, manifest,
 licenses and upstream checksums remain under `share/spark/`.
 
 Given identical input bytes, version, Git commit, script and
 `SOURCE_DATE_EPOCH`, staging and archive bytes are deterministic. This claim is
-limited to packaging: the example reuses prebuilt Jerboa/tools/Spark
+limited to packaging: the example reuses prebuilt Jerboa/Spark
 inputs. To claim that the compiled bytes are reproducible, use the source build
 below and keep its comparison output with the release report.
 
 ## Reproducible source build
 
 `scripts/build-macos-reproducible.py` compiles every ARM64 component from
-source instead of staging prebuilt bytes: `jerboa`/`jerboad` (Go), the native
-tools and kernel/boot images (kernel Makefiles), glib/libintl (Meson), and
+source instead of staging prebuilt bytes: `jerboa`/`jerboad` (Go), glib/libintl (Meson), and
 Spark (Cargo). It never signs with an identity, notarizes, installs or
 publishes.
 
@@ -157,26 +155,14 @@ The recipe removes build-root and time dependence in these ways:
 - glib: installed with `DESTDIR` under the logical prefix
   `/opt/jerboa-hvf-native`. Only that constant appears in the libraries; the
   packager rewrites install names to `@loader_path`.
-- Kernel: the snapshot has no `.git`, so `gitversion` reports the frozen `HEAD`
-  plus `+snapshot.<tree digest>`, and inert `.git/index`/`.git/HEAD`
-  placeholders satisfy `kernel.mk`'s prerequisites.
 
-`compare` checks every file of the Jerboa, tools and Spark outputs and of
+`compare` checks every file of the Jerboa and Spark outputs and of
 the final bundle twice: the ad-hoc signed bytes (`sha256`) and, for Mach-O files,
 the bytes with the signature removed (`unsigned_sha256`). It also compares the
 archive hash. Pre-signature equality is what a later Developer ID signature
 would be applied to. Signed equality is only true of ad-hoc signatures made
 without a timestamp. A Developer ID signature with a secure timestamp will
 differ between runs by design.
-
-`bin/tools/x86` is not rebuilt: no x86_64 guest cross toolchain is pinned. Its
-three files are copied from signed release artifacts, and the lock verifies their
-hashes. Locally `scripts/fetch-x86-tools.go` fetches them from the stable channel
-(pass the expected kernel version, or set `JERBOA_X86_KERNEL_VERSION` for
-`build-macos.sh`, to refuse any other). A release candidate instead stages
-`boot.img` and `kernel.img` of its own selected Linux toolset, the one it boots
-on QEMU/KVM and Firecracker and publishes, and checks the packaged bundle and app
-against it; the signed inventory records them as `macos_x86_tools`.
 
 The claim is bit-for-bit reproducibility on this pinned macOS ARM64 environment
 only. Other Macs, other Command Line Tools or SDK versions, and full Xcode are

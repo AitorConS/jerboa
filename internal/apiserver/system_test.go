@@ -44,14 +44,14 @@ func newSysEnv(t *testing.T) *sysEnv {
 	require.NoError(t, err)
 	nets, err := network.NewStore(filepath.Join(root, "networks"))
 	require.NoError(t, err)
-	for _, d := range []string{"vms", "vm-disks", "tools"} {
+	for _, d := range []string{"vms", "vm-disks"} {
 		require.NoError(t, os.Mkdir(filepath.Join(root, d), 0o700))
 	}
 	mgr := vm.NewMockManager()
 	s := &Server{mgr: mgr, imgStore: img, volStore: vol, netStore: nets}
 	s.SetSystemPaths(SystemPaths{
 		DataDir: root, VMs: filepath.Join(root, "vms"),
-		VMDisks: filepath.Join(root, "vm-disks"), Tools: filepath.Join(root, "tools"),
+		VMDisks: filepath.Join(root, "vm-disks"),
 	})
 	return &sysEnv{t: t, s: s, mgr: mgr, root: root}
 }
@@ -67,7 +67,7 @@ func (e *sysEnv) image(name, tag, content string) string {
 	src := filepath.Join(e.t.TempDir(), "disk.img")
 	require.NoError(e.t, os.WriteFile(src, []byte(content), 0o644))
 	m := image.Manifest{
-		SchemaVersion: image.SchemaVersion, Name: name, Tag: tag, Created: time.Now().UTC(),
+		SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa, Name: name, Tag: tag, Created: time.Now().UTC(),
 		Config: image.Config{Memory: "256M", CPUs: 1}, DiskSize: int64(len(content)),
 	}
 	require.NoError(e.t, e.s.imgStore.Put(name, tag, m, src))
@@ -195,7 +195,7 @@ func TestSystemDF_Empty(t *testing.T) {
 		assert.Zero(t, u.Count, u.Kind)
 		assert.Zero(t, u.Reclaimable, u.Kind)
 	}
-	assert.Equal(t, []string{"images", "vms", "volumes", "tools"}, kinds)
+	assert.Equal(t, []string{"images", "vms", "volumes"}, kinds)
 	assert.Equal(t, e.root, df.DataDir)
 	assert.Positive(t, df.Total)
 	assert.LessOrEqual(t, df.Free, df.Total)
@@ -255,16 +255,6 @@ func TestSystemDF_VMsAndOrphanDisks(t *testing.T) {
 	assert.GreaterOrEqual(t, u.Bytes, int64(140000))
 	assert.GreaterOrEqual(t, u.Reclaimable, int64(90000), "the disk of a VM that is gone is reclaimable")
 	assert.Less(t, u.Reclaimable, int64(140000), "the disk of a running VM is not")
-}
-
-func TestSystemDF_Tools(t *testing.T) {
-	e := newSysEnv(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(e.root, "tools", "v0.2.4"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(e.root, "tools", "v0.2.4", "kernel.img"), make([]byte, 30000), 0o600))
-	u := e.usage("tools")
-	assert.Equal(t, 1, u.Count)
-	assert.GreaterOrEqual(t, u.Bytes, int64(30000))
-	assert.Zero(t, u.Reclaimable, "the kernel is never offered for removal")
 }
 
 func TestSystemDF_MissingDirectoriesAreEmpty(t *testing.T) {
@@ -641,7 +631,6 @@ func TestSystemCheck_HealthyDaemonIsAllOK(t *testing.T) {
 	_, err := e.s.netStore.Create("appnet", "10.81.0.0/24", "")
 	require.NoError(t, err)
 	e.vm("app", running, vm.Config{ImagePath: disk, NetworkName: "appnet", Volumes: []vm.VolumeMount{{DiskPath: vol.DiskPath}}})
-	require.NoError(t, os.WriteFile(filepath.Join(e.root, "tools", "kernel.img"), []byte("k"), 0o600))
 
 	for _, deep := range []bool{false, true} {
 		findings := e.check(deep)
@@ -652,7 +641,7 @@ func TestSystemCheck_HealthyDaemonIsAllOK(t *testing.T) {
 			assert.NotEmpty(t, f.Message)
 			checks = append(checks, f.Check)
 		}
-		assert.Equal(t, []string{"disk space", "images", "vms", "volumes", "networks", "kernel"}, checks)
+		assert.Equal(t, []string{"disk space", "images", "vms", "volumes", "networks"}, checks)
 	}
 	assert.Contains(t, messages(e.check(true), "images"), "verified against their digests")
 }
@@ -842,16 +831,6 @@ func TestSystemCheck_Snapshots(t *testing.T) {
 
 	sm.err = nil
 	assert.Equal(t, api.SeverityOK, worst(e.check(false), "snapshots").Severity)
-}
-
-func TestSystemCheck_Kernel(t *testing.T) {
-	e := newSysEnv(t)
-	f := worst(e.check(false), "kernel")
-	assert.Equal(t, api.SeverityInfo, f.Severity)
-	assert.Contains(t, f.Message, "first build or run fetches it")
-
-	e.s.paths.Tools = ""
-	assert.Equal(t, "none", worst(e.check(false), "kernel").Severity)
 }
 
 func TestHandleSystemCheck_Params(t *testing.T) {

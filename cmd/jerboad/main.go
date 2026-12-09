@@ -32,7 +32,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/slogformat"
 	"github.com/AitorConS/jerboa/internal/snapshot"
-	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/tracing"
 	"github.com/AitorConS/jerboa/internal/ui"
 	"github.com/AitorConS/jerboa/internal/vm"
@@ -43,7 +42,7 @@ import (
 var version = "dev"
 
 func main() {
-	// Re-executed to start a VMM or mkfs without the daemon's capabilities.
+	// Re-executed to start a VMM without the daemon's capabilities.
 	childproc.HandleReexec()
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -64,9 +63,7 @@ func newRootCmd() *cobra.Command {
 		traceAddr      string
 		obsToken       string
 		sparkBin       string
-		fcKernelPath   string
 		fcSecurityPath string
-		toolsDir       string
 		vmDiskDir      string
 		jerboaKernel   string
 		nativePeering  string
@@ -138,9 +135,6 @@ func newRootCmd() *cobra.Command {
 			if jerboaKernel == "" {
 				jerboaKernel = besideDaemon(jerboaKernelName)
 			}
-			if jerboaKernel != "" {
-				fcOpts = append(fcOpts, vm.WithFCJerboaKernel(jerboaKernel))
-			}
 			if err := restrictDataDirs(jerboaHome(), storePath, volumeStorePath(storePath), composeStorePath(storePath),
 				filepath.Join(filepath.Dir(storePath), "blobs"), vmDiskDir, snapshotDir, vmsDir(), networksDir()); err != nil {
 				return fmt.Errorf("jerboad: %w", err)
@@ -153,7 +147,7 @@ func newRootCmd() *cobra.Command {
 			default:
 				return fmt.Errorf("jerboad: --native-peering %q is invalid (want auto or off)", nativePeering)
 			}
-			return serve(cmd.Context(), endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, fcKernelPath, jerboaKernel, toolsDir, vmDiskDir, fcOpts...)
+			return serve(cmd.Context(), endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, jerboaKernel, vmDiskDir, fcOpts...)
 		},
 	}
 	root.Flags().StringVarP(&hostFlag, "host", "H", "",
@@ -174,14 +168,10 @@ func newRootCmd() *cobra.Command {
 		"Spark executable (default: spark on the PATH, else beside jerboad)")
 	root.Flags().StringVar(&fcSecurityPath, "spark-security", "",
 		"Spark security policy JSON: the outbound and DNS permissions of guests, replacing the default (public addresses only)")
-	root.Flags().StringVar(&fcKernelPath, "spark-kernel", "",
-		"the C kernel, which Spark boots on macOS only (default: tools-dir/kernel.img)")
 	root.Flags().StringVar(&jerboaKernel, "jerboa-kernel", "",
-		"the Rust kernel, which boots images built with jerboa build --kernel jerboa (default: "+jerboaKernelName+" beside jerboad); the only kernel Spark boots on Linux and Windows")
+		"the Rust kernel every VM boots (default: "+jerboaKernelName+" beside jerboad)")
 	root.Flags().StringVar(&burrowPath, "burrow", "",
-		"burrow tool that makes images for the Rust kernel (default: burrow on the PATH)")
-	root.Flags().StringVar(&toolsDir, "tools-dir", "",
-		"directory holding the kernel build toolchain (mkfs, boot.img, kernel.img); empty downloads/caches under ~/.jerboa/tools")
+		"burrow tool that makes images and volumes for the Rust kernel (default: burrow beside jerboad, else on the PATH)")
 	root.Flags().StringVar(&snapshotDir, "snapshot-dir", defaultSnapshotPath(),
 		"private snapshot store")
 	root.Flags().IntVar(&snapshotCount, "snapshot-max-count", 16,
@@ -223,8 +213,11 @@ func newRootCmd() *cobra.Command {
 // than only that the flag is unknown.
 var removedClusterFlags = []string{"cluster-addr", "cluster-token", "cluster-token-file", "insecure-cluster", "join"}
 
-// removedFlagError explains an unknown-flag error for a removed cluster flag
-// and returns every other error unchanged.
+// removedCKernelFlags are the flags of the C kernel, which was removed.
+var removedCKernelFlags = []string{"spark-kernel", "tools-dir"}
+
+// removedFlagError explains an unknown-flag error for a removed flag and
+// returns every other error unchanged.
 func removedFlagError(err error) error {
 	for _, name := range removedClusterFlags {
 		if err.Error() == "unknown flag: --"+name {
@@ -232,18 +225,17 @@ func removedFlagError(err error) error {
 				"remove --%s (and any other cluster flag or JERBOA_CLUSTER_TOKEN) from the daemon's command line", name, name)
 		}
 	}
+	for _, name := range removedCKernelFlags {
+		if err.Error() == "unknown flag: --"+name {
+			return fmt.Errorf("jerboad: unknown flag --%s: it served the C kernel, which Jerboa no longer runs; "+
+				"remove it from the daemon's command line (the Rust kernel is --jerboa-kernel)", name)
+		}
+	}
 	return err
 }
 
-func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, cKernelPath, jerboaKernel, toolsDir, vmDiskDir string, fcOpts ...vm.FCOption) error {
+func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStoreType, metricsAddr, uiAddr, logFormat, traceAddr, sparkBin, jerboaKernel, vmDiskDir string, fcOpts ...vm.FCOption) error {
 	setupLogger(logFormat)
-
-	// Where the kernel build toolchain (mkfs, boot.img, kernel.img) lives. An
-	// explicit --tools-dir wins; otherwise fall back to the cached default,
-	// which is downloaded on first use.
-	if toolsDir == "" {
-		toolsDir = defaultToolsPath()
-	}
 
 	// Spark is the one hypervisor: a host that cannot run it has nothing to
 	// run VMs with, and the daemon says why instead of starting.
@@ -258,26 +250,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	if err != nil {
 		return fmt.Errorf("jerboad: %w", err)
 	}
-	// The kernel VMs boot. Only macOS boots the C kernel, from the toolset
-	// (whose version marker Daemon.Version reports) unless it was named by
-	// path; elsewhere Spark offers only the Rust kernel's profile.
-	kernelDir := ""
-	if runtime.GOOS == "darwin" {
-		if cKernelPath == "" {
-			cKernelPath = filepath.Join(toolsDir, "kernel.img")
-			kernelDir = toolsDir
-		}
-		if _, err := os.Stat(cKernelPath); err != nil {
-			slog.Warn("jerboad: no C kernel to boot; only images built with --kernel jerboa will run", "kernel", cKernelPath, "err", err)
-		}
-	} else {
-		if cKernelPath != "" {
-			return fmt.Errorf("jerboad: --spark-kernel names the C kernel, which Spark boots on macOS only; this host boots --jerboa-kernel")
-		}
-		if jerboaKernel == "" {
-			return fmt.Errorf("jerboad: %s on %s boots the jerboa kernel only: put %s beside jerboad or pass --jerboa-kernel PATH", hypervisorpkg.Label, runtime.GOOS, jerboaKernelName)
-		}
-		cKernelPath = jerboaKernel
+	// The Rust kernel is the one every VM boots.
+	if jerboaKernel == "" {
+		return fmt.Errorf("jerboad: no kernel to boot: put %s beside jerboad or pass --jerboa-kernel PATH", jerboaKernelName)
 	}
 
 	vmStore, err := newVMStore(vmStoreType, vmsDir())
@@ -301,9 +276,9 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	}
 	trusted := func(path, digest string) bool { return imgStore != nil && imgStore.Trusted(path, digest) }
 
-	slog.Info("jerboad: using "+hypervisorpkg.Label, "bin", sparkBin, "kernel", cKernelPath, "jerboa_kernel", jerboaKernel)
+	slog.Info("jerboad: using "+hypervisorpkg.Label, "bin", sparkBin, "kernel", jerboaKernel)
 	fcOpts = append(fcOpts, vm.WithFCStore(vmStore), vm.WithFCMetrics(collectors), vm.WithFCDiskDir(vmDiskDir), vm.WithFCTrustedImages(trusted))
-	mgr := vm.NewFirecrackerManager(sparkBin, cKernelPath, fcOpts...)
+	mgr := vm.NewFirecrackerManager(sparkBin, jerboaKernel, fcOpts...)
 
 	netStore, err := network.NewStore(networksDir())
 	if err != nil {
@@ -383,7 +358,6 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 		return fmt.Errorf("jerboad: vm server: %w", err)
 	}
 	vmSrv.SetCollectors(collectors)
-	vmSrv.SetKernelDir(kernelDir)
 
 	// Require a token on every connection when one is configured. A TCP
 	// endpoint without a token is reachable by any local process, so warn.
@@ -404,32 +378,14 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	// resolve image references for VM.Run and serve Image.List/Image.Remove.
 	if imgStore != nil {
 		vmSrv.SetImageStore(imgStore)
-		// Enable server-side image builds (Image.Build) with a lazy mkfs
-		// resolver: the kernel toolchain is downloaded (and cached) on the first
-		// build instead of blocking startup.
-		vmSrv.EnableImageBuildResolver(func(rctx context.Context) (image.MkfsFunc, error) {
-			slog.Info("jerboad: resolving mkfs toolchain for image build", "tools_dir", toolsDir)
-			return tools.ResolveMkfs(rctx, toolsDir, "")
-		})
-		slog.Info("jerboad: image build enabled", "store", storePath)
-		if tool := resolveBurrow(burrowPath); tool != "" {
-			vmSrv.EnableBurrow(func(ctx context.Context, args ...string) *exec.Cmd {
-				return exec.CommandContext(ctx, tool, args...)
-			})
-			slog.Info("jerboad: images for the jerboa kernel can be built", "burrow", tool)
-		}
 		// Builds are recorded as recipes over a content-addressed blob store
 		// beside the image store, so images can be pushed to a registry.
 		blobsPath := filepath.Join(filepath.Dir(storePath), "blobs")
 		if blobs, err := cas.New(blobsPath); err != nil {
 			slog.Warn("jerboad: blob store unavailable; builds will not record recipes", "err", err)
 		} else {
-			vmSrv.EnableRecipes(blobs, func(platform string) (*image.Toolset, error) {
-				return tools.ToolsetFor(toolsDir, platform)
-			})
-			vmSrv.EnableRegistry(func(ctx context.Context, version string) (string, error) {
-				return tools.MkfsForVersion(ctx, toolsDir, version)
-			})
+			vmSrv.EnableRecipes(blobs)
+			vmSrv.EnableRegistry()
 		}
 	}
 	if volStore, err := volume.NewStore(volumeStorePath(storePath)); err != nil {
@@ -446,27 +402,22 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 	}
 	// What `jerboa system df`, `system prune` and `doctor` measure, clean and
 	// check. VM records are directories only with the file store.
-	sysPaths := apiserver.SystemPaths{DataDir: filepath.Dir(storePath), VMDisks: vmDiskDir, Tools: toolsDir}
+	sysPaths := apiserver.SystemPaths{DataDir: filepath.Dir(storePath), VMDisks: vmDiskDir}
 	if vmStoreType == "file" || vmStoreType == "" {
 		sysPaths.VMs = vmsDir()
 	}
 	vmSrv.SetSystemPaths(sysPaths)
 
-	// Enable on-demand TFS formatting of attached volumes (lazy mkfs resolver).
-	// Volumes are created as sparse files in the daemon-owned store;
-	// the daemon formats them with a label the first time they are attached.
-	vmSrv.EnableVolumeFormatResolver(func(rctx context.Context) (volume.Formatter, error) {
-		slog.Info("jerboad: resolving mkfs toolchain for volume format", "tools_dir", toolsDir)
-		return tools.ResolveVolumeFormatter(rctx, toolsDir, "")
-	})
-
-	// Enable Volume.Seed: populate a volume's disk with an initialized filesystem
-	// (e.g. a database's pre-initialized data dir) streamed from the client, via
-	// the same mkfs toolchain.
-	vmSrv.EnableVolumeSeedResolver(func(rctx context.Context) (volume.Seeder, error) {
-		slog.Info("jerboad: resolving mkfs toolchain for volume seed", "tools_dir", toolsDir)
-		return tools.ResolveVolumeSeeder(rctx, toolsDir, "")
-	})
+	// burrow makes the file systems of images, of volumes formatted the
+	// first time they are attached, and of seeded volumes.
+	if tool := resolveBurrow(burrowPath); tool != "" {
+		vmSrv.EnableBurrow(func(ctx context.Context, args ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, tool, args...)
+		})
+		slog.Info("jerboad: image build enabled", "store", storePath, "burrow", tool)
+	} else {
+		slog.Warn("jerboad: no burrow tool; images cannot be built and new volumes cannot be formatted: put burrow beside jerboad or on the PATH, or pass --burrow PATH")
+	}
 
 	slog.Info("jerboad listening", "endpoint", endpoint)
 
@@ -480,14 +431,6 @@ func serve(ctx context.Context, endpoint, authToken, obsToken, storePath, vmStor
 // sparkHostProblem is hypervisor.HostProblem, which tests of a daemon that
 // runs no VM replace.
 var sparkHostProblem = hypervisorpkg.HostProblem
-
-func defaultToolsPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".jerboa", "tools")
-	}
-	return filepath.Join(home, ".jerboa", "tools")
-}
 
 func defaultSnapshotPath() string {
 	home, err := os.UserHomeDir()

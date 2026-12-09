@@ -1,4 +1,4 @@
-PUBLICAR JERBOA Y SU KERNEL
+PUBLICAR JERBOA
 ==========================
 
 Repositorios:
@@ -27,8 +27,7 @@ Revisa la entrada: es la nota de la version. Si cambian los bytes respecto a una
 version publicada, usa una version nueva; nunca sobrescribas una anterior.
 Si no lo ejecutas, el candidato falla al empezar y te indica este comando.
 
-Si distribuyes cambios del kernel Linux, cambia tambien kernel/VERSION a una
-version nueva (por ejemplo 0.2.1). Fusiona la PR con CI required verde.
+Fusiona la PR con CI required verde.
 Cambiar estos archivos no publica por si solo.
 
 2. OBTENER LOS SHA EXACTOS
@@ -46,27 +45,11 @@ El workflow captura automaticamente el SHA de Jerboa seleccionado en main.
 Alternativa web: repositorio > main > Commits > abrir commit > copiar SHA completo.
 Si hubo squash merge, usa el commit resultante de main, no el SHA antiguo de la PR.
 
-3. ELEGIR EL KERNEL
+3. EL KERNEL
 
-Para incluir los cambios del kernel:
-  kernel_source = build
-  kernel_version = v + el contenido de kernel/VERSION
-
-Ejemplo: archivo 0.2.1 -> entrada v0.2.1.
-El kernel se obtiene de la compilacion validada de esa misma ejecucion.
-No necesitas publicar el kernel por separado. Si esa version ya esta publicada
-con otros bytes, kernel-stage falla enseguida: sube kernel/VERSION.
-
-Solo si quieres reutilizar intencionadamente las herramientas Linux publicadas:
-  kernel_source = stable
-  kernel_version = la version exacta del kernel estable
-
-Para consultar esa version:
-  curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["components"]["kernel"]["version"])'
-
-Esta consulta muestra el valor; el workflow verifica despues la firma y los hashes.
-No uses stable si pretendes distribuir correcciones nuevas del kernel Linux.
-Mac incluye su propio kernel ARM64 compilado con la aplicacion candidata.
+No hay que elegirlo. El kernel Rust de la version es el que fija
+rust-kernel.lock en la revision de Jerboa seleccionada. Para cambiarlo, cambia
+ese archivo en una PR antes de construir el candidato.
 
 4. CONSTRUIR EL CANDIDATO
 
@@ -77,12 +60,9 @@ Run workflow, rama main. Rellena:
   version: vMAJOR.MINOR.PATCH, coincidente con VERSION.md
   desktop_sha: SHA completo del paso 2
   runtime_sha: SHA completo del paso 2
-  kernel_source: build o stable
-  kernel_version: vMAJOR.MINOR.PATCH del paso 3
 
 Aprueba el entorno kvm tras revisar las revisiones seleccionadas. Puede haber
-mas de una solicitud, incluyendo la prueba del conjunto de kernels seleccionado.
-El runner KVM necesita cc con libc estatica, QEMU, Firecracker y acceso a /dev/kvm.
+mas de una solicitud. El runner KVM necesita acceso a /dev/kvm.
 
 Espera a que termine TODO el workflow correctamente. Compila y prueba el motor,
 prepara Linux/WSL, Mac y Windows, valida el instalador Windows y ensambla el
@@ -90,15 +70,15 @@ candidato firmado. La prueba del instalador corre en una maquina Windows de EC2
 creada solo para esta ejecucion (windows-runner-up) y destruida al final
 (windows-runner-down); necesita el entorno windows-runner configurado por
 jerboa-infra. Si falla, vuelve a ejecutar windows-runner-up (no solo los trabajos
-fallidos). Los kernels Linux elegidos se arrancan con QEMU y Firecracker.
+fallidos).
 La distribucion y las descargas usan los mismos archivos comprobados.
 Stable todavia no cambia.
 
 No tienes que ajustar nada mas a mano. El candidato toma del manifiesto estable
 vigente la fecha minima que aceptaran sus binarios (antes habia que subir
 release.MinStableGenerated), la compila en jerboa y jerboad y el ensamblado
-rechaza un binario que no la lleve. Si el trabajo de arranque del kernel dice
-que la proteccion instalada en el runner KVM no es la de esta revision,
+rechaza un binario que no la lleve. Si el trabajo E2E dice que la proteccion
+instalada en el runner KVM no es la de esta revision,
 reinstalala con el comando que muestra y relanza ese trabajo.
 
 Guarda el numero de la URL de la ejecucion:
@@ -145,8 +125,8 @@ Run workflow, rama main:
   macos_evidence: URL HTTPS del informe de la prueba nativa
 
 Aprueba el entorno release despues de revisar la evidencia y el inventario.
-ESTE PASO SI PUBLICA: sube los archivos verificados (incluido el kernel nuevo
-y las notas, releases/vX.Y.Z/notes.md), verifica las descargas publicas y
+ESTE PASO SI PUBLICA: sube los archivos verificados (incluidas las
+notas, releases/vX.Y.Z/notes.md), verifica las descargas publicas y
 actualiza stable y el feed de Desktop.
 No recompila los binarios. No crees otro candidato entre la prueba y la promocion.
 
@@ -159,7 +139,7 @@ ejecucion y promociona esa.
 7. VERIFICAR EL RESULTADO Y LA WEB
 
 Comprueba que Promote release termina correctamente.
-Consulta el manifiesto estable y confirma las versiones del producto y kernel:
+Consulta el manifiesto estable y confirma las versiones de los componentes:
   curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print({k:v.get("version") for k,v in json.load(sys.stdin)["components"].items()})'
 
 La promocion dispara automaticamente:
@@ -185,8 +165,7 @@ los punteros.
 Si solo falla la web: ejecuta Synchronize published release en Jerboa_Docs con la
 version estable actual. Comprueba despues Vercel.
 
-Si cambia un kernel ya publicado, usa otra version de kernel. Si cambia el producto
-ya publicado, usa otra version de producto. El publicador rechaza downgrades.
+Si cambia el producto ya publicado, usa otra version de producto. El publicador rechaza downgrades.
 
 Los candidatos caducan a los 30 dias. Si caducaron, reconstruye y vuelve a validar.
 No elimines las protecciones ni marques pruebas omitidas como satisfactorias.

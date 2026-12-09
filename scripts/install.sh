@@ -41,7 +41,7 @@ MIN_GENERATED=""
 PREFIX=/usr/local/bin
 # Spark, the Rust kernel and burrow, where the systemd unit points jerboad.
 LIBEXEC=/usr/local/libexec/jerboa
-# The Linux x86_64 assets of spark.lock and kernel/rust-kernel.lock, the
+# The Linux x86_64 assets of spark.lock and rust-kernel.lock, the
 # versions this Jerboa is built and tested with: each download is refused
 # unless its SHA-256 is the one pinned here. scripts/release/test_workflows.py
 # keeps these lines equal to the lock files.

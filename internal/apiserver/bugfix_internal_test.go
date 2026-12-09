@@ -5,8 +5,6 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -156,34 +154,4 @@ func TestHandleNetworkRemove_RefusesWhileInUse(t *testing.T) {
 	require.NoError(t, mgr.Stop(ctx, v.ID))
 	_, rpcErr = s.handleNetworkRemove(nameParam)
 	require.Nil(t, rpcErr, "once no running VM uses it, removal succeeds")
-}
-
-// ---------------------------------------------------------------------------
-// BUG-002 (read-only variant): an unformatted read-only volume failed cryptically.
-// ---------------------------------------------------------------------------
-
-func TestEnsureVolumesFormatted_ReadOnlyUnformatted_ClearError(t *testing.T) {
-	s := &Server{}
-	dir := t.TempDir()
-	raw := filepath.Join(dir, "disk.img")
-	require.NoError(t, os.WriteFile(raw, make([]byte, 4096), 0o644)) // zero-filled, not TFS
-
-	rpcErr := s.ensureVolumesFormatted(context.Background(), []api.VolumeMountSpec{
-		{DiskPath: raw, GuestPath: "/data", ReadOnly: true, Label: "data"},
-	})
-	require.NotNil(t, rpcErr, "an empty read-only volume must fail with a clear error, not a cryptic guest crash")
-	require.Contains(t, rpcErr.Message, "read-only")
-}
-
-func TestEnsureVolumesFormatted_ReadOnlyFormatted_OK(t *testing.T) {
-	s := &Server{}
-	dir := t.TempDir()
-	formatted := filepath.Join(dir, "disk.img")
-	// TFS magic ("NVMTFS") marks the disk as already formatted.
-	require.NoError(t, os.WriteFile(formatted, append([]byte("NVMTFS"), make([]byte, 4096)...), 0o644))
-
-	rpcErr := s.ensureVolumesFormatted(context.Background(), []api.VolumeMountSpec{
-		{DiskPath: formatted, GuestPath: "/data", ReadOnly: true, Label: "data"},
-	})
-	require.Nil(t, rpcErr, "a pre-formatted read-only volume must be accepted")
 }

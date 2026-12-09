@@ -7,7 +7,6 @@ This project spans:
 - Go CLI and daemon code
 - Linux, macOS and Windows host integration
 - VM lifecycle and networking
-- a Nanos-derived kernel/toolchain tree
 
 Keep changes narrow and technically defensible.
 
@@ -35,8 +34,6 @@ Additional suites:
 
 ```bash
 make e2e
-make kernel
-make test-kernel
 ```
 
 Some test paths require:
@@ -60,7 +57,7 @@ Use more caution with:
 - networking semantics
 - Windows daemon lifecycle changes
 - Firecracker behavior
-- kernel/toolchain changes
+- changes of the pinned Rust kernel (`rust-kernel.lock`)
 - broad CLI behavior changes
 
 ## Coding Expectations

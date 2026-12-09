@@ -14,11 +14,11 @@ for development on the host that took the snapshot. It is not a clone,
 migration, backup or crash-consistency mechanism, and it is not approved for
 production use.
 
-Spark takes and restores the snapshots. It snapshots VMs of the C kernel, which
-it boots on macOS (Apple Silicon) only. VMs of the Rust kernel are refused with
-`UNSUPPORTED_CAPABILITY: a VM of the jerboa kernel`; since the Rust kernel is
-the only one Spark boots on Linux and Windows, snapshots are not available
-there yet.
+Spark takes and restores the snapshots. It snapshotted VMs of the C kernel,
+which Jerboa no longer runs; VMs of the Rust kernel are refused with
+`UNSUPPORTED_CAPABILITY: a VM of the jerboa kernel`, so snapshots are not
+available until Spark snapshots them. The rest of this page describes the
+feature as it worked for the C kernel.
 
 ## Requirements and scope
 

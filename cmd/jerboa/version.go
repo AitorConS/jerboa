@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -15,10 +13,9 @@ import (
 	"github.com/AitorConS/jerboa/internal/config"
 	"github.com/AitorConS/jerboa/internal/daemonfile"
 	"github.com/AitorConS/jerboa/internal/release"
-	"github.com/AitorConS/jerboa/internal/tools"
 )
 
-// versionDaemonTimeout bounds asking the daemon which kernel it boots, and
+// versionDaemonTimeout bounds asking the daemon its version, and
 // versionManifestTimeout bounds fetching the latest versions. Both are
 // extras: a daemon that is down or a machine that is offline must not make
 // `jerboa version` hang. Vars so tests can shorten them.
@@ -28,9 +25,8 @@ var (
 )
 
 // newVersionCmd builds `jerboa version`: a read-only readout of the installed
-// CLI, the daemon and the kernel it boots, alongside the latest published
-// versions of every component (CLI, kernel, daemon, distro, desktop) from the
-// signed manifest. It never installs anything, and it never starts a daemon:
+// CLI and daemon, alongside the latest published versions of every component
+// (CLI, daemon, distro, desktop) from the signed manifest. It never installs anything, and it never starts a daemon:
 // updates are delivered by the desktop app on Windows and macOS and by the OS
 // package/reinstall on Linux.
 func newVersionCmd(endpoint *string) *cobra.Command {
@@ -62,7 +58,10 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 			if derr == nil && info.Version != "" {
 				fmt.Fprintf(out, "daemon:      %s\n", info.Version)
 			}
-			fmt.Fprintf(out, "kernel:      %s\n", installedKernel(info.Kernel))
+			// Daemons before the Rust kernel named the C kernel they booted.
+			if derr == nil && info.Kernel != "" {
+				fmt.Fprintf(out, "kernel:      %s\n", info.Kernel)
+			}
 
 			r := <-manifest
 			m, err := r.m, r.err
@@ -76,7 +75,7 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 			}
 			fmt.Fprintf(out, "\nLatest release (channel %s):\n", m.Channel)
 			for _, name := range []string{
-				release.ComponentCLI, release.ComponentKernel, release.ComponentDaemon,
+				release.ComponentCLI, release.ComponentDaemon,
 				release.ComponentDistro, release.ComponentDesktop,
 			} {
 				if c, ok := m.Component(name); ok {
@@ -100,36 +99,6 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 	cmd.Flags().StringVar(&channel, "channel", release.ChannelStable,
 		"release channel (stable or beta)")
 	return cmd
-}
-
-// installedKernel is the kernel version to show: the one the daemon reports
-// booting, else the version marker of a toolset on this machine, else
-// unknown. The daemon comes first because its toolset is not always the
-// client's: Jerboa Desktop for macOS bundles its own.
-func installedKernel(fromDaemon string) string {
-	if fromDaemon != "" {
-		return fromDaemon
-	}
-	for _, dir := range localToolsDirs() {
-		if tools.HasLocalVersion(dir) {
-			return tools.LocalVersion(dir)
-		}
-	}
-	return tools.UnknownVersion
-}
-
-// localToolsDirs are where this machine may keep a kernel toolset: the
-// per-user cache, and on macOS the tools directory a Desktop bundle ships
-// beside the jerboa and jerboad executables (the one `jerboa daemon start`
-// hands the daemon).
-func localToolsDirs() []string {
-	dirs := []string{defaultToolsPath()}
-	if runtime.GOOS == "darwin" {
-		if self, err := os.Executable(); err == nil {
-			dirs = append(dirs, filepath.Join(filepath.Dir(self), "tools"))
-		}
-	}
-	return dirs
 }
 
 // versionDaemonInfo asks an already running daemon about itself, within ctx.

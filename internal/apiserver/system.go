@@ -32,8 +32,6 @@ type SystemPaths struct {
 	VMs string
 	// VMDisks is the directory dedicated to private boot disks.
 	VMDisks string
-	// Tools holds the downloaded kernel toolsets.
-	Tools string
 }
 
 // SetSystemPaths tells the server where the daemon's data lives, enabling
@@ -226,12 +224,6 @@ func (s *Server) systemDF() api.SystemDF {
 		out.Usage = append(out.Usage, u)
 	}
 
-	if s.paths.Tools != "" {
-		u := api.SystemUsage{Kind: "tools"}
-		u.Count, u.Bytes = treeUsage(s.paths.Tools)
-		u.Active = u.Count
-		out.Usage = append(out.Usage, u)
-	}
 	return out
 }
 

@@ -28,8 +28,3 @@ func TestFCDriveOmitsOptionalFields(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"drive_id":"rootfs","path_on_host":"/d","is_root_device":true,"is_read_only":false}`, string(data))
 }
-
-func TestValidateImageLayout(t *testing.T) {
-	fc := NewFirecrackerManager("firecracker", "vmlinux")
-	require.NoError(t, fc.ValidateImageLayout("compact", false))
-}

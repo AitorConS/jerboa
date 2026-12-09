@@ -29,10 +29,7 @@ func startComposeServer(t *testing.T, enable bool) (*api.Client, *vm.MockManager
 	vols, err := volume.NewStore(t.TempDir())
 	require.NoError(t, err)
 	s.SetVolumeStore(vols)
-	s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-		return func(context.Context, string, string, int64) error { return nil }, nil
-	})
-	s.EnableBurrow(mkfsBurrow(false)) // the jerboa kernel's volumes, outside macOS
+	s.EnableBurrow(mkfsBurrow(false))
 	storeDir := t.TempDir()
 	if enable {
 		store, err := compose.OpenStore(storeDir)

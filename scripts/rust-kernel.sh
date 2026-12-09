@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches the Rust kernel this version of Jerboa is pinned to
-# (kernel/rust-kernel.lock) and refuses any asset whose SHA-256 is not
+# (rust-kernel.lock) and refuses any asset whose SHA-256 is not
 # the pinned one. With gh and a token it also checks each asset's build
 # provenance: built by the release workflow of the kernel's repository.
 #
@@ -11,7 +11,7 @@
 # DIR/jkernel-ARCH.boot and DIR/burrow link to them.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lock=$root/kernel/rust-kernel.lock
+lock=$root/rust-kernel.lock
 dir=${1:?usage: rust-kernel.sh DIR [ASSET...]}
 shift
 repo=$(sed -n 's/^repo=//p' "$lock")

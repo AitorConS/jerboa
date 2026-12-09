@@ -249,7 +249,8 @@ func TestVMStateUpdater_ImagesTotal_FromImageStore(t *testing.T) {
 
 	testManifest := func(name string) image.Manifest {
 		return image.Manifest{
-			SchemaVersion: image.SchemaVersion,
+			SchemaVersion: image.SchemaKernel,
+			Kernel:        image.KernelJerboa,
 			Name:          name,
 			Tag:           "latest",
 			Created:       time.Now().UTC(),

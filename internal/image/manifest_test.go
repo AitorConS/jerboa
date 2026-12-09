@@ -13,7 +13,8 @@ import (
 
 func validManifest() Manifest {
 	return Manifest{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: SchemaKernel,
+		Kernel:        KernelJerboa,
 		Name:          "hello",
 		Tag:           "latest",
 		Created:       time.Now().UTC(),
@@ -49,9 +50,9 @@ func TestParse_table(t *testing.T) {
 			wantErr: "unsupported schemaVersion",
 		},
 		{
-			name:    "a kernel named under the schema of the C kernel",
-			mutate:  func(m *Manifest) { m.Kernel = KernelJerboa },
-			wantErr: "names no kernel",
+			name:    "an image of the C kernel",
+			mutate:  func(m *Manifest) { m.SchemaVersion, m.Kernel = schemaC, "" },
+			wantErr: "rebuild it",
 		},
 		{
 			name: "an unknown kernel",
@@ -62,19 +63,13 @@ func TestParse_table(t *testing.T) {
 			wantErr: `unsupported kernel "linux"`,
 		},
 		{
-			name: "no kernel under the schema that names one",
-			mutate: func(m *Manifest) {
-				m.SchemaVersion = SchemaKernel
-			},
+			name:    "no kernel under the schema that names one",
+			mutate:  func(m *Manifest) { m.Kernel = "" },
 			wantErr: `unsupported kernel ""`,
 		},
 		{
-			name: "a layout for the Rust kernel",
-			mutate: func(m *Manifest) {
-				m.SchemaVersion = SchemaKernel
-				m.Kernel = KernelJerboa
-				m.Layout = LayoutCompact
-			},
+			name:    "the C kernel's compact layout",
+			mutate:  func(m *Manifest) { m.Layout = "compact" },
 			wantErr: "has no layout",
 		},
 		{
@@ -123,21 +118,23 @@ func TestParse_table(t *testing.T) {
 
 // An image for the Rust kernel says so, and what says so reads back.
 func TestParse_kernel(t *testing.T) {
-	m := validManifest()
-	m.SchemaVersion = SchemaKernel
-	m.Kernel = KernelJerboa
-	data, err := Marshal(m)
+	data, err := Marshal(validManifest())
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"kernel": "jerboa"`)
 	back, err := Parse(data)
 	require.NoError(t, err)
 	require.Equal(t, KernelJerboa, back.Kernel)
 	require.Equal(t, SchemaKernel, back.SchemaVersion)
+}
 
-	// An image of the C kernel says nothing, as every image before did.
-	data, err = Marshal(validManifest())
-	require.NoError(t, err)
-	require.NotContains(t, string(data), `"kernel"`)
+// A manifest written for the C kernel, as every image before the Rust
+// kernel was, is refused with what to do.
+func TestParse_CKernelImageIsRefused(t *testing.T) {
+	old := []byte(`{"schemaVersion":1,"name":"hello","tag":"latest","created":"2026-01-01T00:00:00Z",` +
+		`"config":{"memory":"256M","cpus":1},"diskDigest":"sha256:` + strings.Repeat("a", 64) + `","diskSize":1048576,"layout":"compact"}`)
+	_, err := Parse(old)
+	require.ErrorIs(t, err, ErrCKernel)
+	require.ErrorContains(t, err, "rebuild it with this version of jerboa")
 }
 
 func TestManifest_Ref(t *testing.T) {
@@ -219,7 +216,7 @@ func TestConfig_zeroValues(t *testing.T) {
 }
 
 func TestManifestPlatformsAndPackageIdentity(t *testing.T) {
-	m := Manifest{SchemaVersion: 1, Name: "service", Tag: "v1", DiskDigest: "sha256:abc", DiskSize: 1, Architecture: "arm64", Platform: "linux/arm64"}
+	m := Manifest{SchemaVersion: SchemaKernel, Kernel: KernelJerboa, Name: "service", Tag: "v1", DiskDigest: "sha256:abc", DiskSize: 1, Architecture: "arm64", Platform: "linux/arm64"}
 	m.Packages = []pkg.Reference{{Source: "jerboa", Name: "runtime", Version: "1.2.3", Platform: "linux/arm64", SHA256: strings.Repeat("a", 64), Provenance: &pkg.Provenance{Kind: "docker", Reference: "local-image", ImageID: "sha256:abc"}}}
 	data, err := Marshal(m)
 	require.NoError(t, err)

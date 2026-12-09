@@ -14,14 +14,14 @@ consumes signed published metadata. A VERSION.md edit alone never publishes anyt
 
 `main.yml` is a small entry point with one required status, **CI required**. It calls
 `validate.yml`; the final check fails on missing, failed or cancelled selected jobs.
-Documentation-only PRs skip code validation. Kernel, distro, workflow and integration/E2E
-test changes run the full validation suite even on PRs. Main pushes and release candidates run full
+Documentation-only PRs skip code validation. Changes of the pinned Rust kernel
+(`rust-kernel.lock`), the distro, workflows and integration/E2E tests run the full
+validation suite even on PRs. Main pushes and release candidates run full
 validation. Other PRs run tidy, lint, unit/race/coverage, vulnerability and release
 protocol checks. Keep the `kvm` environment review for code that will run on owned
 machines. Do not weaken that review to shorten the queue.
 
-The kernel artifact is built once and consumed by E2E and distro packaging. Do not
-reuse outputs across incompatible architecture/libc/toolchain combinations. `ci-timings`
+Do not reuse outputs across incompatible architecture/libc/toolchain combinations. `ci-timings`
 records actual job execution durations. GitHub does not expose a reliable ready-for-
 runner timestamp in that API; queue and approval latency are explicitly unknown, not
 calculated by subtracting workflow creation time. Compare p50/p95 over a representative
@@ -49,7 +49,7 @@ enforces it is outside the pull request's reach:
   dispatch can name any branch. Test a branch on the runner through its pull
   request, whose jobs wait for the `kvm` review. The check only takes effect
   once the guard is reinstalled on the runner. Reinstall it from main when it
-  changes: the candidate's `kernel-test` job compares the installed copy with the
+  changes: a candidate's run of the E2E job compares the installed copy with the
   revision being released (`kvm-runner-guard.py check-installed`) and fails with
   the install command when they differ. A unit test fails when a workflow with
   KVM jobs is missing from its list.
@@ -63,10 +63,8 @@ enforces it is outside the pull request's reach:
   assembly trusts no artifact a KVM job could replace (see
   [Promote](#promote)).
 
-Kernel host tests are required in full CI and also run nightly on hosted Linux: they do not use KVM. For diagnosis,
-manual `nightly.yml` dispatch accepts `suite: kernel`; scheduled/default runs still
-execute all suites. Native Mac validation remains manual and distribution remains
-preview, as selected for this rollout.
+Native Mac validation remains manual and distribution remains preview, as
+selected for this rollout.
 
 ### Upgrade tests
 
@@ -116,22 +114,11 @@ before that is upgraded in place.
    not publish. The changelog entry is the release's notes: the candidate refuses
    a version without one, naming this command, and carries the entry as
    `releases/<v>/notes.md` in its signed inventory.
-3. Select the Linux kernel toolset explicitly:
-   - For kernel changes, update `kernel/VERSION` to a new version and merge it.
-     Choose `kernel_source: build` (the default) and provide that version with a
-     `v` prefix. The workflow stages the same-run validated Linux kernel build;
-     it never substitutes the currently published kernel. `kernel-stage` fails,
-     before any boot test or packaging, when that version is already published
-     with other bytes or is older than the published one.
-   - For a release intentionally reusing the published Linux tools, choose
-     `kernel_source: stable` and their exact published version. The signed stable
-     manifest and every downloaded file are verified. Do not use this option
-     when the release is meant to deliver Linux kernel fixes.
-   Dispatch **Build release candidate** (`release.yml`) on `main`, providing the
-   product version, Desktop SHA, Spark SHA, kernel source and kernel version.
+3. Dispatch **Build release candidate** (`release.yml`) on `main`, providing the
+   product version, Desktop SHA and Spark SHA. The Rust kernel a release runs is
+   the one `rust-kernel.lock` pins.
 4. Approve the KVM validation environment after reviewing the source revisions.
-5. Wait for validation, the selected toolset's QEMU/KVM and Firecracker boot
-   checks, Linux builds, Mac packaging, Windows packaging and the full Windows
+5. Wait for validation, Linux builds, Mac packaging, Windows packaging and the full Windows
    installer smoke. Windows consumes the current run's CLI artifact plus an
    explicit version/hash manifest; it never fetches stable to decide what to package.
    The installer smoke runs on a Windows machine started for this run only (see
@@ -259,46 +246,25 @@ CI and scheduled/manual sync workflow. Product promotion does not dispatch a
 documentation deployment. The old engine `Deploy Docs` workflow has been removed;
 keep `docs/` as an input to the public documentation sync.
 
-The Linux download toolset and WSL rootfs contain the same selected `mkfs`,
-`dump`, `boot.img`, `kernel.img` and `kernel-fc.img` bytes. Assembly reads the
-rootfs archive and verifies each embedded tool against the selected toolset.
-The manifest's kernel version and the distro's kernel version must agree.
-Native Mac continues to carry its source-built ARM64 kernel and native tools,
-validated using the candidate app on a physical Mac. Linux x86_64 host tools are
-never substituted into the Mac app. Its x86 guest boot files (`tools/x86`, used only
-for explicitly emulated linux/amd64 images) are the candidate's selected
-`boot.img` and `kernel.img`, staged by `build-macos` from the verified
-`selected-kernel` artifact; the job never fetches them from the live stable channel.
-
-The signed inventory includes the selection mode, engine SHA, candidate run,
-per-file hashes and QEMU/Firecracker boot evidence bound to those hashes. The
-boot job verifies bytes before and after execution; assembly and promotion check
-the same identity again. The complete rootfs and installers are also hashed.
-Promotion uploads the candidate's existing bytes, including new kernel paths,
-before updating stable. It neither builds a kernel nor resolves one from stable.
-
 Artifacts of a run share one namespace, which the run's self-hosted KVM jobs can
 also write to, and are downloaded by name. Each GitHub-hosted job that uploads an
 artifact a later trusted job uses therefore records its digest
 (`scripts/release/artifact-digest.py record`) as a job output, which no other job
 can set, and the consumer checks the download against it before using, executing
-or signing anything (`verify`; `validate.yml` exports `kernel_linux_sha256` for
-`kernel-linux`). Assembly downloads every artifact by its own name, never by
-pattern. The KVM runner's `validated-kernel` is not trusted on its own: it must
-equal the verified `selected-kernel` apart from its boot report.
+or signing anything (`verify`). Assembly downloads every artifact by its own
+name, never by pattern.
 
 Every workflow downloads each artifact into a directory of its own outside the
 checkout, `${{ runner.temp }}/artifacts/<name>`, never over the checkout: an
 artifact unpacked there could replace `scripts/release/` before the scripts
 that check it and sign the release run. The download is verified where it
 lands, and only then `artifact-digest.py copy` puts its files where the
-scripts read them (`release-lock.json`, `kernel-selected/`, `dist/`, ...).
+scripts read them (`release-lock.json`, `dist/`, ...).
 `copy` refuses symlinks and special files, never overwrites a file, never
 writes outside the working directory or into what the job runs or builds from
-(`scripts/`, `.github/`, `cmd/`, `internal/`, `kernel/`, `go.mod`, `go.sum`,
+(`scripts/`, `.github/`, `cmd/`, `internal/`, `go.mod`, `go.sum`,
 `Makefile`, `bin/`, ...), and, given file names, refuses an artifact that holds
-anything else. The kernel archive is unpacked from its download directory and
-only its `kernel/output` is extracted. `test_workflows.py` fails on a
+anything else. `test_workflows.py` fails on a
 download step whose `path` is anything else. A missing or
 different digest fails the job; rebuild the candidate rather than re-running only
 the consumer. The release binaries assembly runs for their version check get an
@@ -361,40 +327,7 @@ claiming signed/notarized distribution. Do not remove Spark's hypervisor
 entitlement when signing nested binaries. Native-runner provisioning and commercial
 signing credentials are external prerequisites, not fabricated by CI.
 
-## Kernel and package releases
-
-`kernel-release.yml` remains a standalone build diagnostic and does not publish.
-Product releases no longer need a separate kernel publication: `release.yml`
-selects the toolset, boots it on QEMU/KVM and Firecracker, packages it in the
-candidate and signs its hashes. `promote.yml` publishes product and kernel together
-through the existing immutable-object protocol.
-
-For the first release containing the benchmark/kernel corrections, use
-`kernel_source: build` and `kernel_version: v0.2.1` (matching `kernel/VERSION`).
-No product version or stable pointer is advanced just by merging this workflow.
-For later source builds, choose a new kernel version whenever the bytes differ
-from a published toolset; source revisions embedded in the kernel can also change
-bytes after engine-only edits. Use explicit `stable` reuse for CLI-only releases
-when no new Linux kernel is intended. Reusing a kernel version with different
-bytes, or promoting a lower kernel version, is rejected before changing stable.
-Retries with identical published bytes remain safe.
-
-A source-built kernel also publishes its host tools: `kernel/<v>/mkfs-linux-arm64`
-(built on `ubuntu-24.04-arm` by `kernel-tools-arm64`), `kernel/<v>/mkfs-darwin-arm64`
-(from `build-macos`) and `kernel/<v>/toolset.json`, signed with the release key,
-which lists the mkfs for every host including the kernel's own `mkfs-linux-amd64`.
-Image recipes name a toolset version, and clients assembling one fetch that
-version's mkfs through this document (`tools.MkfsForVersion`). Assembly checks the
-binaries' headers match their platforms. A reused kernel already shipped these
-files with its first release.
-
-The `kvm` runner needs `cc` with static libc support, QEMU x86_64, Firecracker and
-read/write access to `/dev/kvm`. The boot job uses isolated disks, records both
-hypervisor versions and console-log hashes, and fails on timeout, non-successful
-exit or missing guest output. It uploads `kernel-boot-logs` and only uploads
-`validated-kernel` after both boots succeed. Missing or expired artifacts require
-rebuilding/revalidating the candidate; they never trigger a download fallback.
-Native Mac validation and owner approval of `release` remain required.
+## Package releases
 
 `packages.yml` runs independently on changed recipes or a manual package selection.
 Builds use isolated hosted Linux machines and `fail-fast: false`. Package failures do
@@ -433,17 +366,16 @@ publish a new candidate to update it.
 
 ### License texts
 
-Candidate assembly also publishes, from its checkout, `LICENSE`, `NOTICE`,
-`THIRD_PARTY_LICENSES-go.txt` and `kernel/THIRD_PARTY_LICENSES` at
+Candidate assembly also publishes, from its checkout, `LICENSE`, `NOTICE` and
+`THIRD_PARTY_LICENSES-go.txt` at
 `releases/<version>/<same path>` in the signed inventory
 (`candidate.RELEASE_LICENSES`); promotion serves them as `text/plain`. The
 manifest cannot name them, because released clients reject unknown manifest
 fields, so clients check them against the inventory instead: its signature, a
 trusted comment `candidate:<run> version:<version>` naming the release, and the
-SHA-256 it records. `install.sh` installs the first three in
-`/usr/local/share/doc/jerboa`, and the CLI downloads the kernel's into the tools
-directory with the kernel files (`internal/tools`). A release published before
-these files existed has none in its inventory, and both go on without them.
+SHA-256 it records. `install.sh` installs them in `/usr/local/share/doc/jerboa`.
+A release published before these files existed has none in its inventory, and
+the installer goes on without them.
 
 ## Image registry operations
 

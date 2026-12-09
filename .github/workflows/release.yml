@@ -14,18 +14,6 @@ name: Build release candidate
         description: Exact 40-character Spark commit SHA
         required: true
         type: string
-      kernel_version:
-        description: Kernel version (kernel/VERSION for build; published version for stable)
-        required: true
-        type: string
-      kernel_source:
-        description: Build kernel from this revision or explicitly reuse published tools
-        required: true
-        type: choice
-        options:
-        - build
-        - stable
-        default: build
 permissions:
   contents: read
 concurrency:
@@ -39,8 +27,6 @@ jobs:
       version: ${{ steps.lock.outputs.version }}
       desktop_sha: ${{ steps.lock.outputs.desktop_sha }}
       runtime_sha: ${{ steps.lock.outputs.runtime_sha }}
-      kernel_version: ${{ steps.lock.outputs.kernel_version }}
-      kernel_source: ${{ steps.lock.outputs.kernel_source }}
       # The generation time of the stable manifest that is live now: every
       # jerboa and jerboad of this candidate is built to refuse an older one.
       min_stable_generated: ${{ steps.lock.outputs.min_stable_generated }}
@@ -62,8 +48,6 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         DESKTOP_SHA: ${{ inputs.desktop_sha }}
         RUNTIME_SHA: ${{ inputs.runtime_sha }}
-        KERNEL_VERSION: ${{ inputs.kernel_version }}
-        KERNEL_SOURCE: ${{ inputs.kernel_source }}
         VERSION: ${{ inputs.version }}
     # Every artifact of this run lives in one namespace that the self-hosted
     # KVM jobs of the run can also write to. Producers record what they upload
@@ -83,112 +67,6 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       full: true
-  kernel-stage:
-    name: Stage selected kernel toolset
-    runs-on: ubuntu-latest
-    needs: [inputs, validate]
-    outputs:
-      selected_kernel_sha256: ${{ steps.digest.outputs.selected_kernel_sha256 }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: release-lock
-        path: ${{ runner.temp }}/artifacts/release-lock
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      if: needs.inputs.outputs.kernel_source == 'build'
-      with:
-        name: kernel-linux
-        path: ${{ runner.temp }}/artifacts/kernel-linux
-    # Every download lands in a directory of its own outside the checkout, so
-    # an artifact another job of the run re-uploaded cannot replace a script
-    # this job runs; only verified files are then copied into place.
-    - name: Check downloads against their producing jobs
-      run: |-
-        set -euo pipefail
-        A="$RUNNER_TEMP/artifacts"
-        python3 scripts/release/artifact-digest.py verify "$RELEASE_LOCK" "$A/release-lock"
-        if [ "$KERNEL_SOURCE" = build ]; then
-          python3 scripts/release/artifact-digest.py verify "$KERNEL_LINUX" "$A/kernel-linux"
-        fi
-        python3 scripts/release/artifact-digest.py copy "$A/release-lock" . release-lock.json
-      env:
-        RELEASE_LOCK: ${{ needs.inputs.outputs.release_lock_sha256 }}
-        KERNEL_LINUX: ${{ needs.validate.outputs.kernel_linux_sha256 }}
-        KERNEL_SOURCE: ${{ needs.inputs.outputs.kernel_source }}
-    # Only the build output: the archive is kernel-build's, checked above.
-    - name: Restore validated build output
-      if: needs.inputs.outputs.kernel_source == 'build'
-      run: tar -xzf "$RUNNER_TEMP/artifacts/kernel-linux/kernel-linux.tar.gz" kernel/output
-    - name: Stage toolset and record hashes
-      run: python3 scripts/release/candidate.py kernel
-    - name: Record artifact digest
-      id: digest
-      run: python3 scripts/release/artifact-digest.py record selected_kernel_sha256 kernel-candidate
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: selected-kernel
-        path: kernel-candidate/
-        if-no-files-found: error
-        retention-days: 30
-  kernel-test:
-    name: Boot selected QEMU and Firecracker kernels
-    needs: [inputs, kernel-stage]
-    environment: kvm
-    runs-on: [self-hosted, linux, kvm]
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: release-lock
-        path: ${{ runner.temp }}/artifacts/release-lock
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: selected-kernel
-        path: ${{ runner.temp }}/artifacts/selected-kernel
-    - name: Check the downloads are the lock and the selected toolset
-      run: |-
-        set -euo pipefail
-        A="$RUNNER_TEMP/artifacts"
-        python3 scripts/release/artifact-digest.py verify "$RELEASE_LOCK" "$A/release-lock"
-        python3 scripts/release/artifact-digest.py verify "$SELECTED_KERNEL" "$A/selected-kernel"
-        python3 scripts/release/artifact-digest.py copy "$A/release-lock" . release-lock.json
-        python3 scripts/release/artifact-digest.py copy "$A/selected-kernel" kernel-candidate
-      env:
-        RELEASE_LOCK: ${{ needs.inputs.outputs.release_lock_sha256 }}
-        SELECTED_KERNEL: ${{ needs.kernel-stage.outputs.selected_kernel_sha256 }}
-    - name: Check KVM and runner tools
-      run: |
-        test -r /dev/kvm && test -w /dev/kvm
-        command -v cc
-        command -v qemu-system-x86_64
-        command -v firecracker
-    # The hook that keeps fork jobs off this runner is a copy installed on
-    # the machine: a release is when a stale copy gets noticed.
-    - name: Check the installed runner guard is this revision's
-      run: python3 scripts/release/kvm-runner-guard.py check-installed
-    - name: Boot exact staged kernels
-      run: python3 scripts/release/validate-kernel.py --work "$RUNNER_TEMP/kernel-boot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      if: always()
-      with:
-        name: kernel-boot-logs
-        path: ${{ runner.temp }}/kernel-boot-${{ github.run_id }}-${{ github.run_attempt }}/*.log
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: validated-kernel
-        path: kernel-candidate/
-        if-no-files-found: error
-        retention-days: 30
   build-release:
     name: Build Release Binaries
     runs-on: ubuntu-latest
@@ -270,8 +148,6 @@ jobs:
     - inputs
     - validate
     - build-release
-    - kernel-stage
-    - kernel-test
     timeout-minutes: 25
     outputs:
       distro_rootfs_sha256: ${{ steps.digest.outputs.distro_rootfs_sha256 }}
@@ -285,36 +161,17 @@ jobs:
         cache: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: validated-kernel
-        path: ${{ runner.temp }}/artifacts/validated-kernel
-    # The KVM runner only adds its boot report: everything else must match
-    # the toolset selected on a GitHub-hosted runner.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: selected-kernel
-        path: ${{ runner.temp }}/artifacts/selected-kernel
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
         name: binaries-linux-amd64
         path: ${{ runner.temp }}/artifacts/binaries-linux-amd64
-    # validated-kernel has no digest to check (the KVM runner made it): copy
-    # refuses links and overwrites, and the next step compares it with the
-    # selected toolset.
     - name: Check downloads against their producing jobs
       run: |-
         set -euo pipefail
         A="$RUNNER_TEMP/artifacts"
-        python3 scripts/release/artifact-digest.py verify "$SELECTED_KERNEL" "$A/selected-kernel"
         python3 scripts/release/artifact-digest.py verify "$BINARIES" "$A/binaries-linux-amd64"
-        python3 scripts/release/artifact-digest.py copy "$A/selected-kernel" kernel-selected
-        python3 scripts/release/artifact-digest.py copy "$A/validated-kernel" kernel-candidate
         python3 scripts/release/artifact-digest.py copy "$A/binaries-linux-amd64" dist \
           jerboa-linux-amd64 jerboad-linux-amd64
       env:
-        SELECTED_KERNEL: ${{ needs.kernel-stage.outputs.selected_kernel_sha256 }}
         BINARIES: ${{ needs.build-release.outputs.binaries_linux_amd64 }}
-    - name: Check the boot-validated kernel is the selected one
-      run: python3 scripts/release/candidate.py selected
     - name: Build distro rootfs
       run: bash distro/build.sh
     - name: Record artifact digest
@@ -329,7 +186,6 @@ jobs:
       RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
       VERSION: ${{ needs.inputs.outputs.version }}
       JERBOA_DAEMON_BINARY: dist/jerboad-linux-amd64
-      JERBOA_KERNEL_TOOLSET: kernel-candidate
   build-macos:
     name: Native macOS runtime and Desktop DMG
     environment: release
@@ -337,7 +193,6 @@ jobs:
     needs:
     - inputs
     - validate
-    - kernel-stage
     timeout-minutes: 120
     env:
       MACOSX_DEPLOYMENT_TARGET: '26.0'
@@ -348,7 +203,6 @@ jobs:
       binaries_macos_sha256: ${{ steps.digest.outputs.binaries_macos_sha256 }}
       desktop_macos_sha256: ${{ steps.digest.outputs.desktop_macos_sha256 }}
       macos_app_sha256: ${{ steps.digest.outputs.macos_app_sha256 }}
-      mkfs_darwin_arm64_sha256: ${{ steps.digest.outputs.mkfs_darwin_arm64_sha256 }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -380,10 +234,8 @@ jobs:
         set -euo pipefail
         test "$(uname -m)" = arm64
         test "$(sw_vers -productVersion | cut -d. -f1)" -ge 26
-        # The image ships rustup/cargo but no ARM64 ELF binutils for the kernel.
-        brew install aarch64-elf-binutils
         rustup toolchain install 1.97.0 --profile minimal
-        for tool in aarch64-elf-as aarch64-elf-ld aarch64-elf-objcopy cargo codesign; do
+        for tool in cargo codesign; do
           command -v "$tool"
         done
     - name: Build pinned Spark and relocatable dependencies
@@ -395,36 +247,11 @@ jobs:
         # Offline license metadata needs workspace dependencies beyond the binary build.
         cargo +1.97.0 fetch --locked --target aarch64-apple-darwin
         python3 experiments/hvf/distribution/package.py "$RUNNER_TEMP/spark-package"
-    # The app's x86 guest boot files are this candidate's selected toolset
-    # (the same-run build, or the explicitly reused published version), not
-    # whatever the stable channel serves while this job runs.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: release-lock
-        path: ${{ runner.temp }}/artifacts/release-lock
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: selected-kernel
-        path: ${{ runner.temp }}/artifacts/selected-kernel
-    - name: Stage the candidate's x86 guest kernel
-      working-directory: jerboa
-      run: |-
-        set -euo pipefail
-        A="$RUNNER_TEMP/artifacts"
-        python3 scripts/release/artifact-digest.py verify "$RELEASE_LOCK" "$A/release-lock"
-        python3 scripts/release/artifact-digest.py verify "$SELECTED_KERNEL" "$A/selected-kernel"
-        python3 scripts/release/artifact-digest.py copy "$A/release-lock" . release-lock.json
-        python3 scripts/release/artifact-digest.py copy "$A/selected-kernel" kernel-selected
-        python3 scripts/release/candidate.py x86 --out dist/macos-arm64/tools/x86
-      env:
-        RELEASE_LOCK: ${{ needs.inputs.outputs.release_lock_sha256 }}
-        SELECTED_KERNEL: ${{ needs.kernel-stage.outputs.selected_kernel_sha256 }}
     - name: Build and test native Jerboa
       working-directory: jerboa
       run: |
         set -euo pipefail
-        # tools/x86 is already staged, so this does not fetch from stable.
-        sh scripts/build-macos.sh --with-x86
+        sh scripts/build-macos.sh
         # The upgrade tests replay every darwin fixture with injected
         # failures; each release adds one, so the 10m default is too short.
         go test -race -timeout 30m ./cmd/... ./internal/...
@@ -437,7 +264,6 @@ jobs:
         VERSION="${RELEASE_VERSION#v}"
         echo "VERSION=$VERSION" >> "$GITHUB_ENV"
         python3 scripts/package-macos-distribution.py --jerboa-dir dist/macos-arm64 \
-          --tools-dir dist/macos-arm64/tools \
           --spark-package "$RUNNER_TEMP/spark-package" \
           --output-dir dist/macos-distribution --version "$VERSION" \
           --source-date-epoch "$(git show -s --format=%ct HEAD)"
@@ -445,11 +271,10 @@ jobs:
         # Checksums, ARM64 Mach-O, ad-hoc signatures, the Spark
         # Hypervisor entitlement, relocatable libraries and --version only.
         python3 scripts/verify-macos-distribution.py "$BUNDLE" --mode adhoc
-        python3 scripts/release/candidate.py x86 --check --out "$BUNDLE/bin/tools/x86"
         mkdir -p dist/macos-release
         cp "$BUNDLE/bin/jerboa" dist/macos-release/jerboa-darwin-arm64
         cp "$BUNDLE/bin/jerboad" dist/macos-release/jerboad-darwin-arm64
-        # Desktop stages the same verified inputs: CLI, daemon and tools into
+        # Desktop stages the same verified inputs: CLI and daemon into
         # Resources/bin, Spark's dylibs into Resources/lib.
         JERBOA_VERSION_FILE="$PWD/VERSION.md" sh ../desktop/scripts/stage-macos.sh \
           "$PWD/dist/macos-arm64" "$RUNNER_TEMP/spark-package"
@@ -478,10 +303,6 @@ jobs:
         # Spark must keep the Hypervisor entitlement or HVF refuses VMs.
         codesign -d --entitlements - "$RES/bin/spark" 2>/dev/null | grep -q com.apple.security.hypervisor
         test "$(cat "$RES/bin/engine-version.txt")" = "v$VERSION"
-        # Any x86 guest files the app ships are the candidate's selected ones.
-        if [ -e "$RES/bin/tools/x86" ]; then
-          (cd ../jerboa && python3 scripts/release/candidate.py x86 --check --out "../desktop/$RES/bin/tools/x86")
-        fi
         # Run from inside the app: Spark resolves @loader_path/../lib.
         "$RES/bin/jerboa" --version
         "$RES/bin/jerboad" --version
@@ -493,7 +314,6 @@ jobs:
         python3 jerboa/scripts/release/artifact-digest.py record binaries_macos_sha256 jerboa/dist/macos-release/*
         python3 jerboa/scripts/release/artifact-digest.py record desktop_macos_sha256 desktop/dist/jerboa-desktop-*-macos-arm64.dmg
         python3 jerboa/scripts/release/artifact-digest.py record macos_app_sha256 desktop/dist/jerboa-desktop-*-macos-arm64.zip
-        python3 jerboa/scripts/release/artifact-digest.py record mkfs_darwin_arm64_sha256 jerboa/dist/macos-arm64/tools/mkfs
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: binaries-macos
@@ -508,43 +328,6 @@ jobs:
       with:
         name: macos-app
         path: desktop/dist/jerboa-desktop-*-macos-arm64.zip
-        if-no-files-found: error
-        retention-days: 30
-    # The native mkfs, published beside a newly built kernel so clients can
-    # assemble recipes for that toolset version on macOS.
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: mkfs-darwin-arm64
-        path: jerboa/dist/macos-arm64/tools/mkfs
-        if-no-files-found: error
-        retention-days: 30
-  determinism:
-    name: mkfs determinism across hosts
-    needs:
-    - inputs
-    uses: ./.github/workflows/determinism.yml
-  kernel-tools-arm64:
-    name: Native Linux ARM64 mkfs
-    runs-on: ubuntu-24.04-arm
-    needs:
-    - inputs
-    - validate
-    timeout-minutes: 30
-    outputs:
-      mkfs_linux_arm64_sha256: ${{ steps.digest.outputs.mkfs_linux_arm64_sha256 }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Build mkfs for Linux ARM64 hosts
-      run: make -C kernel tools
-    - name: Record artifact digest
-      id: digest
-      run: python3 scripts/release/artifact-digest.py record mkfs_linux_arm64_sha256 kernel/output/tools/bin/mkfs
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: mkfs-linux-arm64
-        path: kernel/output/tools/bin/mkfs
         if-no-files-found: error
         retention-days: 30
   windows:
@@ -814,29 +597,15 @@ jobs:
     needs:
     - inputs
     - validate
-    - kernel-stage
-    - kernel-test
     - build-release
     - build-distro
     - build-macos
-    - kernel-tools-arm64
-    - determinism
     - windows
     - windows-smoke
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      if: needs.inputs.outputs.kernel_source == 'build'
-      with:
-        name: mkfs-linux-arm64
-        path: ${{ runner.temp }}/artifacts/mkfs-linux-arm64
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      if: needs.inputs.outputs.kernel_source == 'build'
-      with:
-        name: mkfs-darwin-arm64
-        path: ${{ runner.temp }}/artifacts/mkfs-darwin-arm64
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
         go-version: 1.27.4
@@ -877,22 +646,10 @@ jobs:
         path: ${{ runner.temp }}/artifacts/release-lock
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: validated-kernel
-        path: ${{ runner.temp }}/artifacts/validated-kernel
-    # The KVM runner only adds its boot report: everything else must match
-    # the toolset selected on a GitHub-hosted runner.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: selected-kernel
-        path: ${{ runner.temp }}/artifacts/selected-kernel
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
         name: macos-app
         path: ${{ runner.temp }}/artifacts/macos-app
     # Nothing downloaded is used, executed or signed before it matches the
-    # digest its GitHub-hosted producer recorded. validated-kernel comes from
-    # the KVM runner and is checked against the selected toolset instead.
-    # Downloads stay outside the checkout: only checked files are copied into
+    # digest its GitHub-hosted producer recorded. Downloads stay outside the checkout: only checked files are copied into
     # the places assembly reads.
     - name: Check downloads against their producing jobs
       run: |-
@@ -901,7 +658,6 @@ jobs:
         check() { python3 scripts/release/artifact-digest.py verify "$1" "$A/$2"; }
         place() { python3 scripts/release/artifact-digest.py copy "$A/$1" "${@:2}"; }
         check "$RELEASE_LOCK" release-lock
-        check "$SELECTED_KERNEL" selected-kernel
         check "$BINARIES_LINUX_AMD64" binaries-linux-amd64
         check "$BINARIES_LINUX_ARM64" binaries-linux-arm64
         check "$BINARIES_WINDOWS_AMD64" binaries-windows-amd64
@@ -910,15 +666,7 @@ jobs:
         check "$DESKTOP_MACOS" desktop-macos
         check "$DISTRO_ROOTFS" distro-rootfs
         check "$MACOS_APP" macos-app
-        if [ "$KERNEL_SOURCE" = build ]; then
-          check "$MKFS_LINUX_ARM64" mkfs-linux-arm64
-          check "$MKFS_DARWIN_ARM64" mkfs-darwin-arm64
-          place mkfs-linux-arm64 mkfs-linux-arm64 mkfs
-          place mkfs-darwin-arm64 mkfs-darwin-arm64 mkfs
-        fi
         place release-lock . release-lock.json
-        place selected-kernel kernel-selected
-        place validated-kernel kernel-candidate
         place binaries-linux-amd64 dist jerboa-linux-amd64 jerboad-linux-amd64
         place binaries-linux-arm64 dist jerboa-linux-arm64 jerboad-linux-arm64
         place binaries-windows-amd64 dist jerboa-windows-amd64.exe manifest.json
@@ -928,9 +676,7 @@ jobs:
         place distro-rootfs distro-rootfs jerboa-rootfs-amd64.tar.gz
         place macos-app native-macos
       env:
-        KERNEL_SOURCE: ${{ needs.inputs.outputs.kernel_source }}
         RELEASE_LOCK: ${{ needs.inputs.outputs.release_lock_sha256 }}
-        SELECTED_KERNEL: ${{ needs.kernel-stage.outputs.selected_kernel_sha256 }}
         BINARIES_LINUX_AMD64: ${{ needs.build-release.outputs.binaries_linux_amd64 }}
         BINARIES_LINUX_ARM64: ${{ needs.build-release.outputs.binaries_linux_arm64 }}
         BINARIES_WINDOWS_AMD64: ${{ needs.build-release.outputs.binaries_windows_amd64 }}
@@ -939,8 +685,6 @@ jobs:
         DESKTOP_MACOS: ${{ needs.build-macos.outputs.desktop_macos_sha256 }}
         DISTRO_ROOTFS: ${{ needs.build-distro.outputs.distro_rootfs_sha256 }}
         MACOS_APP: ${{ needs.build-macos.outputs.macos_app_sha256 }}
-        MKFS_LINUX_ARM64: ${{ needs.kernel-tools-arm64.outputs.mkfs_linux_arm64_sha256 }}
-        MKFS_DARWIN_ARM64: ${{ needs.build-macos.outputs.mkfs_darwin_arm64_sha256 }}
     - name: Build release utilities
       run: |-
         go build -o bin/jerboa-manifest ./cmd/jerboa-manifest

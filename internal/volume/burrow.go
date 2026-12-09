@@ -18,7 +18,7 @@ type FileSystem int
 const (
 	// Blank is a disk nothing was written to: a new volume.
 	Blank FileSystem = iota
-	// TFS is the C kernel's file system.
+	// TFS is the C kernel's file system, which Jerboa no longer mounts.
 	TFS
 	// Burrow is the jerboa kernel's file system.
 	Burrow
@@ -115,6 +115,50 @@ func FormatBurrow(ctx context.Context, diskPath, label string, format BurrowForm
 	return nil
 }
 
+// BurrowSeeder writes at img a Burrow file system of size bytes labeled
+// label, holding the tree at from (`burrow mkfs IMG --from FROM --size SIZE
+// --label LABEL`).
+type BurrowSeeder func(ctx context.Context, img, from string, size int64, label string) error
+
+// SeedBurrow replaces what the volume disk at diskPath holds with a Burrow
+// file system labeled label holding the tree at from, at least size bytes
+// and never smaller than the disk, in whole blocks. The file system is
+// written beside the
+// disk and renamed over it, so a seed cut short leaves the volume as it was
+// and a temporary file that NewStore removes. The caller makes sure no VM
+// has the volume attached.
+func SeedBurrow(ctx context.Context, diskPath, label, from string, size int64, seed BurrowSeeder) error {
+	if label == "" {
+		return fmt.Errorf("volume %s: empty label", diskPath)
+	}
+	info, err := os.Stat(diskPath)
+	if err != nil {
+		return fmt.Errorf("stat volume %s: %w", diskPath, err)
+	}
+	size = (max(size, info.Size()) + 4095) &^ 4095
+	dir := filepath.Dir(diskPath)
+	tmp := filepath.Join(dir, "."+filepath.Base(diskPath)+".tmp-seed")
+	_ = os.Remove(tmp)
+	if err := seed(ctx, tmp, from, size, label); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("seed volume %s: %w", diskPath, err)
+	}
+	if held, err := Probe(tmp); err != nil || held != Burrow {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("seed volume %s: burrow did not write a Burrow file system", diskPath)
+	}
+	if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("seed volume %s: %w", diskPath, err)
+	}
+	if err := os.Rename(tmp, diskPath); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("seed volume %s: %w", diskPath, err)
+	}
+	durable.SyncDir(dir)
+	return nil
+}
+
 // removeTemps deletes the temporary files formats cut short left in the
 // volumes' directories.
 func (s *Store) removeTemps() {
@@ -127,74 +171,4 @@ func (s *Store) removeTemps() {
 			_, _ = durable.RemoveTemps(filepath.Join(s.root, e.Name()))
 		}
 	}
-}
-
-// TFSKeptName is the file a converted volume's TFS disk is kept as, beside
-// the Burrow disk: the way back to the C kernel, until the volume is
-// removed.
-const TFSKeptName = "disk-tfs.img"
-
-// BurrowConverter copies the TFS file system at src into a new Burrow image
-// at dst of size bytes and verifies the copy (`burrow convert SRC DST
-// --size SIZE`). It only reads src.
-type BurrowConverter func(ctx context.Context, src, dst string, size int64) error
-
-// ConvertToBurrow turns the TFS volume at diskPath into a Burrow one with
-// the same files, label and UUID, and keeps the TFS disk as TFSKeptName
-// beside it. It returns the kept file's path. A volume already in Burrow is
-// left as it is (kept is then ""); anything else is refused.
-//
-// The TFS disk gets its second name before the Burrow one takes its place
-// in a single rename, so at every instant diskPath is the whole TFS volume
-// or the whole Burrow one, and the TFS data is never without a name.
-func ConvertToBurrow(ctx context.Context, diskPath string, convert BurrowConverter) (kept string, err error) {
-	held, err := Probe(diskPath)
-	if err != nil {
-		return "", err
-	}
-	switch held {
-	case Burrow:
-		return "", nil
-	case TFS:
-	default:
-		return "", fmt.Errorf("volume %s holds %s, not the C kernel's file system: there is nothing to convert", diskPath, held)
-	}
-	info, err := os.Stat(diskPath)
-	if err != nil {
-		return "", fmt.Errorf("stat volume %s: %w", diskPath, err)
-	}
-	dir := filepath.Dir(diskPath)
-	tmp := filepath.Join(dir, "."+filepath.Base(diskPath)+".tmp-convert")
-	_ = os.Remove(tmp)
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := convert(ctx, diskPath, tmp, info.Size()&^(4096-1)); err != nil {
-		return "", fmt.Errorf("convert volume %s: %w", diskPath, err)
-	}
-	if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
-		return "", fmt.Errorf("convert volume %s: %w", diskPath, err)
-	}
-	if fs, err := Probe(tmp); err != nil || fs != Burrow {
-		return "", fmt.Errorf("convert volume %s: the converter did not write a Burrow file system", diskPath)
-	}
-	// A kept file left by a conversion cut short names the same TFS disk;
-	// one of an earlier conversion cannot be here, since the volume would
-	// be Burrow already.
-	kept = filepath.Join(dir, TFSKeptName)
-	if err := os.Remove(kept); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("convert volume %s: %w", diskPath, err)
-	}
-	if err := os.Link(diskPath, kept); err != nil {
-		return "", fmt.Errorf("convert volume %s: keep the TFS disk: %w", diskPath, err)
-	}
-	durable.SyncDir(dir)
-	if err := os.Rename(tmp, diskPath); err != nil {
-		_ = os.Remove(kept)
-		return "", fmt.Errorf("convert volume %s: %w", diskPath, err)
-	}
-	durable.SyncDir(dir)
-	return kept, nil
 }

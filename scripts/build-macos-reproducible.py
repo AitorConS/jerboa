@@ -122,9 +122,9 @@ def snapshot_file_list(pack: pathlib.Path) -> list[str]:
     for repository in ("jerboa", "Spark"):
         for name in git_lines(pack / repository, "ls-files", "-co", "--exclude-standard"):
             names.add(f"{repository}/{name}")
-    # Ignored but required, pinned inputs: kernel vendored sources (without .git)
-    # and the SHA-256-locked native source archives.
-    for extra in ("jerboa/kernel/vendor", "Spark/experiments/hvf/build/distribution/downloads"):
+    # Ignored but required, pinned inputs: the SHA-256-locked native source
+    # archives.
+    for extra in ("Spark/experiments/hvf/build/distribution/downloads",):
         for current, directories, files in os.walk(pack / extra):
             directories[:] = sorted(d for d in directories if d != ".git")
             for name in files:
@@ -264,8 +264,6 @@ DEFAULT_PATHS = {
     "rustup_home": "../Spark/experiments/hvf/build/rustup",
     "cargo_dependency_home": "../Spark/experiments/hvf/build/cargo",
     "go_module_download_cache": "~/go/pkg/mod/cache/download",
-    "aarch64_elf_binutils": "/opt/homebrew/opt/aarch64-elf-binutils/bin",
-    "x86_tools": "dist/claude-closure/reproducibilidad/pinned-inputs/tools-x86",
 }
 
 
@@ -285,7 +283,6 @@ def fingerprint(paths: dict) -> dict:
         "system/xxd": pathlib.Path("/usr/bin/xxd"),
         "system/awk": pathlib.Path("/usr/bin/awk"),
         "system/tar": pathlib.Path("/usr/bin/tar"),
-        **{f"binutils/aarch64-elf-{t}": paths["aarch64_elf_binutils"] / f"aarch64-elf-{t}" for t in ("as", "ld", "objcopy", "objdump", "strip")},
     }
     rustc = rust / "bin/rustc"
     return {
@@ -300,7 +297,6 @@ def fingerprint(paths: dict) -> dict:
             "python3": output("/usr/bin/python3", "--version"),
         },
         "files": {name: sha256_file(path) for name, path in files.items()},
-        "x86_tools": {p.name: sha256_file(p) for p in sorted(paths["x86_tools"].iterdir()) if p.is_file()},
     }
 
 
@@ -315,8 +311,6 @@ def cmd_lock(args) -> None:
         "macosx_deployment_target": "26.0",
         "rust_toolchain": "1.97.0",
         "native_prefix": NATIVE_PREFIX,
-        "x86_tools_provenance": ("prebuilt signed Jerboa release kernel/boot images fetched by scripts/fetch-x86-tools.go; "
-                                 "not rebuilt here (no x86_64 guest cross toolchain is pinned); preserved by hash"),
     }
     lock["fingerprint"] = fingerprint(lock_paths(lock))
     args.output.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
@@ -327,7 +321,7 @@ def check_lock(lock: dict) -> list[str]:
     actual = fingerprint(lock_paths(lock))
     expected = lock["fingerprint"]
     drift = []
-    for section in ("host", "versions", "files", "x86_tools"):
+    for section in ("host", "versions", "files"):
         for key in sorted(set(expected[section]) | set(actual[section])):
             if expected[section].get(key) != actual[section].get(key):
                 drift.append(f"{section}.{key}: locked={expected[section].get(key)!r} actual={actual[section].get(key)!r}")
@@ -356,45 +350,6 @@ def base_env(root: pathlib.Path, lock: dict, epoch: int, toolbin: pathlib.Path) 
 
 def prefix_map(root: pathlib.Path) -> str:
     return f"-ffile-prefix-map={root}=/build"
-
-
-def build_kernel(root: pathlib.Path, env: dict, log: Log, snapshot_head: str, digest: str) -> dict:
-    jerboa = root / "src/jerboa"
-    fake_git = root / "toolbin/git"
-    # kernel.mk embeds `git rev-parse HEAD`; the snapshot has no .git. Report the
-    # frozen HEAD plus the snapshot tree digest instead, deterministically.
-    fake_git.write_text(f"#!/bin/sh\necho '{snapshot_head}+snapshot.{digest[:12]}'\n")
-    fake_git.chmod(0o755)
-    # kernel.mk lists .git/index and .git/HEAD as prerequisites and GNU make does
-    # not forward -o to sub-makes, so provide inert placeholders. GIT is
-    # overridden and GIT_CEILING_DIRECTORIES prevents any real repository use.
-    placeholder = jerboa / ".git"
-    placeholder.mkdir()
-    for name in ("index", "HEAD"):
-        (placeholder / name).write_text("jerboa reproducible build placeholder; not a repository\n")
-        os.utime(placeholder / name, (0, 0))
-    kenv = dict(env, CFLAGS=prefix_map(root))
-    make = ["/usr/bin/make", "-j8", f"GIT={fake_git}"]
-    # Host tools first, linked without a debug map: Apple ld derives LC_UUID from
-    # the output including N_OSO object paths, which contain the build root, and
-    # a later strip does not recompute it. LDFLAGS must not reach the ELF kernel link.
-    log.run([*make, "-C", jerboa / "kernel", "PLATFORM=virt", "tools"], dict(kenv, LDFLAGS="-Wl,-S"))
-    log.run([*make, "-C", jerboa / "kernel", "PLATFORM=virt", "kernel"], kenv)
-    boot = jerboa / "kernel/output/platform/virt/boot-stub.img"
-    log.run([*make, "-C", jerboa / "kernel/platform/virt", "PLATFORM=virt", boot], kenv)
-    tools = root / "out/tools"
-    tools.mkdir(parents=True)
-    for name in ("mkfs", "dump"):
-        shutil.copyfile(jerboa / "kernel/output/tools/bin" / name, tools / name)
-        (tools / name).chmod(0o755)
-        # Drop the linker debug map (absolute object paths) like the FC packager.
-        log.run(["/usr/bin/strip", "-S", tools / name], env)
-    shutil.copyfile(jerboa / "kernel/output/platform/virt/bin/kernel.img", tools / "kernel.img")
-    shutil.copyfile(boot, tools / "boot.img")
-    (tools / "platform.txt").write_text("darwin-arm64\n")
-    shutil.copyfile(jerboa / "kernel/VERSION", tools / "kernel-version.txt")
-    shutil.copyfile(jerboa / "kernel/THIRD_PARTY_LICENSES", tools / "THIRD_PARTY_LICENSES")
-    return {"tools_dir": tools}
 
 
 def build_go(root: pathlib.Path, env: dict, log: Log, lock: dict, version: str) -> pathlib.Path:
@@ -622,25 +577,15 @@ def cmd_build(args) -> None:
     }
     (root / "snapshot-info.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
     safe_extract_snapshot(snapshot / "source-snapshot.tar", root / "src")
-    for required in ("jerboa/go.sum", "jerboa/kernel/vendor/lwip/.vendored", "Spark/Cargo.lock",
+    for required in ("jerboa/go.sum", "Spark/Cargo.lock",
                      "Spark/experiments/hvf/distribution/sources.json",
                      "Spark/experiments/hvf/entitlements.plist", "Spark/.cargo/config.toml"):
         if not (root / "src" / required).is_file():
             raise SystemExit(f"snapshot lacks required input: {required}")
     toolbin = root / "toolbin"
     toolbin.mkdir()
-    paths = lock_paths(lock)
-    for tool in ("as", "ld", "objcopy", "objdump", "strip"):
-        (toolbin / f"aarch64-elf-{tool}").symlink_to(paths["aarch64_elf_binutils"] / f"aarch64-elf-{tool}")
     env = base_env(root, lock, epoch, toolbin)
 
-    kernel = build_kernel(root, env, log, jerboa_head, digest)
-    x86 = kernel["tools_dir"] / "x86"
-    x86.mkdir()
-    for name, expected in sorted(lock["fingerprint"]["x86_tools"].items()):
-        shutil.copyfile(paths["x86_tools"] / name, x86 / name)
-        if sha256_file(x86 / name) != expected:
-            raise SystemExit(f"pinned x86 tool mismatch: {name}")
     jerboa_dir = build_go(root, env, log, lock, args.version)
     destdir = build_glib(root, env, log)
     fc_package = build_firecracker(root, env, log, lock, destdir)
@@ -651,12 +596,11 @@ def cmd_build(args) -> None:
         ("lock", lock_file))}
     provenance = {"source_snapshot_tree_digest": digest, "recipe_sha256": recipe,
                   "jerboa_dirty": info["jerboa_dirty"], "spark_git_commit": info["spark_head"],
-                  "spark_dirty": info["spark_dirty"], "toolchain_matches_lock": not drift,
-                  "x86_tools": "pinned prebuilt input, not rebuilt"}
+                  "spark_dirty": info["spark_dirty"], "toolchain_matches_lock": not drift}
     (root / "provenance.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
     dist = root / "out/distribution"
     log.run([sys.executable, SCRIPT.with_name("package-macos-distribution.py"),
-             "--jerboa-dir", jerboa_dir, "--tools-dir", kernel["tools_dir"], "--spark-package", fc_package,
+             "--jerboa-dir", jerboa_dir, "--spark-package", fc_package,
              "--output-dir", dist, "--version", args.version, "--source-date-epoch", str(epoch),
              "--source-root", root / "src/jerboa", "--jerboa-git-commit", jerboa_head,
              "--provenance-json", root / "provenance.json"], env)
@@ -672,7 +616,6 @@ def cmd_build(args) -> None:
         "archive_sha256": sha256_file(archive),
         "components": {
             "jerboa": inventory(jerboa_dir),
-            "tools": inventory(kernel["tools_dir"]),
             "spark-package": inventory(fc_package),
             "bundle": inventory(bundle),
         },

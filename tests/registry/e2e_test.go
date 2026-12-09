@@ -36,6 +36,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -221,15 +222,36 @@ func startWorker(t *testing.T, github string) string {
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-// fakeMkfs writes a "disk" that depends only on what a real mkfs consumes, so
-// the test needs no kernel toolchain.
-const fakeMkfs = `#!/bin/sh
-for last; do :; done
-manifest=$(cat)
-printf '%s' "$manifest" | sed 's/host:"[^"]*"/host:X/g' > "$last"
-cat "$2" "$4" >> "$last"
-printf '%s' "$manifest" | grep -o 'host:"[^"]*"' | sed 's/^host:"//; s/"$//' | while IFS= read -r p; do cat "$p" >> "$last"; done
-`
+// fakeBurrow makes a "disk" of every file under --from, each one starting on
+// a 1 MiB boundary, so the test needs no burrow and a file shared by two
+// builds lands in the same chunks of both.
+func fakeBurrow(t *testing.T) image.BurrowFunc {
+	return func(_ context.Context, args ...string) *exec.Cmd {
+		var from string
+		for i, a := range args {
+			if a == "--from" {
+				from = args[i+1]
+			}
+		}
+		var disk []byte
+		require.NoError(t, filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+			require.NoError(t, err)
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			require.NoError(t, err)
+			rel, _ := filepath.Rel(from, p)
+			disk = append(disk, filepath.ToSlash(rel)...)
+			disk = append(disk, make([]byte, (1<<20)-len(disk)%(1<<20))...)
+			disk = append(disk, data...)
+			disk = append(disk, make([]byte, (1<<20)-len(disk)%(1<<20))...)
+			return nil
+		}))
+		require.NoError(t, os.WriteFile(args[1], disk, 0o644))
+		return exec.Command("true")
+	}
+}
 
 func staticELF(machine elf.Machine) []byte {
 	b := make([]byte, 512)
@@ -243,13 +265,13 @@ func staticELF(machine elf.Machine) []byte {
 
 // buildApp builds a linux/amd64 image of a runtime (2 MiB, shared between
 // versions) and an app file, recording its recipe in store.
-func buildApp(t *testing.T, mkfs string, store *cas.Store, app string) string {
+func buildApp(t *testing.T, store *cas.Store, app string) string {
 	t.Helper()
-	return buildAppFor(t, mkfs, store, app, "linux/amd64")
+	return buildAppFor(t, store, app, "linux/amd64")
 }
 
 // buildAppFor builds the image for a platform.
-func buildAppFor(t *testing.T, mkfs string, store *cas.Store, app, platform string) string {
+func buildAppFor(t *testing.T, store *cas.Store, app, platform string) string {
 	t.Helper()
 	machine := elf.EM_X86_64
 	if platform == "linux/arm64" {
@@ -266,22 +288,16 @@ func buildAppFor(t *testing.T, mkfs string, store *cas.Store, app, platform stri
 	for i := range runtimeBytes {
 		runtimeBytes[i] = byte(r.Uint32())
 	}
-	boot, kernel := write("boot.img", []byte("BOOT")), write("kernel.img", []byte("KERNEL"))
 	img, err := image.NewStore(t.TempDir())
 	require.NoError(t, err)
 	m, err := image.NewBuilder(img).WithRecorder(recipe.Recorder{Store: store}).Build(context.Background(), image.BuildConfig{
-		Name: "web", Tag: "build", Platform: platform, Layout: image.LayoutStandard,
+		Name: "web", Tag: "build", Platform: platform,
 		BinaryPath: write("program", staticELF(machine)),
 		PkgFiles: []pkg.File{
 			{HostPath: write("runtime", runtimeBytes), GuestPath: "usr/bin/runtime"},
 			{HostPath: write("server.js", []byte(app)), GuestPath: "app/server.js"},
 		},
-		MkfsRun: func(ctx context.Context, out, _ string, manifest string) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, mkfs, "-b", boot, "-k", kernel, out)
-			cmd.Stdin = strings.NewReader(manifest)
-			return cmd
-		},
-		Toolset: &image.Toolset{Version: "0.2.3", Boot: boot, Kernel: kernel},
+		BurrowRun: fakeBurrow(t),
 	})
 	require.NoError(t, err)
 	return m.Recipe
@@ -348,10 +364,9 @@ func TestWorkerEndToEnd(t *testing.T) {
 
 	other, err := cl.PushToken(ctx, refresh, "alice", "other")
 	require.NoError(t, err)
-	mkfs, store := fakeMkfsPath(t), newStore(t)
-	v := buildApp(t, mkfs, store, "x")
-	_, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: other, Ref: refOf(t, cl, "acme/web:v3"), Store: store, Recipe: v,
-		Mkfs: func(context.Context, string) (string, error) { return mkfs, nil }})
+	store := newStore(t)
+	v := buildApp(t, store, "x")
+	_, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: other, Ref: refOf(t, cl, "acme/web:v3"), Store: store, Recipe: v})
 	require.True(t, client.IsCode(err, "DENIED"), "got %v", err)
 }
 
@@ -375,13 +390,6 @@ func loginWithGitHub(t *testing.T, ctx context.Context, cl *client.Client, d cli
 	refresh, login, err := cl.LoginWithGitHub(ctx, ghToken)
 	require.NoError(t, err)
 	return refresh, login
-}
-
-func fakeMkfsPath(t *testing.T) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "mkfs")
-	require.NoError(t, os.WriteFile(p, []byte(fakeMkfs), 0o755))
-	return p
 }
 
 func newStore(t *testing.T) *cas.Store {
@@ -486,13 +494,11 @@ func (r *requests) during(t *testing.T, name string, step func()) map[string]int
 // both into an empty store, and checks another user's namespace is refused.
 func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, ns, repo string, remote bool) {
 	t.Helper()
-	mkfs := fakeMkfsPath(t)
-	mkfsFor := func(context.Context, string) (string, error) { return mkfs, nil }
 	builder := newStore(t)
 	// The repository name makes the app unique to the run, so v2 has one new
 	// blob even on a shared registry that holds earlier runs' content.
-	v1 := buildApp(t, mkfs, builder, fmt.Sprintf("console.log('v1 %s')", repo))
-	v2 := buildApp(t, mkfs, builder, fmt.Sprintf("console.log('v2 %s')", repo))
+	v1 := buildApp(t, builder, fmt.Sprintf("console.log('v1 %s')", repo))
+	v2 := buildApp(t, builder, fmt.Sprintf("console.log('v2 %s')", repo))
 	token, err := cl.PushToken(ctx, credential, ns, repo)
 	require.NoError(t, err)
 	if remote {
@@ -515,7 +521,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 
 	var res transfer.PushResult
 	rec.during(t, "push v1", func() {
-		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v1"), Store: builder, Recipe: v1, Mkfs: mkfsFor})
+		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v1"), Store: builder, Recipe: v1})
 	})
 	require.NoError(t, err)
 	if !remote {
@@ -523,7 +529,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 		require.Equal(t, res.Blobs, res.BlobsUploaded)
 	}
 	made = rec.during(t, "push v2, one new blob", func() {
-		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2"), Store: builder, Recipe: v2, Mkfs: mkfsFor})
+		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2"), Store: builder, Recipe: v2})
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, res.BlobsUploaded)
@@ -531,7 +537,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 
 	// Pushing what the registry holds uploads nothing, and still tags it.
 	made = rec.during(t, "push v2 again", func() {
-		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2"), Store: builder, Recipe: v2, Mkfs: mkfsFor})
+		res, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2"), Store: builder, Recipe: v2})
 	})
 	require.NoError(t, err)
 	require.Equal(t, v2, res.Recipe)
@@ -556,7 +562,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	out := filepath.Join(t.TempDir(), "disk.img")
 	var got transfer.PullResult
 	made = rec.during(t, "pull v1 into an empty store", func() {
-		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v1"), Store: machine, Mkfs: mkfsFor, Out: out})
+		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v1"), Store: machine, Out: out})
 	})
 	require.NoError(t, err)
 	require.Equal(t, v1, got.Recipe)
@@ -564,7 +570,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	require.False(t, got.AlreadyCached)
 	require.Equal(t, 1, made["count"])
 	made = rec.during(t, "pull v2, one new blob", func() {
-		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Mkfs: mkfsFor, Out: out})
+		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Out: out})
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, got.BlobsFetched)
@@ -575,7 +581,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	held := got.Parsed.DiskDigest
 	warm := filepath.Join(t.TempDir(), "warm.img")
 	made = rec.during(t, "pull v2, disk already held", func() {
-		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Mkfs: mkfsFor, Out: warm,
+		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Out: warm,
 			Have: func(disk string) bool { return disk == held }})
 	})
 	require.NoError(t, err)
@@ -589,7 +595,7 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	require.Zero(t, made["discover"])
 	// A machine that has the blobs but lost the disk builds it again.
 	made = rec.during(t, "pull v2, disk lost", func() {
-		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Mkfs: mkfsFor, Out: warm,
+		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("v2"), Store: machine, Out: warm,
 			Have: func(string) bool { return false }})
 	})
 	require.NoError(t, err)
@@ -607,25 +613,25 @@ func runFlow(t *testing.T, ctx context.Context, cl *client.Client, credential, n
 	require.Equal(t, v1, resolved.Recipe)
 	require.NoError(t, cl.PutTag(ctx, token, ns, repo, "moving", v2))
 	made = rec.during(t, "pull a resolved recipe", func() {
-		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("moving"), Store: newStore(t), Mkfs: mkfsFor, Out: out, Recipe: resolved.Recipe})
+		got, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("moving"), Store: newStore(t), Out: out, Recipe: resolved.Recipe})
 	})
 	require.NoError(t, err)
 	require.Equal(t, v1, got.Recipe)
 	require.Zero(t, made["tag-read"])
 	require.NotZero(t, made["ref"])
-	stranger := buildApp(t, mkfs, builder, fmt.Sprintf("console.log('never pushed %s')", repo))
-	_, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("moving"), Store: newStore(t), Mkfs: mkfsFor, Out: out, Recipe: stranger})
+	stranger := buildApp(t, builder, fmt.Sprintf("console.log('never pushed %s')", repo))
+	_, err = transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("moving"), Store: newStore(t), Out: out, Recipe: stranger})
 	require.ErrorContains(t, err, "is not in "+ns+"/"+repo)
 
 	// One tag for both platforms, on registries that store image indexes.
 	if d.Supports(client.FeatureIndex) {
-		arm := buildAppFor(t, mkfs, builder, fmt.Sprintf("console.log('v2 %s')", repo), "linux/arm64")
-		_, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2-arm64"), Store: builder, Recipe: arm, Mkfs: mkfsFor})
+		arm := buildAppFor(t, builder, fmt.Sprintf("console.log('v2 %s')", repo), "linux/arm64")
+		_, err = transfer.Push(ctx, transfer.PushOptions{Client: cl, Token: token, Ref: ref("v2-arm64"), Store: builder, Recipe: arm})
 		require.NoError(t, err)
 		ix, err := transfer.PushIndex(ctx, transfer.IndexOptions{Client: cl, Token: token, Ref: ref("multi"), Sources: []naming.ImageReference{ref("v2-arm64"), ref("v2")}})
 		require.NoError(t, err)
 		for platform, want := range map[string]string{"linux/amd64": v2, "linux/arm64": arm} {
-			got, err := transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("multi"), Store: machine, Mkfs: mkfsFor, Out: out, Platform: platform})
+			got, err := transfer.Pull(ctx, transfer.PullOptions{Client: cl, Ref: ref("multi"), Store: machine, Out: out, Platform: platform})
 			require.NoError(t, err)
 			require.Equal(t, want, got.Recipe)
 			require.Equal(t, ix.Index, got.Index)

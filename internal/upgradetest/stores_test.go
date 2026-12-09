@@ -104,83 +104,35 @@ func TestRestoreGivesBackTheRecordedState(t *testing.T) {
 	})
 }
 
-func TestImagesAndNamesSurvive(t *testing.T) {
+// The released homes are of the C kernel, which Jerboa no longer runs. Their
+// images are refused with the way out (rebuild them), never listed as
+// runnable, and opening the store deletes none of what the release wrote.
+func TestCKernelImagesAreRefusedNotDeleted(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
-		store, err := image.NewStore(filepath.Join(f.Data(), "images"))
+		root := filepath.Join(f.Data(), "images")
+		store, err := image.NewStore(root)
 		require.NoError(t, err)
+		require.NotEmpty(t, f.Expected.Images)
+
 		manifests, err := store.List()
 		require.NoError(t, err)
+		assert.Empty(t, manifests, "an image of the C kernel is not listed as runnable")
 
-		// Every name the released version listed, on the same disk, with the
-		// same recorded properties.
-		type row struct {
-			Name, Tag, Digest, Platform, Architecture, Recipe string
-			Size                                              int64
-			Created                                           string
-		}
-		var got, want []row
-		for _, m := range manifests {
-			got = append(got, row{m.Name, m.Tag, m.DiskDigest, m.Platform, m.Architecture, m.Recipe, m.DiskSize, m.Created.UTC().Format(time.RFC3339)})
-		}
 		for _, m := range f.Expected.Images {
-			created, err := time.Parse(time.RFC3339, str(m, "created"))
-			require.NoError(t, err)
-			want = append(want, row{str(m, "name"), str(m, "tag"), str(m, "disk_digest"), str(m, "platform"), str(m, "architecture"),
-				str(m, "recipe"), int64(m["disk_size"].(float64)), created.UTC().Format(time.RFC3339)})
+			ref := str(m, "name") + ":" + str(m, "tag")
+			_, _, err := store.Get(ref)
+			require.ErrorIs(t, err, image.ErrCKernel, ref)
+			require.ErrorContains(t, err, "rebuild it", ref)
 		}
-		assert.ElementsMatch(t, want, got)
-
-		refs, err := store.Refs()
-		require.NoError(t, err)
-		assert.Len(t, refs, len(want))
-		for _, w := range want {
-			assert.Equal(t, w.Digest, refs[w.Name+":"+w.Tag])
-			m, disk, err := store.Get(w.Name + ":" + w.Tag)
-			require.NoError(t, err)
-			assert.Equal(t, w.Digest, m.DiskDigest)
-			assert.FileExists(t, disk)
-			// The stored disk still is the image, bit for bit.
-			require.NoError(t, store.VerifyDisk(w.Digest))
-			// And the released version's verification record is honored,
-			// so the first start after an upgrade does not hash every disk.
-			assert.True(t, store.Trusted(disk, w.Digest), "%s:%s was verified by the released version", w.Name, w.Tag)
-		}
-
-		// A disk a rebuild left without a name stays while a VM boots from
-		// it, and the first prune after the upgrade does not take it.
-		files := vm.NewFileStore(filepath.Join(f.Data(), "vms"))
-		require.NoError(t, files.Restore())
-		inUse := vm.ImageDigestsInUse(files.List())
-		kept := f.Expected.ReplacedImages.InUse
-		require.True(t, inUse[kept], "a recorded VM boots from the replaced image")
-		// What the first prune may take is exactly what no name and no VM
-		// refers to: nothing in a store of a release that cleaned up after
-		// a rebuild itself, the replaced disks in one of a release that did
-		// not.
-		var orphans []string
 		for _, dir := range f.Expected.ImageDirs {
-			digest := "sha256:" + dir
-			named := false
-			for _, w := range want {
-				named = named || w.Digest == digest
-			}
-			if !named && !inUse[digest] {
-				orphans = append(orphans, digest)
-			}
+			assert.DirExists(t, filepath.Join(root, dir), "the released image is left on disk")
 		}
-		removed, err := store.PruneUnreferenced(func(d string) bool { return inUse[d] })
-		require.NoError(t, err)
-		assert.ElementsMatch(t, orphans, removed)
-		require.NoError(t, store.VerifyDisk(kept))
-		after, err := store.List()
-		require.NoError(t, err)
-		assert.Len(t, after, len(manifests))
 	})
 }
 
-// TestImageNamesAreRebuiltFromAReleasedStore damages refs.json: the names
-// must come back from what the released version wrote in each image
-// directory, including a tag it moved to another disk.
+// TestImageNamesAreRebuiltFromAReleasedStore damages refs.json: names are
+// rebuilt from the manifests on disk, and a manifest of the C kernel names
+// no runnable image. Rebuilding deletes no image directory.
 func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		root := filepath.Join(f.Data(), "images")
@@ -191,11 +143,10 @@ func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 				require.NoError(t, err)
 				refs, err := store.Refs()
 				require.NoError(t, err)
-				want := map[string]string{}
-				for _, m := range f.Expected.Images {
-					want[str(m, "name")+":"+str(m, "tag")] = str(m, "disk_digest")
+				assert.Empty(t, refs)
+				for _, dir := range f.Expected.ImageDirs {
+					assert.DirExists(t, filepath.Join(root, dir))
 				}
-				assert.Equal(t, want, refs)
 			})
 		}
 	})
@@ -292,9 +243,9 @@ func TestVolumesSurvive(t *testing.T) {
 			assert.True(t, created.Equal(v.CreatedAt), "created_at of %s", v.ID)
 			// Opening and listing the store leaves the data alone.
 			assert.Equal(t, recorded[v.DiskPath].SHA256, fileSHA256(t, v.DiskPath), "content of volume %s", v.ID)
-			formatted, err := volume.IsFormatted(v.DiskPath)
+			held, err := volume.Probe(v.DiskPath)
 			require.NoError(t, err)
-			assert.Equal(t, volumeWasAttached(f, v.DiskPath), formatted, "volume %s", v.ID)
+			assert.Equal(t, volumeWasAttached(f, v.DiskPath), held != volume.Blank, "volume %s", v.ID)
 		}
 	})
 }

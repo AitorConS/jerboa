@@ -18,14 +18,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/registry/recipe"
 )
 
-// noMkfs fails a test that runs mkfs: images of the Rust kernel need none.
-func noMkfs(t *testing.T) MkfsFor {
-	return func(context.Context, string) (string, error) {
-		t.Error("mkfs was asked for a disk recipe")
-		return "", os.ErrNotExist
-	}
-}
-
 func chunkOf(seed uint64) []byte {
 	r := rand.New(rand.NewPCG(seed, seed))
 	b := make([]byte, recipe.ChunkSize)
@@ -63,7 +55,7 @@ func TestDiskRecipePushPullRoundTrip(t *testing.T) {
 	// Two chunks of data and a large empty tail, as a burrow disk has.
 	v1Disk := append(append(chunkOf(1), chunkOf(2)...), make([]byte, 30*recipe.ChunkSize)...)
 	v1 := recordDisk(t, local, v1Disk)
-	res, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: noMkfs(t)})
+	res, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	require.Equal(t, 2, res.Blobs, "the empty chunks are not blobs")
 	require.Equal(t, 2, res.BlobsUploaded)
@@ -76,14 +68,14 @@ func TestDiskRecipePushPullRoundTrip(t *testing.T) {
 	v2Disk := bytes.Clone(v1Disk)
 	copy(v2Disk[recipe.ChunkSize:], chunkOf(3))
 	v2 := recordDisk(t, local, v2Disk)
-	res, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v2, Mkfs: noMkfs(t)})
+	res, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v2})
 	require.NoError(t, err)
 	require.Equal(t, 1, res.BlobsUploaded)
 
 	// Another machine pulls both, fetching the shared chunk once.
 	remote := newStore(t)
 	out := filepath.Join(t.TempDir(), "disk.img")
-	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: noMkfs(t), Out: out})
+	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.NoError(t, err)
 	require.True(t, pulled.Parsed.IsDisk())
 	require.Equal(t, 2, pulled.BlobsFetched)
@@ -91,7 +83,7 @@ func TestDiskRecipePushPullRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(v1Disk, got), "the pulled disk is not the pushed one")
 
-	pulled, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v2"), Store: remote, Mkfs: noMkfs(t), Out: out})
+	pulled, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v2"), Store: remote, Out: out})
 	require.NoError(t, err)
 	require.Equal(t, 1, pulled.BlobsFetched)
 	got, err = os.ReadFile(out)
@@ -105,18 +97,18 @@ func TestFaults_DiskPullWithADamagedLocalChunk(t *testing.T) {
 	local := newStore(t)
 	data := append(chunkOf(4), make([]byte, recipe.ChunkSize)...)
 	d := recordDisk(t, local, data)
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: d, Mkfs: noMkfs(t)})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: d})
 	require.NoError(t, err)
 
 	// The pulling store holds the chunk, damaged: the pull fetches it again.
 	remote := newStore(t)
 	out := filepath.Join(t.TempDir(), "disk.img")
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: noMkfs(t), Out: out})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.NoError(t, err)
 	r, err := recipe.Load(remote, d)
 	require.NoError(t, err)
 	damageBlob(t, remote, r.Blobs[0].Digest)
-	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: noMkfs(t), Out: out})
+	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.NoError(t, err)
 	require.Equal(t, 1, pulled.Repaired)
 	got, err := os.ReadFile(out)
@@ -127,7 +119,7 @@ func TestFaults_DiskPullWithADamagedLocalChunk(t *testing.T) {
 	damageBlob(t, remote, r.Blobs[0].Digest)
 	e.reg.Close()
 	out2 := filepath.Join(t.TempDir(), "disk.img")
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: noMkfs(t), Out: out2})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out2})
 	require.Error(t, err)
 	assert.NoFileExists(t, out2)
 }

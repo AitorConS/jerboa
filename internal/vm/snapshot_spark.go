@@ -58,7 +58,7 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 	cfg := v.Cfg
 	return snapshotCapture{
 		mac:      mac,
-		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.bootKernel(cfg)) + 1<<20,
+		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.kernelImage) + 1<<20,
 		capture: func(ctx context.Context, dst string) error {
 			op, err := nativeFCAccepted(ctx, socket, "/snapshot/create", map[string]string{"snapshot_path": dst})
 			if err != nil {

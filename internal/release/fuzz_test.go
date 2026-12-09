@@ -69,34 +69,6 @@ func FuzzParseManifest(f *testing.F) {
 	})
 }
 
-func FuzzParseToolset(f *testing.F) {
-	for _, seed := range []string{
-		`{"version":"v0.2.3","mkfs":{"linux-amd64":{"url":"https://x/mkfs","sha256":"ab","size":4}}}`,
-		`{"version":"v0.2.3","mkfs":{"linux-amd64":{"url":"u","sha256":"ab","size":0}}}`,
-		`{"version":"v0.2.3","mkfs":{"":{"url":"u","sha256":"ab","size":9223372036854775807}}}`,
-		`{"version":"v0.2.2","mkfs":{}}`,
-		`{"version":"v0.2.3","mkfs":null}`,
-		`{"version":"v0.2.3","mkfs":{"linux-amd64":null}}`,
-		`{}`, `[]`, ``, `{"version":`,
-	} {
-		f.Add([]byte(seed))
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		ts, err := ParseToolset(data, "v0.2.3")
-		if err != nil {
-			require.Nil(t, ts)
-			return
-		}
-		require.Equal(t, "v0.2.3", ts.Version)
-		require.NotEmpty(t, ts.Mkfs)
-		for _, a := range ts.Mkfs {
-			require.NotEmpty(t, a.URL)
-			require.NotEmpty(t, a.SHA256)
-			require.Positive(t, a.Size, "an mkfs download without a size bound was accepted")
-		}
-	})
-}
-
 func FuzzVerify(f *testing.F) {
 	s := fuzzSigner()
 	msg := []byte(`{"channel":"stable"}`)
@@ -167,22 +139,6 @@ func FuzzVersions(f *testing.F) {
 		require.False(t, IsNewer(a, a))
 		require.False(t, IsNewer(a, b) && IsNewer(b, a))
 		_ = IsReleaseVersion(a)
-
-		v, err := NormalizeToolsetVersion(a)
-		if err != nil {
-			require.Error(t, CheckToolsetVersion(a))
-			return
-		}
-		// A normalized version is safe to place in a URL path and a
-		// directory name, and normalizing is stable.
-		require.True(t, strings.HasPrefix(v, "v"))
-		require.NotContains(t, v, "/")
-		require.NotContains(t, v, `\`)
-		require.NotContains(t, v, "..")
-		require.Equal(t, strings.TrimSpace(v), v)
-		again, err := NormalizeToolsetVersion(v)
-		require.NoError(t, err)
-		require.Equal(t, v, again)
 	})
 }
 

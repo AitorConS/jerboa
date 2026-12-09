@@ -133,13 +133,10 @@ type Config struct {
 	// MinDiskSize is the size in bytes the private boot disk is extended to
 	// when the image's disk is smaller (the image's disk_size).
 	MinDiskSize int64 `json:"min_disk_size,omitempty"`
-	// ImageKernel is the kernel the image was built for: "" for the C
-	// kernel, imageKernelJerboa for the Rust kernel, which boots only on a
-	// VMM that speaks the control channel (Spark's v1 profile).
+	// ImageKernel is the kernel the image was built for: imageKernelJerboa,
+	// the Rust kernel. "" is the C kernel's, which a VM created before it was
+	// removed still records, and which is refused at start.
 	ImageKernel string `json:"image_kernel,omitempty"`
-	// ImageLayout is the layout of the image's disk ("" standard, "compact").
-	// QEMU boots a compact image by loading the kernel itself (PVH on x86).
-	ImageLayout string `json:"image_layout,omitempty"`
 	// ImagePath is the raw disk image containing the kernel and application.
 	ImagePath string
 	// ImageRef is the image reference the VM was created from (e.g.

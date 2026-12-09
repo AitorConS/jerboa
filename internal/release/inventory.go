@@ -88,7 +88,7 @@ func (c *Client) InventoryAsset(ctx context.Context, version, key string) (Asset
 	if err != nil {
 		return Asset{}, err
 	}
-	// The same key signs manifests, toolsets and the package index; only a
+	// The same key signs manifests and the package index; only a
 	// release inventory says "candidate:<run> version:<version>".
 	if m := inventoryComment.FindStringSubmatch(comment); m == nil || m[1] != version {
 		return Asset{}, fmt.Errorf("release: %s inventory signature is not for release %s", version, version)

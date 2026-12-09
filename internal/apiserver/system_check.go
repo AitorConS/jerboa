@@ -99,7 +99,6 @@ func (s *Server) systemCheck(p api.SystemCheckParams) []api.SystemFinding {
 	s.checkVolumes(c, vms)
 	s.checkNetworks(c, vms)
 	s.checkSnapshots(c)
-	s.checkTools(c)
 	return c.findings
 }
 
@@ -284,19 +283,5 @@ func (s *Server) checkSnapshots(c *checker) {
 			}
 		}
 		return plural(len(entries), "snapshot", "snapshots") + " readable"
-	})
-}
-
-func (s *Server) checkTools(c *checker) {
-	if s.paths.Tools == "" {
-		return
-	}
-	c.group("kernel", func() string {
-		files, bytes := treeUsage(s.paths.Tools)
-		if files == 0 {
-			c.add("kernel", api.SeverityInfo, "", "no kernel toolset downloaded yet; the first build or run fetches it")
-			return ""
-		}
-		return fmt.Sprintf("toolsets present (%s)", humanBytes(bytes))
 	})
 }
