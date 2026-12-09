@@ -40,13 +40,18 @@ func vmRuntimeDir() (string, error) {
 			return runtimeDir.path, nil
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			_ = os.Mkdir(runtimeDir.path, 0o700)
-			if again := checkPrivateDir(runtimeDir.path); again == nil {
+			// EEXIST means something else took the path since: the check
+			// below then refuses it unless it is ours.
+			if mkErr := os.Mkdir(runtimeDir.path, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+				err = fmt.Errorf("make removed runtime dir again: %w", mkErr)
+			} else if again := checkPrivateDir(runtimeDir.path); again == nil {
 				slog.Warn("vm runtime dir was removed, made it again", "dir", runtimeDir.path)
 				return runtimeDir.path, nil
+			} else {
+				err = again
 			}
 		}
-		slog.Warn("vm runtime dir is no longer private, choosing a new one", "dir", runtimeDir.path, "err", err)
+		slog.Warn("vm runtime dir cannot be used any more, choosing a new one", "dir", runtimeDir.path, "err", err)
 		runtimeDir.path = ""
 	}
 	dir, err := resolveRuntimeDir(os.TempDir(), os.Getuid(), os.MkdirTemp)
