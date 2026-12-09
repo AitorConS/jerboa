@@ -1046,10 +1046,19 @@ func TestFaults_JournalIsPerVMAndSurvivesRestart(t *testing.T) {
 func TestFaults_JournalWritesAndReadsDoNotDisturbEachOther(t *testing.T) {
 	s := openStore(t, Limits{})
 	publish(t, s, "snap")
-	const writers = 4
+	const (
+		writers = 4
+		// Reads go on until every writer has written this many times, so
+		// the two overlap however the goroutines are scheduled: a fixed
+		// number of reads can be over before any writer has run (seen on
+		// windows-latest, and every other run with GOMAXPROCS=1).
+		minWrites = 20
+		minReads  = 300
+	)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var writeErr, readErr atomic.Value
+	var written [writers]atomic.Int64
 	for w := range writers {
 		wg.Add(1)
 		go func() {
@@ -1065,12 +1074,24 @@ func TestFaults_JournalWritesAndReadsDoNotDisturbEachOther(t *testing.T) {
 					writeErr.Store(err)
 					return
 				}
+				written[w].Add(1)
 			}
 		}()
 	}
+	writing := func() bool {
+		if writeErr.Load() != nil {
+			return false
+		}
+		for w := range written {
+			if written[w].Load() < minWrites {
+				return true
+			}
+		}
+		return false
+	}
 	// Readers: listing the journal, and removals that consult it, run while
 	// other VMs record their progress.
-	for range 300 {
+	for reads := 0; reads < minReads || writing(); reads++ {
 		if _, err := s.Operations(); err != nil {
 			readErr.Store(err)
 			break
