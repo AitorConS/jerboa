@@ -10,7 +10,9 @@
 #
 # ASSET is a name of the lock file; the default is both kernels and the
 # burrow of this host. Each lands in DIR under its release name, and
-# DIR/jkernel-ARCH.boot and DIR/burrow link to them.
+# DIR/jkernel-ARCH.boot and DIR/burrow link to them. On Windows (Git Bash)
+# the short names are copies, DIR/burrow.exe among them: a symbolic link
+# there is a copy or a failure depending on the account and MSYS settings.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lock=$root/rust-kernel.lock
@@ -21,11 +23,22 @@ version=$(sed -n 's/^version=//p' "$lock")
 [ -n "$repo" ] && [ -n "$version" ] || { echo "rust-kernel.sh: $lock names no repo or version" >&2; exit 1; }
 
 want() { awk -v n="$1" '$1 == "asset" && $2 == n { print $3 }' "$lock"; }
+case $(uname -s) in Linux) os=linux ;; Darwin) os=darwin ;; *) os=windows ;; esac
+# An executable's name ends in .exe on Windows, burrow's release asset too.
+exe=
+[ "$os" != windows ] || exe=.exe
 host_burrow() {
-    local os arch
-    case $(uname -s) in Linux) os=linux ;; Darwin) os=darwin ;; *) os=windows ;; esac
+    local arch
     case $(uname -m) in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) arch=$(uname -m) ;; esac
-    echo "burrow-$version-$os-$arch"
+    echo "burrow-$version-$os-$arch$exe"
+}
+# short NAME LINK gives DIR/NAME its short name DIR/LINK.
+short() {
+    if [ "$os" = windows ]; then
+        cp -f "$dir/$1" "$dir/$2.part" && mv -f "$dir/$2.part" "$dir/$2"
+    else
+        ln -sf "$1" "$dir/$2"
+    fi
 }
 assets=("$@")
 [ ${#assets[@]} -gt 0 ] || assets=("jerboa-kernel-$version-x86_64.boot" "jerboa-kernel-$version-aarch64.boot" "$(host_burrow)")
@@ -63,8 +76,8 @@ for name in "${assets[@]}"; do
         echo "rust-kernel.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"
     fi
     case $name in
-    jerboa-kernel-*-x86_64.boot) ln -sf "$name" "$dir/jkernel-x86_64.boot" ;;
-    jerboa-kernel-*-aarch64.boot) ln -sf "$name" "$dir/jkernel-aarch64.boot" ;;
-    burrow-*) chmod +x "$out"; ln -sf "$name" "$dir/burrow" ;;
+    jerboa-kernel-*-x86_64.boot) short "$name" jkernel-x86_64.boot ;;
+    jerboa-kernel-*-aarch64.boot) short "$name" jkernel-aarch64.boot ;;
+    burrow-*) chmod +x "$out"; short "$name" "burrow$exe" ;;
     esac
 done

@@ -131,6 +131,21 @@ func clearStaleSocket(address string) error {
 	return nil
 }
 
+// DialRaw connects to the daemon at endpoint without authenticating: the
+// caller speaks the protocol itself, handshake included (`jerboa daemon
+// dial-stdio` relays it for a client that cannot open the socket).
+func DialRaw(endpoint string) (net.Conn, error) {
+	network, address, err := parseEndpoint(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dialDaemon(network, address)
+	if err != nil {
+		return nil, fmt.Errorf("api client dial %s: %w", endpoint, err)
+	}
+	return conn, nil
+}
+
 // dialArgs splits an already-validated endpoint into net.Dial arguments. Used
 // for opening secondary connections from a live Client, where the endpoint was
 // validated at Dial time; a parse failure falls back to a Unix socket path.

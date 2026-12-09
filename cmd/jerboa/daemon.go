@@ -32,7 +32,8 @@ func newDaemonCmd() *cobra.Command {
 			"over the Windows Hypervisor Platform. start/stop/restart/status/logs\n" +
 			"manage it; no administrator is needed once the Windows feature is on."
 	}
-	cmd.AddCommand(newDaemonStartCmd(), newDaemonStopCmd(), newDaemonRestartCmd(), newDaemonStatusCmd(), newDaemonLogsCmd())
+	cmd.AddCommand(newDaemonStartCmd(), newDaemonStopCmd(), newDaemonRestartCmd(), newDaemonStatusCmd(), newDaemonLogsCmd(),
+		newDaemonDialStdioCmd())
 	return cmd
 }
 

@@ -122,10 +122,12 @@ jobs:
         go build -trimpath -ldflags="-s -w -X main.version=${CLI_VERSION} -X github.com/AitorConS/jerboa/internal/release.MinStableGenerated=${MIN_STABLE_GENERATED}" \
           -o dist/jerboad-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
           ./cmd/jerboad
-    - name: Record CLI candidate hash
+    # Desktop checks the CLI and the daemon it bundles against these.
+    - name: Record CLI and daemon candidate hashes
       if: matrix.goos == 'windows'
-      run: python3 scripts/release/candidate.py cli --file dist/jerboa-windows-amd64.exe --version "$CLI_VERSION"
-        --out dist/manifest.json
+      run: |
+        python3 scripts/release/candidate.py cli --file dist/jerboa-windows-amd64.exe --version "$CLI_VERSION" --out dist/manifest.json
+        python3 scripts/release/candidate.py cli --file dist/jerboad-windows-amd64.exe --version "$CLI_VERSION" --out dist/daemon-manifest.json
     - name: Record artifact digest
       id: digest
       run: python3 scripts/release/artifact-digest.py record "binaries_${{ matrix.goos }}_${{ matrix.goarch }}" dist
@@ -324,17 +326,30 @@ jobs:
         A="$RUNNER_TEMP/artifacts"
         python scripts/release/artifact-digest.py verify "$BINARIES" "$A/binaries-windows-amd64"
         python scripts/release/artifact-digest.py copy "$A/binaries-windows-amd64" cli \
-          jerboa-windows-amd64.exe manifest.json
+          jerboa-windows-amd64.exe manifest.json jerboad-windows-amd64.exe daemon-manifest.json
       env:
         BINARIES: ${{ needs.build-release.outputs.binaries_windows_amd64 }}
-    # The last argument is this checkout: Desktop copies its LICENSE, NOTICE
-    # and THIRD_PARTY_LICENSES-go.txt next to jerboa.exe in the installer.
-    - name: Stage candidate CLI with explicit version and checksum
+    # The installer runs the engine natively: jerboad.exe beside jerboa.exe,
+    # with Spark, the x86_64 Rust kernel and burrow.exe, as the locks of this
+    # checkout pin them.
+    - name: Fetch the pinned Spark, Rust kernel and burrow, digests and provenance checked
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUIRE_PROVENANCE: '1'
+      run: |-
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+    # The jerboa checkout (..) gives Desktop the license texts that travel
+    # with jerboa.exe and jerboad.exe, and the locks it checks Spark's archive,
+    # the kernel and burrow against once more before staging them.
+    - name: Stage the candidate engine with explicit version and checksums
       run: |-
         ./cli/jerboa-windows-amd64.exe --version
+        ./cli/jerboad-windows-amd64.exe --version
         cd desktop
         npm ci
-        node scripts/stage-candidate.mjs ../cli/manifest.json ../cli/jerboa-windows-amd64.exe "$VERSION" ..
+        node scripts/stage-candidate.mjs ../cli/manifest.json ../cli/jerboa-windows-amd64.exe "$VERSION" .. \
+          ../cli/daemon-manifest.json ../cli/jerboad-windows-amd64.exe "$RUNNER_TEMP/spark" "$RUNNER_TEMP/rust-kernel"
         npm run typecheck
         node --test scripts/desktop-version.test.mjs scripts/stage-candidate.test.mjs
         npm run build
@@ -350,6 +365,17 @@ jobs:
         VERSION: ${{ needs.inputs.outputs.version }}
         CSC_LINK: ${{ secrets.CSC_LINK }}
         CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+    - name: Check the engine the installer carries
+      working-directory: desktop/dist/win-unpacked/resources/bin
+      run: |-
+        for f in jerboa.exe jerboad.exe spark.exe burrow.exe jkernel engine-version.txt LICENSE NOTICE \
+          THIRD_PARTY_LICENSES-go.txt LICENSE-spark.txt; do
+          test -s "$f" || { echo "the installer lacks resources/bin/$f" >&2; exit 1; }
+        done
+        test "$(cat engine-version.txt)" = "$VERSION"
+        ./jerboad.exe --version
+      env:
+        VERSION: ${{ needs.inputs.outputs.version }}
     - name: Record artifact digest
       id: digest
       run: python scripts/release/artifact-digest.py record desktop_windows_sha256 desktop/dist/*.exe desktop/dist/*.blockmap

@@ -26,8 +26,8 @@ func TestDaemonCmd_Structure(t *testing.T) {
 	for _, c := range newDaemonCmd().Commands() {
 		names[c.Name()] = true
 	}
-	require.Equal(t, map[string]bool{"start": true, "stop": true, "restart": true, "status": true, "logs": true}, names,
-		"the daemon group manages the native daemon only")
+	require.Equal(t, map[string]bool{"start": true, "stop": true, "restart": true, "status": true, "logs": true,
+		"dial-stdio": true}, names, "the daemon group manages the native daemon only")
 }
 
 func TestDaemonWindowsOnly_ErrorsOffWindows(t *testing.T) {
