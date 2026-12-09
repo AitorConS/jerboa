@@ -710,7 +710,14 @@ func (s *Store) rebuildRefs(corrupt []byte) (map[string]string, error) {
 				continue
 			}
 			m, err := s.readRefManifest(sha, ref)
-			if err != nil || m.DiskDigest != "sha256:"+sha {
+			if errors.Is(err, ErrCKernel) {
+				// Kept under its name, as a whole index keeps it: refused
+				// and reported, removable with jerboa rmi, never pruned as
+				// a disk nothing names.
+				if _, _, ok := cKernelManifest(tagManifestPath(imgDir, ref), sha); !ok {
+					continue
+				}
+			} else if err != nil || m.DiskDigest != "sha256:"+sha {
 				continue
 			}
 			var at time.Time
@@ -724,7 +731,13 @@ func (s *Store) rebuildRefs(corrupt []byte) (map[string]string, error) {
 			continue
 		}
 		// Stored before per-tag manifests: the image's own manifest names it.
-		if m, err := s.readManifest(sha); err == nil && m.Name != "" && m.Tag != "" && m.DiskDigest == "sha256:"+sha {
+		if name, tag, ok := cKernelManifest(filepath.Join(imgDir, "manifest.json"), sha); ok {
+			var at time.Time
+			if info, err := os.Stat(filepath.Join(imgDir, "manifest.json")); err == nil {
+				at = info.ModTime()
+			}
+			claim(name+":"+tag, sha, at)
+		} else if m, err := s.readManifest(sha); err == nil && m.Name != "" && m.Tag != "" && m.DiskDigest == "sha256:"+sha {
 			var at time.Time
 			if info, err := os.Stat(filepath.Join(imgDir, "manifest.json")); err == nil {
 				at = info.ModTime()
@@ -740,6 +753,27 @@ func (s *Store) rebuildRefs(corrupt []byte) (map[string]string, error) {
 	}
 	slog.Info("image store: rebuilt refs.json", "images", len(refs))
 	return refs, nil
+}
+
+// cKernelManifest reports whether path holds the manifest of an image built
+// for the C kernel (schema 1) of disk sha, and the name and tag it records.
+// Such a manifest no longer parses (ErrCKernel), but the index keeps the
+// image's name so that it is reported and can be removed.
+func cKernelManifest(path, sha string) (name, tag string, ok bool) {
+	data, err := os.ReadFile(path) //nolint:gosec // a file of the store
+	if err != nil {
+		return "", "", false
+	}
+	var m struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		Name          string `json:"name"`
+		Tag           string `json:"tag"`
+		DiskDigest    string `json:"diskDigest"`
+	}
+	if json.Unmarshal(data, &m) != nil || m.SchemaVersion != schemaC || m.DiskDigest != "sha256:"+sha {
+		return "", "", false
+	}
+	return m.Name, m.Tag, m.Name != "" && m.Tag != ""
 }
 
 func (s *Store) writeRefs(refs map[string]string) error {

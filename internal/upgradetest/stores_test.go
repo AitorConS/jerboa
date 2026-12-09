@@ -131,8 +131,10 @@ func TestCKernelImagesAreRefusedNotDeleted(t *testing.T) {
 }
 
 // TestImageNamesAreRebuiltFromAReleasedStore damages refs.json: names are
-// rebuilt from the manifests on disk, and a manifest of the C kernel names
-// no runnable image. Rebuilding deletes no image directory.
+// rebuilt from the manifests on disk. Images of the C kernel keep their
+// names, so they stay reported and removable with jerboa rmi, and prune
+// does not take their disks for unnamed ones; none is listed as runnable.
+// Rebuilding deletes no image directory.
 func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		root := filepath.Join(f.Data(), "images")
@@ -143,7 +145,20 @@ func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 				require.NoError(t, err)
 				refs, err := store.Refs()
 				require.NoError(t, err)
-				assert.Empty(t, refs)
+				old, err := store.CKernelRefs()
+				require.NoError(t, err)
+				assert.Len(t, old, len(refs), "every rebuilt name is of an image of the C kernel")
+				for _, m := range f.Expected.Images {
+					assert.Contains(t, refs, str(m, "name")+":"+str(m, "tag"))
+				}
+				manifests, err := store.List()
+				require.NoError(t, err)
+				assert.Empty(t, manifests)
+				unnamed, err := store.Unreferenced(func(string) bool { return false })
+				require.NoError(t, err)
+				for _, digest := range refs {
+					assert.NotContains(t, unnamed, digest, "a named disk of the C kernel is not pruned")
+				}
 				for _, dir := range f.Expected.ImageDirs {
 					assert.DirExists(t, filepath.Join(root, dir))
 				}
