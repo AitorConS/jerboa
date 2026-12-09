@@ -171,6 +171,14 @@ func (t *cgroupTree) root() (string, error) {
 	if path.Base(rel) == cgroupDaemonLeaf && rel != "/"+cgroupDaemonLeaf {
 		rel = path.Dir(rel)
 	}
+	// The top-level cgroup is the whole host's, never one delegated to the
+	// daemon: using it would move every process on the machine into
+	// <root>/daemon.
+	if rel == "/" {
+		return "", errors.New("jerboad runs in the top-level cgroup, which is the whole host's: " +
+			"run it as a systemd service with Delegate=cpu memory (the unit scripts/install.sh writes has it), " +
+			"or start it with systemd-run -p Delegate=yes")
+	}
 	return filepath.Join(t.mount, filepath.FromSlash(rel)), nil
 }
 

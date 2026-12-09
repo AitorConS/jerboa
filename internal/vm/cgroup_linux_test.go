@@ -171,6 +171,24 @@ func (f *fakeCgroups) rmdir(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// A daemon in the top-level cgroup has nothing delegated to it: limits are
+// refused, and nothing is moved or removed, rather than every process on the
+// host being moved into /daemon.
+func TestCgroup_TopLevelCgroupIsNeverUsed(t *testing.T) {
+	f := newFakeCgroups(t, "/svc", "cpu memory", "100")
+	require.NoError(t, os.WriteFile(filepath.Join(f.mount, "cgroup.procs"), []byte("1\n2\n3"), 0o644))
+	require.NoError(t, os.Mkdir(f.dir("/vm-other"), 0o755))
+	require.NoError(t, os.WriteFile(f.tree.selfCgroup, []byte("0::/\n"), 0o644))
+
+	_, err := f.tree.prepare([]string{"cpu"})
+	require.ErrorContains(t, err, "top-level cgroup")
+	f.tree.restore(map[string]*VM{})
+
+	require.Equal(t, []string{"1", "2", "3"}, f.procs(f.mount))
+	require.NoDirExists(t, f.dir("/daemon"))
+	require.DirExists(t, f.dir("/vm-other"))
+}
+
 func TestParseProcSelfCgroup(t *testing.T) {
 	cases := []struct {
 		name, in, want string
