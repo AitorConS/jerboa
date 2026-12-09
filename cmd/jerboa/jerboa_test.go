@@ -111,7 +111,8 @@ func makeStore(t *testing.T) (storePath, diskPath string) {
 	require.NoError(t, err)
 
 	m := image.Manifest{
-		SchemaVersion: 1,
+		SchemaVersion: image.SchemaKernel,
+		Kernel:        image.KernelJerboa,
 		Name:          "hello",
 		Tag:           "latest",
 		Created:       time.Now(),

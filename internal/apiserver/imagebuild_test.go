@@ -192,8 +192,11 @@ func hostBuildELF() []byte {
 // succeeds.
 func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
 	if len(args) >= 2 && args[0] == "mkfs" {
-		script := `img=$1; shift; { printf 'BURROWFS\n'; printf '%s\n' "$@"; } > "$img"; ` +
-			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -exec cat {} + >> "$img"; fi; shift; done`
+		// Like burrow, the image is --size bytes long when its content fits.
+		script := `img=$1; shift; { printf 'BURROWFS\n'; printf '%s\n' "$@"; } > "$img"; size=0; ` +
+			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -print -exec cat {} \; >> "$img"; fi; ` +
+			`if [ "$1" = --size ]; then size=$2; fi; shift; done; ` +
+			`dd if=/dev/zero of="$img" bs=1 count=0 seek="$size" conv=notrunc 2>/dev/null`
 		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "burrow"}, args[1:]...)...)
 	}
 	return exec.CommandContext(ctx, "true")
