@@ -63,8 +63,7 @@ type cgroupTree struct {
 	// with a fake that keeps cgroup v2 semantics in a plain directory.
 	write func(name string, data []byte) error
 	rmdir func(string) error
-	// kill ends every process of a VM cgroup; a test replaces it so no real
-	// pid is signalled.
+	// kill ends every process of a VM cgroup; a test replaces it so no real	// pid is signaled.
 	kill func(dir string, pids []string) error
 
 	mu sync.Mutex
