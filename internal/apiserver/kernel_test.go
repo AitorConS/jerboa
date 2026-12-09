@@ -34,8 +34,14 @@ func okBurrow(ctx context.Context, args ...string) *exec.Cmd {
 // the answer.
 func buildFor(t *testing.T, addr, kernel string) api.Response {
 	t.Helper()
+	return buildWith(t, addr, api.BuildParams{Name: "demo", Tag: "v1", Program: "app", Kernel: kernel})
+}
+
+// buildWith sends one Image.Build of a small program with params and
+// returns the answer.
+func buildWith(t *testing.T, addr string, params api.BuildParams) api.Response {
+	t.Helper()
 	conn := rawConn(t, addr)
-	params := api.BuildParams{Name: "demo", Tag: "v1", Program: "app", Kernel: kernel}
 	_, err := conn.Write(append(request(t, "Image.Build", params), framed(tarOf(t, tarFile{name: "app", data: arm64ELF()}), 256)...))
 	require.NoError(t, err)
 	var resp api.Response
@@ -48,7 +54,6 @@ func buildFor(t *testing.T, addr, kernel string) api.Response {
 func TestKernel_BuildForTheRustKernel(t *testing.T) {
 	e := newFaultEnv(t)
 	addr := e.served(func(s *Server) {
-		s.EnableImageBuild(okMkfs)
 		s.EnableBurrow(okBurrow)
 	})
 	resp := buildFor(t, addr, image.KernelJerboa)
@@ -64,27 +69,41 @@ func TestKernel_BuildForTheRustKernel(t *testing.T) {
 	require.Equal(t, image.SchemaKernel, m.SchemaVersion)
 }
 
-// Without the tool, or for a kernel nobody knows, the build is refused
-// with a reason and nothing is stored.
+// A CLI from before the Rust kernel names no kernel: its build is an image
+// of the Rust kernel all the same.
+func TestKernel_BuildWithoutAKernelIsForTheRustKernel(t *testing.T) {
+	e := newFaultEnv(t)
+	addr := e.served(func(s *Server) { s.EnableBurrow(okBurrow) })
+	resp := buildFor(t, addr, "")
+	require.Nil(t, resp.Error)
+	m, _, err := e.imgs.Get("demo:v1")
+	require.NoError(t, err)
+	require.Equal(t, image.KernelJerboa, m.Kernel)
+}
+
+// Without the tool, for a kernel nobody knows, or for the C kernel's
+// layout, the build is refused with a reason and nothing is stored.
 func TestKernel_BuildRefused(t *testing.T) {
 	for _, tc := range []struct {
+		name   string
 		kernel string
+		layout string
 		burrow bool
 		code   int
 		msg    string
 	}{
-		{image.KernelJerboa, false, -32000, "--burrow"},
-		{"linux", true, -32602, `unknown kernel "linux"`},
+		{"no burrow", image.KernelJerboa, "", false, -32601, "image build disabled"},
+		{"unknown kernel", "linux", "", true, -32602, `unknown kernel "linux"`},
+		{"compact layout", image.KernelJerboa, "compact", true, -32602, "build without --layout"},
 	} {
-		t.Run(tc.kernel, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			e := newFaultEnv(t)
 			addr := e.served(func(s *Server) {
-				s.EnableImageBuild(okMkfs)
 				if tc.burrow {
 					s.EnableBurrow(okBurrow)
 				}
 			})
-			resp := buildFor(t, addr, tc.kernel)
+			resp := buildWith(t, addr, api.BuildParams{Name: "demo", Tag: "v1", Program: "app", Kernel: tc.kernel, Layout: tc.layout})
 			requireRPCError(t, resp.Error, tc.code, tc.msg)
 			list, err := e.imgs.List()
 			require.NoError(t, err)
@@ -92,20 +111,6 @@ func TestKernel_BuildRefused(t *testing.T) {
 			requireServing(t, addr)
 		})
 	}
-}
-
-// An image for the Rust kernel does not start on a manager that cannot
-// boot it, and no VM is left behind.
-func TestKernel_RunRefusedWhereItCannotBoot(t *testing.T) {
-	e := newFaultEnv(t)
-	addr := e.served(func(s *Server) {
-		s.EnableImageBuild(okMkfs)
-		s.EnableBurrow(okBurrow)
-	})
-	require.Nil(t, buildFor(t, addr, image.KernelJerboa).Error)
-	_, rpcErr := e.run(api.RunParams{Image: "demo:v1", Name: "web"})
-	requireRPCError(t, rpcErr, -32000, "for the jerboa kernel, which this daemon cannot boot")
-	require.Empty(t, e.mgr.List())
 }
 
 // mkfsBurrow stands in for `burrow mkfs IMG --size N --label L --uuid U`: it
@@ -137,9 +142,9 @@ func volumeDisk(t *testing.T, data []byte) string {
 	return p
 }
 
-// A VM of the Rust kernel gets its new volumes formatted with Burrow, keeps
-// the Burrow ones as they are, and is refused, with what to do, a volume it
-// could not mount.
+// A VM gets its new volumes formatted with Burrow, keeps the Burrow ones as
+// they are, and is refused, with what to do, a volume it could not mount:
+// one of the C kernel's file system among them.
 func TestKernel_BurrowVolumes(t *testing.T) {
 	tfs := append([]byte("NVMTFS"), make([]byte, 4096)...)
 	burrowFS := append([]byte("BURROWFS"), make([]byte, 4096)...)
@@ -155,7 +160,7 @@ func TestKernel_BurrowVolumes(t *testing.T) {
 		{name: "new", data: make([]byte, 8192), want: []byte("BURROWFSdata")},
 		{name: "burrow", data: burrowFS},
 		{name: "burrow read-only", data: burrowFS, readOnly: true},
-		{name: "tfs", data: tfs, msg: "jerboa volume convert"},
+		{name: "tfs", data: tfs, msg: "Jerboa no longer mounts"},
 		{name: "unknown", data: append(make([]byte, 8), 'x'), msg: "is not formatted over"},
 		{name: "new read-only", data: make([]byte, 8192), readOnly: true, msg: "mount it writable once first"},
 		{name: "no burrow tool", data: make([]byte, 8192), noTool: true, msg: "--burrow"},
@@ -203,59 +208,4 @@ func TestKernel_BurrowVolumeInUseIsNotFormatted(t *testing.T) {
 	after, rerr := os.ReadFile(p)
 	require.NoError(t, rerr)
 	require.Equal(t, make([]byte, 8192), after)
-}
-
-// convertBurrow stands in for `burrow convert SRC DST --size N`.
-func convertBurrow(ctx context.Context, args ...string) *exec.Cmd {
-	if len(args) != 5 || args[0] != "convert" || args[3] != "--size" {
-		return exec.CommandContext(ctx, "false")
-	}
-	return exec.CommandContext(ctx, "sh", "-c", `{ printf BURROWFS; cat "$0"; } > "$1"`, args[1], args[2])
-}
-
-// Volume.Convert moves a TFS volume to Burrow and keeps the TFS disk; a
-// second call finds nothing to do; a volume a VM has attached is refused.
-func TestKernel_VolumeConvert(t *testing.T) {
-	e := newFaultEnv(t)
-	e.served(func(s *Server) { s.EnableBurrow(convertBurrow) })
-	v, err := e.vols.Create("data", 1<<20)
-	require.NoError(t, err)
-	tfs := append([]byte("NVMTFS"), []byte("records")...)
-	require.NoError(t, os.WriteFile(v.DiskPath, tfs, 0o600))
-
-	convert := func() (api.VolumeConvertResult, *api.RPCError) {
-		res, rpcErr := e.s.handleVolumeConvert(context.Background(), rawParams(t, api.VolumeConvertParams{Name: "data"}))
-		if rpcErr != nil {
-			return api.VolumeConvertResult{}, rpcErr
-		}
-		return res.(api.VolumeConvertResult), nil
-	}
-
-	_, err = e.mgr.Create(context.Background(), vm.Config{ImagePath: "/images/app.img", Volumes: []vm.VolumeMount{{DiskPath: v.DiskPath, GuestPath: "/data"}}})
-	require.NoError(t, err)
-	_, rpcErr := convert()
-	require.NotNil(t, rpcErr)
-	require.Contains(t, rpcErr.Message, "referenced by VM")
-	got, err := os.ReadFile(v.DiskPath)
-	require.NoError(t, err)
-	require.Equal(t, tfs, got, "an attached volume is not touched")
-	for _, info := range e.mgr.List() {
-		require.NoError(t, e.mgr.Remove(context.Background(), info.ID))
-	}
-
-	res, rpcErr := convert()
-	require.Nil(t, rpcErr)
-	require.True(t, res.Converted)
-	require.Equal(t, filepath.Join(filepath.Dir(v.DiskPath), "disk-tfs.img"), res.Kept)
-	got, err = os.ReadFile(v.DiskPath)
-	require.NoError(t, err)
-	require.Equal(t, append([]byte("BURROWFS"), tfs...), got)
-
-	res, rpcErr = convert()
-	require.Nil(t, rpcErr)
-	require.False(t, res.Converted, "a Burrow volume is left as it is")
-
-	_, rpcErr = e.s.handleVolumeConvert(context.Background(), rawParams(t, api.VolumeConvertParams{Name: "missing"}))
-	require.NotNil(t, rpcErr)
-	require.Equal(t, api.CodeNotFound, rpcErr.Code)
 }

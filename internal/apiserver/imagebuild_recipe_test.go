@@ -4,7 +4,6 @@ package apiserver_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,9 +22,6 @@ import (
 func startRecipeServer(t *testing.T, store *image.Store, blobs *cas.Store) *api.Client {
 	t.Helper()
 	dir := t.TempDir()
-	boot, kernel := filepath.Join(dir, "boot.img"), filepath.Join(dir, "kernel.img")
-	require.NoError(t, os.WriteFile(boot, []byte("boot"), 0o644))
-	require.NoError(t, os.WriteFile(kernel, []byte("kernel"), 0o644))
 	socketPath := filepath.Join(dir, "jerboad.sock")
 	mgr := vmfake.Manager(t, "exit:0")
 	netStore, err := network.NewStore(t.TempDir())
@@ -33,11 +29,9 @@ func startRecipeServer(t *testing.T, store *image.Store, blobs *cas.Store) *api.
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
-	srv.EnableImageBuild(fakeMkfs(t))
+	srv.EnableBurrow(fakeBurrow)
 	if blobs != nil {
-		srv.EnableRecipes(blobs, func(string) (*image.Toolset, error) {
-			return &image.Toolset{Version: "0.2.3", Boot: boot, Kernel: kernel}, nil
-		})
+		srv.EnableRecipes(blobs)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = srv.Serve(ctx) }()
@@ -72,7 +66,7 @@ func TestImageBuildRecordsRecipe(t *testing.T) {
 	r, err := recipe.Parse(raw)
 	require.NoError(t, err)
 	require.Equal(t, res.DiskDigest, r.DiskDigest)
-	require.Equal(t, "v0.2.3", r.Toolset.Version)
+	require.True(t, r.IsDisk(), "an image is recorded as its disk")
 	for _, b := range r.Blobs {
 		require.True(t, blobs.Has(b.Digest), b.Digest)
 	}
@@ -87,7 +81,6 @@ func TestImageRecipeDisabled(t *testing.T) {
 	store, err := image.NewStore(t.TempDir())
 	require.NoError(t, err)
 	client := startRecipeServer(t, store, nil)
-	// An image for the C kernel, the one recipes describe.
 	_, err = client.ImageBuild(context.Background(), api.BuildParams{Name: "demo", Tag: "v1", Program: "app"},
 		buildContextTar(t, map[string][]byte{"app": validBuildELF()}))
 	require.NoError(t, err)

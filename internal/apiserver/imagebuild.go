@@ -16,7 +16,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -37,144 +36,20 @@ func (s *Server) SetImageStore(store *image.Store) {
 	s.imgStore = store
 }
 
-// EnableImageBuild turns on the Image.Build RPC with a fixed mkfs function. It
-// requires an image store (see SetImageStore). Mostly used in tests; the daemon
-// uses EnableImageBuildResolver to resolve mkfs lazily.
-func (s *Server) EnableImageBuild(mkfs image.MkfsFunc) {
-	s.EnableImageBuildResolver(func(context.Context) (image.MkfsFunc, error) { return mkfs, nil })
-}
-
-// EnableImageBuildResolver turns on the Image.Build RPC with a resolver that
-// produces the mkfs function on first use. This lets the daemon download the
-// kernel toolchain on the first build instead of blocking startup. A successful
-// result is cached; errors are not, so a failed download can be retried.
-func (s *Server) EnableImageBuildResolver(resolver func(context.Context) (image.MkfsFunc, error)) {
-	s.mkfsMu.Lock()
-	s.mkfsResolver = resolver
-	s.mkfsCached = nil
-	s.mkfsMu.Unlock()
-}
-
-// EnableBurrow lets Image.Build make images for the Rust kernel with the
-// burrow tool run by fn.
+// EnableBurrow turns on Image.Build and Volume.Seed, which make Burrow file
+// systems with the burrow tool run by fn.
 func (s *Server) EnableBurrow(fn image.BurrowFunc) {
 	s.burrow = fn
 }
 
-// EnableRecipes records every build as an image recipe in store, its inputs
-// stored by digest, so the image can be pushed to a registry. toolsetFor
-// describes the toolset mkfs builds a platform's images with.
-func (s *Server) EnableRecipes(store *cas.Store, toolsetFor func(platform string) (*image.Toolset, error)) {
+// EnableRecipes records every build as a disk recipe in store, its chunks
+// stored by digest, so the image can be pushed to a registry.
+func (s *Server) EnableRecipes(store *cas.Store) {
 	s.recipes = store
-	s.toolsetFor = toolsetFor
-}
-
-// buildToolset returns the toolset to record a build of binaryPath with, or
-// nil when recipes are disabled or the toolset cannot be pinned.
-func (s *Server) buildToolset(platform, binaryPath string) *image.Toolset {
-	if s.recipes == nil || s.toolsetFor == nil {
-		return nil
-	}
-	if platform == "" {
-		var err error
-		if platform, err = pkg.ELFPlatform(binaryPath); err != nil {
-			return nil
-		}
-	}
-	ts, err := s.toolsetFor(platform)
-	if err != nil {
-		slog.Warn("image build: no recipe will be recorded", "err", err)
-		return nil
-	}
-	return ts
-}
-
-// imageBuildEnabled reports whether an mkfs resolver is configured.
-func (s *Server) imageBuildEnabled() bool {
-	s.mkfsMu.Lock()
-	defer s.mkfsMu.Unlock()
-	return s.mkfsResolver != nil
-}
-
-// resolveMkfs returns the mkfs function, invoking the resolver once and caching
-// the result. Errors are returned without caching so a retry can succeed.
-func (s *Server) resolveMkfs(ctx context.Context) (image.MkfsFunc, error) {
-	s.mkfsMu.Lock()
-	defer s.mkfsMu.Unlock()
-	if s.mkfsResolver == nil {
-		return nil, nil
-	}
-	if s.mkfsCached != nil {
-		return s.mkfsCached, nil
-	}
-	f, err := s.mkfsResolver(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.mkfsCached = f
-	return f, nil
-}
-
-// EnableVolumeFormatResolver configures a resolver that produces the volume
-// formatter (mkfs-based) on first use, so the daemon can format attached
-// volumes as TFS at run time. A successful result is cached; errors are not.
-func (s *Server) EnableVolumeFormatResolver(resolver func(context.Context) (volume.Formatter, error)) {
-	s.volFmtMu.Lock()
-	s.volFmtResolv = resolver
-	s.volFmtCached = nil
-	s.volFmtMu.Unlock()
-}
-
-// resolveVolumeFormatter returns the volume formatter, invoking the resolver
-// once and caching the result. Returns nil (no error) when no resolver is set.
-func (s *Server) resolveVolumeFormatter(ctx context.Context) (volume.Formatter, error) {
-	s.volFmtMu.Lock()
-	defer s.volFmtMu.Unlock()
-	if s.volFmtResolv == nil {
-		return nil, nil
-	}
-	if s.volFmtCached != nil {
-		return s.volFmtCached, nil
-	}
-	f, err := s.volFmtResolv(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.volFmtCached = f
-	return f, nil
-}
-
-// EnableVolumeSeedResolver configures a resolver that produces the volume seeder
-// (mkfs-based) on first use, so the daemon can populate a volume's disk with an
-// initialized filesystem. A successful result is cached; errors are not.
-func (s *Server) EnableVolumeSeedResolver(resolver func(context.Context) (volume.Seeder, error)) {
-	s.volSeedMu.Lock()
-	s.volSeedResol = resolver
-	s.volSeedCache = nil
-	s.volSeedMu.Unlock()
-}
-
-// resolveVolumeSeeder returns the volume seeder, invoking the resolver once and
-// caching the result. Returns nil (no error) when no resolver is set.
-func (s *Server) resolveVolumeSeeder(ctx context.Context) (volume.Seeder, error) {
-	s.volSeedMu.Lock()
-	defer s.volSeedMu.Unlock()
-	if s.volSeedResol == nil {
-		return nil, nil
-	}
-	if s.volSeedCache != nil {
-		return s.volSeedCache, nil
-	}
-	f, err := s.volSeedResol(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.volSeedCache = f
-	return f, nil
 }
 
 // handleVolumeSeed reads a streamed build context and populates the requested
-// volume's disk with a TFS filesystem built from those files, via mkfs. The
+// volume's disk with a Burrow file system built from those files. The
 // response (or error) is written directly to conn; the connection is consumed
 // and not reused afterwards (mirrors handleBuild).
 func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, stream io.Reader, conn net.Conn, reqID int64) {
@@ -216,7 +91,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 
 	// Seeding writes a filesystem into an existing disk image; it never creates the
 	// backing file. Require it to exist so a typo'd name or an unseeded create fails
-	// with a clear message instead of erroring deep inside mkfs.
+	// with a clear message instead of erroring deep inside burrow.
 	if info, statErr := os.Stat(diskPath); statErr != nil || info.IsDir() {
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf(
@@ -229,13 +104,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: err.Error()})
 		return
 	}
-	seeder, err := s.resolveVolumeSeeder(ctx)
-	if err != nil {
-		drain(stream)
-		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "resolve volume seeder: " + err.Error()})
-		return
-	}
-	if seeder == nil {
+	if s.burrow == nil {
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32601, Message: "method not found: Volume.Seed (seeding disabled)"})
 		return
@@ -261,8 +130,7 @@ func (s *Server) handleVolumeSeed(ctx context.Context, params json.RawMessage, s
 		return
 	}
 
-	manifest := image.BuildVolumeManifest(files)
-	if err := seeder(ctx, diskPath, p.Label, p.SizeBytes, manifest); err != nil {
+	if err := volume.SeedBurrow(ctx, diskPath, p.Label, tmpDir, p.SizeBytes, s.burrowSeed); err != nil {
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: err.Error()})
 		return
@@ -378,8 +246,8 @@ func imageManifestResult(m image.Manifest) api.ImageManifestResult {
 	}
 }
 
-// handleBuild reads a streamed build context, assembles a disk image with mkfs
-// on the local filesystem, and stores it. The response (or error) is written
+// handleBuild reads a streamed build context, makes a Burrow disk image of it
+// for the Rust kernel, and stores it. The response (or error) is written
 // directly to conn; the connection is consumed and not reused afterwards.
 func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream io.Reader, conn net.Conn, reqID int64) {
 	var p api.BuildParams
@@ -388,7 +256,7 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()})
 		return
 	}
-	if s.imgStore == nil || !s.imageBuildEnabled() {
+	if s.imgStore == nil || s.burrow == nil {
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32601, Message: "method not found: Image.Build (image build disabled)"})
 		return
@@ -409,6 +277,19 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		// the client reads it.
 		drain(stream)
 		s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "extract build context: " + err.Error()})
+		return
+	}
+
+	// A CLI from before the Rust kernel sends no kernel; one that asks for
+	// another kernel, or for the C kernel's compact layout, is refused.
+	if p.Kernel != "" && p.Kernel != image.KernelJerboa {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q: Jerboa builds images for the jerboa kernel only", p.Kernel)})
+		return
+	}
+	if p.Layout != image.LayoutStandard {
+		drain(stream)
+		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("layout %q was for the C kernel, which Jerboa no longer runs: build without --layout", p.Layout)})
 		return
 	}
 
@@ -444,51 +325,16 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		}
 	}
 	builder := image.NewBuilder(s.imgStore)
-	var mkfs image.MkfsFunc
-	var toolset *image.Toolset
-	switch p.Kernel {
-	case image.KernelC:
-		if runtime.GOOS == "windows" {
-			drain(stream)
-			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "this daemon runs on Windows, where the C kernel does not boot and its toolchain does not run: build the image with --kernel jerboa"})
-			return
-		}
-		// Resolve mkfs lazily — the first build may download the kernel toolchain.
-		mkfs, err = s.resolveMkfs(ctx)
-		if err != nil {
-			drain(stream)
-			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "resolve mkfs toolchain: " + err.Error()})
-			return
-		}
-		toolset = s.buildToolset(p.Platform, binaryPath)
-		if toolset != nil {
-			builder.WithRecorder(recipe.Recorder{Store: s.recipes})
-		}
-	case image.KernelJerboa:
-		if s.burrow == nil {
-			drain(stream)
-			s.writeError(conn, reqID, &api.RPCError{Code: -32000, Message: "this daemon cannot build images for the jerboa kernel: start jerboad with --burrow PATH, or put burrow on its PATH"})
-			return
-		}
-		// Its disk is recorded as a disk recipe, which needs no toolset.
-		if s.recipes != nil {
-			builder.WithRecorder(recipe.Recorder{Store: s.recipes})
-		}
-	default:
-		drain(stream)
-		s.writeError(conn, reqID, &api.RPCError{Code: -32602, Message: fmt.Sprintf("unknown kernel %q (want jerboa, or none for the C kernel)", p.Kernel)})
-		return
+	if s.recipes != nil {
+		builder.WithRecorder(recipe.Recorder{Store: s.recipes})
 	}
 	var warnings []string
 	m, err := builder.Build(ctx, image.BuildConfig{
-		Toolset:  toolset,
 		Name:     p.Name,
 		Platform: p.Platform, Packages: p.Packages,
 		Tag:         p.Tag,
 		BinaryPath:  binaryPath,
 		ProgramPath: p.ProgramPath,
-		MkfsRun:     mkfs,
-		Kernel:      p.Kernel,
 		BurrowRun:   s.burrow,
 		Memory:      p.Memory,
 		CPUs:        p.CPUs,
@@ -499,7 +345,6 @@ func (s *Server) handleBuild(ctx context.Context, params json.RawMessage, stream
 		Port:        p.Port,
 		Ports:       p.Ports,
 		DiskSize:    p.DiskSize,
-		Layout:      p.Layout,
 		Created:     created,
 		Output:      io.Discard,
 		Warn:        func(w string) { warnings = append(warnings, w) },

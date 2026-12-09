@@ -62,8 +62,8 @@ func (pk PublicKey) Verify(message, sigFile []byte) error {
 }
 
 // VerifyComment is Verify that also returns the authenticated trusted
-// comment. The same key signs several kinds of document (release manifests,
-// toolsets, the package index), distinguished by that comment, so a caller
+// comment. The same key signs several kinds of document (release manifests and
+// the package index), distinguished by that comment, so a caller
 // that accepts only one kind checks it.
 func (pk PublicKey) VerifyComment(message, sigFile []byte) (string, error) {
 	if pk.key == nil {

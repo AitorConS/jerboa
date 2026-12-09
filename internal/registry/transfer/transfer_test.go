@@ -2,23 +2,19 @@ package transfer
 
 import (
 	"context"
-	"debug/elf"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/AitorConS/jerboa/internal/diskclone"
 	"github.com/AitorConS/jerboa/internal/image"
 	"github.com/AitorConS/jerboa/internal/naming"
-	pkg "github.com/AitorConS/jerboa/internal/package"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/client"
 	"github.com/AitorConS/jerboa/internal/registry/pack"
@@ -27,42 +23,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeMkfs writes a "disk" that depends only on what a real mkfs consumes.
-const fakeMkfs = `#!/bin/sh
-for last; do :; done
-manifest=$(cat)
-printf '%s' "$manifest" | sed 's/host:"[^"]*"/host:X/g' > "$last"
-cat "$2" "$4" >> "$last"
-printf '%s' "$manifest" | grep -o 'host:"[^"]*"' | sed 's/^host:"//; s/"$//' | while IFS= read -r p; do cat "$p" >> "$last"; done
-`
-
 type env struct {
-	dir  string
-	mkfs string
-	reg  *registrytest.Server
-	cl   *client.Client
+	dir string
+	reg *registrytest.Server
+	cl  *client.Client
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	dir := t.TempDir()
-	mkfs := filepath.Join(dir, "mkfs")
-	require.NoError(t, os.WriteFile(mkfs, []byte(fakeMkfs), 0o755))
 	reg := registrytest.New()
 	t.Cleanup(reg.Close)
-	return &env{dir: dir, mkfs: mkfs, reg: reg, cl: client.New(reg.Host())}
-}
-
-func (e *env) mkfsFor(context.Context, string) (string, error) { return e.mkfs, nil }
-
-func staticELFFor(machine elf.Machine) []byte {
-	b := make([]byte, 512)
-	copy(b, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
-	binary.LittleEndian.PutUint16(b[16:], uint16(elf.ET_EXEC))
-	binary.LittleEndian.PutUint16(b[18:], uint16(machine))
-	binary.LittleEndian.PutUint32(b[20:], 1)
-	binary.LittleEndian.PutUint16(b[52:], 64)
-	return b
+	return &env{dir: t.TempDir(), reg: reg, cl: client.New(reg.Host())}
 }
 
 // build builds an image whose lib file holds lib, recording its recipe in store.
@@ -71,45 +42,26 @@ func (e *env) build(t *testing.T, store *cas.Store, lib string) string {
 	return e.buildFor(t, store, lib, "linux/amd64")
 }
 
-// buildFor builds the image for a platform.
+// buildFor records the disk of an image for a platform: three chunks every
+// version shares, a run of zeros, and a last chunk that holds lib.
 func (e *env) buildFor(t *testing.T, store *cas.Store, lib, platform string) string {
 	t.Helper()
-	machine := elf.EM_X86_64
-	if platform == "linux/arm64" {
-		machine = elf.EM_AARCH64
-	}
-	in := filepath.Join(e.dir, "in-"+strings.ReplaceAll(lib, " ", "_")+"-"+strings.ReplaceAll(platform, "/", "_"))
-	write := func(name string, data []byte) string {
-		p := filepath.Join(in, name)
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-		require.NoError(t, os.WriteFile(p, data, 0o755))
-		return p
-	}
-	big := make([]byte, 3<<20)
-	r := rand.New(rand.NewPCG(7, 7))
-	for i := range big {
-		big[i] = byte(r.Uint32())
-	}
-	boot, kernel := write("boot.img", []byte("BOOT")), write("kernel.img", []byte("KERNEL"))
-	img, err := image.NewStore(filepath.Join(e.dir, "images"))
+	data := slices.Concat(chunkOf(7), chunkOf(8), chunkOf(9), make([]byte, recipe.ChunkSize), []byte(lib))
+	disk := filepath.Join(t.TempDir(), "disk.img")
+	require.NoError(t, os.WriteFile(disk, data, 0o644))
+	digest, err := diskclone.HashFile(disk)
 	require.NoError(t, err)
-	m, err := image.NewBuilder(img).WithRecorder(recipe.Recorder{Store: store}).Build(context.Background(), image.BuildConfig{
-		Name: "web", Tag: "local", Platform: platform, Layout: image.LayoutStandard,
-		BinaryPath: write("program", staticELFFor(machine)),
-		PkgFiles: []pkg.File{
-			{HostPath: write("lib.js", []byte(lib)), GuestPath: "app/lib.js"},
-			{HostPath: write("runtime", big), GuestPath: "usr/bin/runtime"},
+	d, err := recipe.Recorder{Store: store}.Record(context.Background(), image.BuildRecord{
+		Manifest: image.Manifest{
+			SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa,
+			Platform: platform, Architecture: strings.TrimPrefix(platform, "linux/"),
+			Config:     image.Config{Memory: "256M", CPUs: 1},
+			DiskDigest: digest, DiskSize: int64(len(data)),
 		},
-		MkfsRun: func(ctx context.Context, out, _ string, manifest string) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, e.mkfs, "-b", boot, "-k", kernel, out)
-			cmd.Stdin = strings.NewReader(manifest)
-			return cmd
-		},
-		Toolset: &image.Toolset{Version: "0.2.3", Boot: boot, Kernel: kernel},
+		DiskPath: disk,
 	})
 	require.NoError(t, err)
-	require.NotEmpty(t, m.Recipe)
-	return m.Recipe
+	return d
 }
 
 func (e *env) ref(t *testing.T, tag string) naming.ImageReference {
@@ -132,32 +84,32 @@ func TestPushPullRoundTripAndDeduplication(t *testing.T) {
 	local := newStore(t)
 
 	v1 := e.build(t, local, "version 1")
-	res, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	res, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	require.Equal(t, res.Blobs, res.BlobsUploaded)
 
 	// A second app version only uploads the file that changed.
 	v2 := e.build(t, local, "version 2")
-	res, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v2, Mkfs: e.mkfsFor})
+	res, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v2})
 	require.NoError(t, err)
 	require.Equal(t, 1, res.BlobsUploaded)
 
 	// A machine with an empty store pulls v1, then v2 fetches one blob.
 	remote := newStore(t)
 	out := filepath.Join(t.TempDir(), "disk.img")
-	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: out})
+	pulled, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.NoError(t, err)
 	require.Equal(t, v1, pulled.Recipe)
 	require.Equal(t, pulled.Blobs, pulled.BlobsFetched)
 	require.LessOrEqual(t, pulled.Requests, 2)
-	pulled, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v2"), Store: remote, Mkfs: e.mkfsFor, Out: out})
+	pulled, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v2"), Store: remote, Out: out})
 	require.NoError(t, err)
 	require.Equal(t, 1, pulled.BlobsFetched)
 
 	// Pulling by digest skips the tag.
 	byDigest := e.ref(t, "v1")
 	byDigest.Digest = v1
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: byDigest, Store: remote, Mkfs: e.mkfsFor, Out: out})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: byDigest, Store: remote, Out: out})
 	require.NoError(t, err)
 
 	// Every successful pull reports itself to the hub's counter.
@@ -169,13 +121,13 @@ func TestPullRejectsCorruptPack(t *testing.T) {
 	ctx := context.Background()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	for _, key := range e.reg.Packs() {
 		e.reg.Corrupt(key, 40)
 	}
 	remote := newStore(t)
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: filepath.Join(t.TempDir(), "d")})
 	require.Error(t, err)
 	r, err := recipe.Load(remote, v1)
 	require.NoError(t, err)
@@ -195,10 +147,10 @@ func TestPushRefusesRecipeThatDoesNotRebuild(t *testing.T) {
 	v1 := e.build(t, local, "version 1")
 	r, err := recipe.Load(local, v1)
 	require.NoError(t, err)
-	p, _ := local.Path(r.Toolset.Kernel)
+	p, _ := local.Path(r.Blobs[0].Digest)
 	require.NoError(t, os.Chmod(p, 0o644))
-	require.NoError(t, os.WriteFile(p, []byte("KERNEX"), 0o644))
-	_, err = Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	require.NoError(t, os.WriteFile(p, []byte("not the chunk"), 0o644))
+	_, err = Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.ErrorContains(t, err, "does not rebuild")
 	require.Empty(t, e.reg.Packs())
 }
@@ -208,7 +160,7 @@ func TestPullRejectsHostileLocations(t *testing.T) {
 	ctx := context.Background()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	key := "locations/" + strings.TrimPrefix(v1, "sha256:") + ".json"
 	data, ok := e.reg.Object(key)
@@ -233,7 +185,7 @@ func TestPullRejectsHostileLocations(t *testing.T) {
 			b, err := json.Marshal(map[string]any{"blobs": hostile})
 			require.NoError(t, err)
 			e.reg.SetObject(key, b)
-			_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+			_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 			require.ErrorContains(t, err, "pack: ")
 		})
 	}
@@ -261,7 +213,7 @@ func TestPushUploadsOnlyTheRecipesBlobs(t *testing.T) {
 	defer srv.Close()
 	ref, err := naming.ParseImageReference(strings.TrimPrefix(srv.URL, "http://") + "/alice/web:v1")
 	require.NoError(t, err)
-	_, err = Push(context.Background(), PushOptions{Client: client.New(ref.Registry), Token: "t", Ref: ref, Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err = Push(context.Background(), PushOptions{Client: client.New(ref.Registry), Token: "t", Ref: ref, Store: local, Recipe: v1})
 	require.ErrorContains(t, err, "does not use")
 	require.False(t, uploaded)
 }
@@ -271,12 +223,12 @@ func TestPullByDigestNeedsTheRepositorysRecipe(t *testing.T) {
 	ctx := context.Background()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 
 	other, err := naming.ParseImageReference(e.reg.Host() + "/bob/official@" + v1)
 	require.NoError(t, err)
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: other, Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: other, Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 	require.ErrorContains(t, err, "is not in bob/official")
 }
 
@@ -286,26 +238,26 @@ func TestPullOfAResolvedRecipeIgnoresWhereTheTagMoved(t *testing.T) {
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
 	v2 := e.build(t, local, "version 2")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	// The tag moves after the caller resolved (and verified) v1.
-	_, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v2, Mkfs: e.mkfsFor})
+	_, err = Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v2})
 	require.NoError(t, err)
 
-	res, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "latest"), Recipe: v1, Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+	res, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "latest"), Recipe: v1, Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 	require.NoError(t, err)
 	require.Equal(t, v1, res.Recipe)
 
 	// A recipe the repository does not hold is refused, as a pull by digest is.
 	other, err := naming.ParseImageReference(e.reg.Host() + "/bob/official:latest")
 	require.NoError(t, err)
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: other, Recipe: v1, Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: other, Recipe: v1, Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 	require.ErrorContains(t, err, "is not in bob/official")
 
 	// A digest reference and a different recipe contradict each other.
 	byDigest, err := naming.ParseImageReference(e.reg.Host() + "/alice/web@" + v2)
 	require.NoError(t, err)
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: byDigest, Recipe: v1, Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: byDigest, Recipe: v1, Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 	require.ErrorContains(t, err, "does not name recipe")
 }
 
@@ -314,20 +266,20 @@ func TestPullOfADiskAlreadyHeldAssemblesNothing(t *testing.T) {
 	ctx := context.Background()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 
 	remote := newStore(t)
 	out := filepath.Join(t.TempDir(), "d")
-	first, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: out, Have: func(string) bool { return false }})
+	first, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out, Have: func(string) bool { return false }})
 	require.NoError(t, err)
 	require.False(t, first.AlreadyCached)
 	require.Equal(t, 1, e.reg.Pulls("alice", "web"))
 
-	// The caller holds the disk and the store every blob: no mkfs, no count.
+	// The caller holds the disk and the store every blob: no assembly, no
+	// count.
 	var asked string
-	noMkfs := func(context.Context, string) (string, error) { return "", errors.New("mkfs must not run") }
-	again, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: noMkfs, Out: filepath.Join(t.TempDir(), "d"),
+	again, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: filepath.Join(t.TempDir(), "d"),
 		Have: func(d string) bool { asked = d; return true }})
 	require.NoError(t, err)
 	require.True(t, again.AlreadyCached)
@@ -336,7 +288,7 @@ func TestPullOfADiskAlreadyHeldAssemblesNothing(t *testing.T) {
 	require.Equal(t, 1, e.reg.Pulls("alice", "web"))
 
 	// A store that lacks a blob fetches it and assembles, whatever the caller holds.
-	fresh, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d"),
+	fresh, err := Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "d"),
 		Have: func(string) bool { return true }})
 	require.NoError(t, err)
 	require.False(t, fresh.AlreadyCached)
@@ -348,9 +300,9 @@ func TestPullNoCountSkipsTheCounter(t *testing.T) {
 	ctx := context.Background()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "d"), NoCount: true})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "d"), NoCount: true})
 	require.NoError(t, err)
 	require.Zero(t, e.reg.Pulls("alice", "web"))
 }
@@ -369,7 +321,7 @@ func TestIndexPullsEachPlatform(t *testing.T) {
 	amd := e.buildFor(t, local, "lib", "linux/amd64")
 	arm := e.buildFor(t, local, "lib", "linux/arm64")
 	for tag, r := range map[string]string{"v1-amd64": amd, "v1-arm64": arm} {
-		_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, tag), Store: local, Recipe: r, Mkfs: e.mkfsFor, WorkDir: e.dir})
+		_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, tag), Store: local, Recipe: r, WorkDir: e.dir})
 		require.NoError(t, err)
 	}
 	armDigest, err := naming.ParseImageReference(e.reg.Host() + "/alice/web@" + arm)
@@ -382,7 +334,7 @@ func TestIndexPullsEachPlatform(t *testing.T) {
 	require.JSONEq(t, `{"recipe":"`+amd+`","index":"`+res.Index+`"}`, string(tag))
 
 	pull := func(platform string) (PullResult, error) {
-		return Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "disk"), NoCount: true, Platform: platform})
+		return Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "disk"), NoCount: true, Platform: platform})
 	}
 	for platform, want := range map[string]string{"linux/amd64": amd, "linux/arm64": arm} {
 		got, err := pull(platform)
@@ -397,7 +349,7 @@ func TestIndexPullsEachPlatform(t *testing.T) {
 	require.Equal(t, "linux/"+runtime.GOARCH, got.Parsed.Platform)
 
 	// A tag of one recipe pulls only for its platform.
-	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1-amd64"), Store: newStore(t), Mkfs: e.mkfsFor, Out: filepath.Join(t.TempDir(), "disk"), NoCount: true, Platform: "linux/arm64"})
+	_, err = Pull(ctx, PullOptions{Client: e.cl, Ref: e.ref(t, "v1-amd64"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "disk"), NoCount: true, Platform: "linux/arm64"})
 	require.ErrorContains(t, err, "is an image for linux/amd64, not linux/arm64")
 }
 
@@ -408,7 +360,7 @@ func TestPushIndexRefusesWhatCannotBeIndexed(t *testing.T) {
 	amd := e.buildFor(t, local, "lib", "linux/amd64")
 	other := e.buildFor(t, local, "other", "linux/amd64")
 	for tag, r := range map[string]string{"a": amd, "b": other} {
-		_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, tag), Store: local, Recipe: r, Mkfs: e.mkfsFor, WorkDir: e.dir})
+		_, err := Push(ctx, PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, tag), Store: local, Recipe: r, WorkDir: e.dir})
 		require.NoError(t, err)
 	}
 	index := func(sources ...naming.ImageReference) error {
@@ -438,7 +390,7 @@ func pushV1(t *testing.T, e *env) *recipe.Recipe {
 	t.Helper()
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	r, err := recipe.Load(local, v1)
 	require.NoError(t, err)
@@ -470,7 +422,7 @@ func TestPullRefusesARecipeBeyondItsLimits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			remote := newStore(t)
 			out := filepath.Join(t.TempDir(), "disk.img")
-			_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: out, Limits: c.limits})
+			_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out, Limits: c.limits})
 			require.Error(t, err)
 			require.Contains(t, err.Error(), c.want)
 			requireNothingFetched(t, remote, r, out)
@@ -478,7 +430,7 @@ func TestPullRefusesARecipeBeyondItsLimits(t *testing.T) {
 	}
 	// Within the limits it pulls.
 	remote := newStore(t)
-	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor,
+	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote,
 		Out: filepath.Join(t.TempDir(), "disk.img"), Limits: recipe.Limits{MaxBlobs: len(r.Blobs), MaxBytes: r.BlobBytes(), MaxDiskSize: r.DiskSize}})
 	require.NoError(t, err)
 }
@@ -499,12 +451,12 @@ func TestPullRefusesWhatDoesNotFitOnDisk(t *testing.T) {
 	t.Cleanup(func() { freeSpace = orig })
 	// Store and disk on one filesystem: what both need counts together.
 	freeSpace = func(string) (int64, uint64, bool) { return free, 1, true }
-	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: out})
+	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.ErrorContains(t, err, "free some space")
 	requireNothingFetched(t, remote, r, out)
 
 	free = need
-	_, err = Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Mkfs: e.mkfsFor, Out: out})
+	_, err = Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, "v1"), Store: remote, Out: out})
 	require.NoError(t, err)
 }
 
@@ -524,21 +476,6 @@ func TestLimitsFromEnv(t *testing.T) {
 		_, err := LimitsFromEnv(env(bad))
 		require.Error(t, err, bad)
 	}
-}
-
-// A large declared disk with little in it needs the space of its content,
-// not of its size.
-func TestAssembledDiskNeed(t *testing.T) {
-	r := &recipe.Recipe{DiskSize: 40 << 30, Blobs: []recipe.Blob{{Size: 100 << 20}}}
-	require.Equal(t, int64(100<<20+assembledDiskMargin), assembledDiskNeed(r))
-	r.Blobs = []recipe.Blob{{Size: 1 << 30}}
-	require.Equal(t, int64(1<<30+1<<27), assembledDiskNeed(r), "an eighth of the content for metadata")
-	r.Blobs = []recipe.Blob{{Size: 32 << 30}}
-	require.Equal(t, int64(36<<30), assembledDiskNeed(r))
-	r.Blobs = []recipe.Blob{{Size: 39 << 30}}
-	require.Equal(t, r.DiskSize, assembledDiskNeed(r), "never more than the declared size")
-	r = &recipe.Recipe{DiskSize: 16 << 20}
-	require.Equal(t, r.DiskSize, assembledDiskNeed(r))
 }
 
 // The store and the disk count together only when they share a filesystem.

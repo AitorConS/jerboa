@@ -39,8 +39,8 @@ func TestImageBuild_BadArchiveIsRefusedWithItsReason(t *testing.T) {
 	srv, err := apiserver.NewServer(vmfake.Manager(t, "block"), netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
-	srv.EnableImageBuild(func(context.Context, string, string, string) *exec.Cmd {
-		t.Error("a refused archive reached mkfs")
+	srv.EnableBurrow(func(context.Context, ...string) *exec.Cmd {
+		t.Error("a refused archive reached burrow")
 		return nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())

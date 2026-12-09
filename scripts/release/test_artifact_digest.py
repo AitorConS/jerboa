@@ -125,45 +125,21 @@ class WorkflowBindsArtifacts(unittest.TestCase):
         # A pattern download would also take an artifact another job added.
         self.assertNotRegex(text,r'(?m)^\s+pattern:')
         j=jobs(text)
-        for name in ['kernel-stage','kernel-test','build-distro','windows','windows-smoke','assemble']:
+        for name in ['build-distro','windows','windows-smoke','assemble']:
             with self.subTest(job=name):
                 job=j[name]
                 self.assertIn('artifact-digest.py verify',job)
-                uses=[i for i in [job.find(m) for m in ['candidate.py','stage-candidate.mjs','validate-kernel.py','tar -xzf','Silent-install','windows-install-smoke.sh']] if i>=0]
+                uses=[i for i in [job.find(m) for m in ['candidate.py','stage-candidate.mjs','distro/build.sh','Silent-install','windows-install-smoke.sh']] if i>=0]
                 self.assertLess(job.index('artifact-digest.py verify'),min(uses))
                 # Downloads are copied into the checkout only after the check.
                 self.assertLess(job.index('artifact-digest.py verify'),job.index('artifact-digest.py copy'))
 
-    def test_kernel_archives_restore_only_the_build_output(self):
-        for workflow in ['release.yml','validate.yml']:
-            text=(ROOT/'.github/workflows'/workflow).read_text()
-            for command in re.findall(r'tar -xzf .*',text):
-                with self.subTest(workflow=workflow,command=command):
-                    self.assertTrue(command.endswith('/kernel-linux/kernel-linux.tar.gz" kernel/output'),command)
-
     def test_producers_export_the_digest_of_what_they_upload(self):
         text=(ROOT/'.github/workflows/release.yml').read_text()
         j=jobs(text)
-        # validated-kernel is the KVM runner's own upload: assembly compares it
-        # with the verified selected toolset instead of trusting it.
-        for name in ['inputs','kernel-stage','build-release','build-distro','build-macos','kernel-tools-arm64','windows']:
+        for name in ['inputs','build-release','build-distro','build-macos','windows']:
             with self.subTest(job=name):
                 self.assertIn('artifact-digest.py record',j[name])
                 self.assertRegex(j[name],r'\n    outputs:\n(      .*\n)*      \w+: \$\{\{ steps\.digest\.outputs\.')
-        validate=(ROOT/'.github/workflows/validate.yml').read_text()
-        self.assertIn('kernel_linux_sha256:\n        value: ${{ jobs.kernel-build.outputs.kernel_linux_sha256 }}',validate)
-        # guest-tests boots the kernel it downloads; the other KVM jobs run
-        # the pinned Rust kernel, which scripts/rust-kernel.sh verifies.
-        self.assertEqual(validate.count('artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"'),1)
-
-    def test_mac_x86_guest_kernel_comes_from_the_candidate(self):
-        job=jobs((ROOT/'.github/workflows/release.yml').read_text())['build-macos']
-        self.assertIn('    - kernel-stage\n',job)
-        self.assertIn('name: selected-kernel',job)
-        stage=job.index('candidate.py x86 --out dist/macos-arm64/tools/x86')
-        self.assertLess(job.index('artifact-digest.py verify "$SELECTED_KERNEL" "$A/selected-kernel"'),stage)
-        self.assertLess(job.index('artifact-digest.py copy "$A/selected-kernel" kernel-selected'),stage)
-        self.assertLess(stage,job.index('build-macos.sh --with-x86'))
-        self.assertIn('candidate.py x86 --check --out "$BUNDLE/bin/tools/x86"',job)
 
 if __name__=='__main__':unittest.main()

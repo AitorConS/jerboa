@@ -27,8 +27,7 @@ Jerboa currently runs in three ways:
 Notes:
 
 - Every platform runs VMs on Spark, Jerboa's own Firecracker-compatible VMM: KVM on Linux, Hypervisor.framework on macOS (bundled), the Windows Hypervisor Platform on Windows.
-- Linux runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the C kernel boots on macOS only.
-- Windows runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there).
+- Images run the Rust kernel, the only kernel Jerboa builds and boots.
 
 ## Prerequisites
 
@@ -515,15 +514,13 @@ The CLI has no self-update command. How you update depends on the platform:
   or rebuild from source).
 - **macOS** — download the newer Jerboa Desktop DMG and replace the app in
   Applications; the CLI and daemon update with it.
-- **kernel tooling** is managed separately through `jerboa kernel` and is also
-  auto-downloaded on first VM boot when missing.
+- **the kernel** ships with the daemon: the installer and the app put the
+  Rust kernel and `burrow` beside it.
 
 Check what you have against the latest published release with `jerboa version`:
 
 ```bash
-jerboa version          # installed CLI/kernel vs latest of every component
-jerboa kernel check     # is a newer kernel available?
-jerboa kernel update    # install the latest kernel toolchain
+jerboa version          # installed CLI vs latest of every component
 ```
 
 ---

@@ -8,10 +8,13 @@ nav_order: 12
 # Registry protocol (v1)
 
 The Jerboa registry stores **image recipes** and the **blobs** they name, not
-disk images. A client pulls a recipe, fetches the blobs it lacks, and rebuilds
-the disk locally with the recipe's pinned `mkfs`. mkfs is byte-identical across
-hosts for one toolset version (enforced by the `mkfs determinism` CI workflow),
-so the result is exactly the published disk, which the client verifies.
+disk images. An image's recipe lists its disk in 1 MiB chunks, in order, each
+named by the digest of its bytes (runs of zeros are listed but not stored); a
+client pulls the recipe, fetches the chunks it lacks, writes them in place and
+checks the assembled disk against the recipe's `diskDigest`. No tool runs on
+what a pull downloads. The recipe's encoding is described in
+`internal/registry/recipe/disk.go`; recipes of the C kernel's `mkfs`, which
+earlier releases published, are refused.
 
 This document is the contract between the registry server and the Jerboa
 daemon. Go types live in
@@ -102,7 +105,7 @@ Every digest is `sha256:<64 lowercase hex>`.
 3. Drop the blobs already in the local store. If none are missing, go to step 6.
 4. `GET {cdn}/locations/<hex>.json`. Group the missing blobs by pack and merge frames less than 64 KiB apart (`pack.PlanRanges`).
 5. For each range: `GET {cdn}/packs/<hex>` with `Range: bytes=<start>-<end>`. Decompress each frame, bounded to the blob's size from the recipe; verify the SHA-256 (`pack.ReadBlob`); store it.
-6. Obtain the recipe's `mkfs` (`tools.MkfsForVersion`), assemble the disk (`recipe.Assemble`), verify `diskDigest`, and store the image.
+6. Assemble the disk from the chunks (`recipe.Assemble`), verify `diskDigest`, and store the image.
 
 7. `POST https://registry.jerboa.dev/v2/<ns>/<repo>/pulls`, anonymous and without a body, reports the pull for the hub's counter. The server answers 204, also for unknown repositories. The client sends it once, waits at most 2 seconds and ignores the result.
 

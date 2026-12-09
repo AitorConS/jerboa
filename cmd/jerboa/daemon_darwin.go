@@ -127,14 +127,10 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 	if err != nil {
 		return err
 	}
-	toolsArgs := ""
-	if _, err := os.Stat(filepath.Join(filepath.Dir(bin), "tools", "platform.txt")); err == nil {
-		toolsArgs = "<string>--tools-dir</string><string>" + xmlText(filepath.Join(filepath.Dir(bin), "tools")) + "</string>"
-	}
 	log := filepath.Join(dir, "jerboad.log")
 	plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
  <key>Label</key><string>` + nativeService + `</string>
- <key>ProgramArguments</key><array><string>` + xmlText(bin) + `</string><string>--host</string><string>` + xmlText(endpoint) + `</string>` + sparkArgs + toolsArgs + observabilityArgs + `</array>
+ <key>ProgramArguments</key><array><string>` + xmlText(bin) + `</string><string>--host</string><string>` + xmlText(endpoint) + `</string>` + sparkArgs + observabilityArgs + `</array>
  <key>EnvironmentVariables</key><dict><key>JERBOA_AUTH_TOKEN</key><string>` + xmlText(token) + `</string>` + obsEnv + `<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
  <key>RunAtLoad</key><true/><key>StandardOutPath</key><string>` + xmlText(log) + `</string><key>StandardErrorPath</key><string>` + xmlText(log) + `</string></dict></plist>`
 	plistPath := filepath.Join(dir, nativeService+".plist")

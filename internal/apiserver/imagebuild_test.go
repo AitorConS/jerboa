@@ -30,14 +30,6 @@ import (
 // fakeMkfs returns a MkfsFunc that writes a dummy disk image at imgPath and
 // returns a trivially succeeding command, so Image.Build can be exercised
 // without a real mkfs/kernel toolchain.
-func fakeMkfs(t *testing.T) image.MkfsFunc {
-	t.Helper()
-	return func(ctx context.Context, imgPath, _ string, manifest string) *exec.Cmd {
-		require.NoError(t, os.WriteFile(imgPath, []byte("fake-disk:"+manifest), 0o600))
-		return exec.CommandContext(ctx, "true")
-	}
-}
-
 // buildContextTar packs the given guest-path→content map into a tar archive.
 func buildContextTar(t *testing.T, files map[string][]byte) *bytes.Buffer {
 	t.Helper()
@@ -81,7 +73,6 @@ func startBuildServer(t *testing.T, store *image.Store) *api.Client {
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetImageStore(store)
-	srv.EnableImageBuild(fakeMkfs(t))
 	srv.EnableBurrow(fakeBurrow)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,18 +96,6 @@ func startBuildServer(t *testing.T, store *image.Store) *api.Client {
 	return client
 }
 
-func fakeVolumeSeeder(t *testing.T) volume.Seeder {
-	t.Helper()
-	return func(_ context.Context, diskPath, label string, sizeBytes int64, manifest string) error {
-		payload := []byte("label=" + label + "\nmanifest=" + manifest)
-		if sizeBytes > int64(len(payload)) {
-			padding := make([]byte, sizeBytes-int64(len(payload)))
-			payload = append(payload, padding...)
-		}
-		return os.WriteFile(diskPath, payload, 0o600)
-	}
-}
-
 func startSeedServer(t *testing.T, volStore *volume.Store) *api.Client {
 	t.Helper()
 	socketPath := filepath.Join(t.TempDir(), "jerboad.sock")
@@ -126,9 +105,7 @@ func startSeedServer(t *testing.T, volStore *volume.Store) *api.Client {
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
 	srv.SetVolumeStore(volStore)
-	srv.EnableVolumeSeedResolver(func(context.Context) (volume.Seeder, error) {
-		return fakeVolumeSeeder(t), nil
-	})
+	srv.EnableBurrow(fakeBurrow)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -210,12 +187,16 @@ func hostBuildELF() []byte {
 }
 
 // fakeBurrow stands in for the burrow tool: `burrow mkfs IMG --from DIR ...`
-// writes IMG from its arguments and the files of DIR, so two builds of
-// different contents differ, and every other command succeeds.
+// writes IMG as a Burrow file system of its arguments and the files of DIR,
+// so two builds of different contents differ, and every other command
+// succeeds.
 func fakeBurrow(ctx context.Context, args ...string) *exec.Cmd {
 	if len(args) >= 2 && args[0] == "mkfs" {
-		script := `img=$1; shift; printf '%s\n' "$@" > "$img"; ` +
-			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -exec cat {} + >> "$img"; fi; shift; done`
+		// Like burrow, the image is --size bytes long when its content fits.
+		script := `img=$1; shift; { printf 'BURROWFS\n'; printf '%s\n' "$@"; } > "$img"; size=0; ` +
+			`while [ $# -gt 0 ]; do if [ "$1" = --from ]; then find "$2" -type f -print -exec cat {} \; >> "$img"; fi; ` +
+			`if [ "$1" = --size ]; then size=$2; fi; shift; done; ` +
+			`dd if=/dev/zero of="$img" bs=1 count=0 seek="$size" conv=notrunc 2>/dev/null`
 		return exec.CommandContext(ctx, "sh", append([]string{"-c", script, "burrow"}, args[1:]...)...)
 	}
 	return exec.CommandContext(ctx, "true")
@@ -318,7 +299,7 @@ func TestImageBuild_Disabled(t *testing.T) {
 	require.NoError(t, err)
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "")
 	require.NoError(t, err)
-	// EnableImageBuild intentionally not called.
+	// EnableBurrow intentionally not called.
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

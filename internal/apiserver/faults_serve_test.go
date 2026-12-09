@@ -92,7 +92,7 @@ func TestServeFault_BuildStreamCut(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tmp := privateTemp(t)
 			e := newFaultEnv(t)
-			addr := e.served(func(s *Server) { s.EnableImageBuild(okMkfs) })
+			addr := e.served(func(s *Server) { s.EnableBurrow(quietBurrow) })
 			conn := rawConn(t, addr)
 			_, err := conn.Write(request(t, "Image.Build", api.BuildParams{Name: "demo", Tag: "v1", Program: "app"}))
 			require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestServeFault_BuildContextUnusable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tmp := privateTemp(t)
 			e := newFaultEnv(t)
-			addr := e.served(func(s *Server) { s.EnableImageBuild(okMkfs) })
+			addr := e.served(func(s *Server) { s.EnableBurrow(quietBurrow) })
 			conn := rawConn(t, addr)
 			_, err := conn.Write(append(request(t, "Image.Build", api.BuildParams{Name: "demo", Tag: "v1", Program: "app"}), framed(payload, 256)...))
 			require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestServeFault_OversizedFrame(t *testing.T) {
 	for _, method := range []string{"Image.Build", "Volume.Import", "Volume.Seed"} {
 		t.Run(method, func(t *testing.T) {
 			e := newFaultEnv(t)
-			addr := e.served(func(s *Server) { s.EnableImageBuild(okMkfs) })
+			addr := e.served(func(s *Server) { s.EnableBurrow(quietBurrow) })
 			conn := rawConn(t, addr)
 			params := map[string]any{"name": "demo", "tag": "v1", "program": "app", "label": "demo", "size_bytes": 1 << 20, "volume_name": "demo"}
 			_, err := conn.Write(append(request(t, method, params), 0xff, 0xff, 0xff, 0xff, 'x'))
@@ -263,7 +263,7 @@ func TestServeFault_NothingBeforeAuthentication(t *testing.T) {
 	e := newFaultEnv(t)
 	addr := e.served(func(s *Server) {
 		s.SetAuthToken("a-long-enough-token-0123456789abcdef")
-		s.EnableImageBuild(okMkfs)
+		s.EnableBurrow(quietBurrow)
 	})
 	for _, method := range append([]string{"Image.Build", "Volume.Import", "Volume.Seed", "VM.List", "Daemon.Shutdown", "VM.Attach"}, paramMethods...) {
 		t.Run(method, func(t *testing.T) {

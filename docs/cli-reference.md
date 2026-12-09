@@ -52,7 +52,7 @@ Authentication token resolution:
 2. `[daemon] token` in `~/.jerboa/config.toml`
 
 `JERBOA_RELEASE_BASE` replaces the release origin (`https://releases.jerboa.dev`)
-that `jerboa version` and `jerboa kernel` read, for a mirror or a staging
+that `jerboa version` reads, for a mirror or a staging
 origin. Manifests from it must still carry the release signature.
 
 ---
@@ -61,10 +61,9 @@ origin. Manifests from it must still carry the release signature.
 
 ### `jerboa snapshot`
 
-In-place snapshots of VMs on named networks. Spark snapshots VMs of the C
-kernel, so this works on macOS; VMs of the Rust kernel, the only kernel on
-Linux and Windows, are refused (`UNSUPPORTED_CAPABILITY: a VM of the jerboa
-kernel`):
+In-place snapshots of VMs on named networks. Spark does not snapshot VMs of
+the Rust kernel, the only kernel Jerboa runs, so they are refused
+(`UNSUPPORTED_CAPABILITY: a VM of the jerboa kernel`):
 
 ```sh
 jerboa snapshot create <vm> <name>
@@ -242,8 +241,6 @@ Key flags:
 | `--no-preflight` | Skip the pre-build binary checks (ELF class/arch, shared-library closure, entrypoint presence) |
 | `--size-report[=text\|json]` | Before assembling, print what the image will contain grouped by program, runtime package, npm module, Python distribution and top-level project path. `json` prints every group to stdout (the build summary then goes to stderr) |
 | `--sbom <file>` | Also write the image's CycloneDX SBOM to `<file>`. Every build stores one with the image; `jerboa images sbom <ref>` prints it |
-| `--layout` | C-kernel images only: `compact` (default; no boot code and no boot filesystem copy of the kernel, which Spark loads itself) or `standard` (BIOS boot code). An explicit flag overrides `[build] layout` |
-| `--kernel` | The kernel the image is for. `jerboa`, the Rust kernel, is the default on Linux and Windows, the only kernel Spark boots there; the daemon writes the image with `burrow mkfs` (schema version 2 of the manifest, `"kernel": "jerboa"`). On macOS the default is the C kernel, which Spark boots only there; `--kernel jerboa` chooses the Rust kernel. `--layout` does not apply to Rust-kernel images. See [the Rust kernel on Spark]({% link macos-spark.md %}#the-rust-kernel-preview) |
 | `--smoke` | Boot the image once after building, scan serial output for known failure signatures, then stop and remove the test VM |
 | `--allow-unsandboxed` | Honor `[build] sandbox = false` from `unikernel.toml`. Without it a project that sets it fails to build |
 | `--allow-build-network` | Honor `[build] network = true` from `unikernel.toml`. Without it a project that sets it (and has `[build] run` commands) fails to build |
@@ -259,7 +256,7 @@ Key flags:
 | `pkgs` | Packages to include (e.g. `["eyberg/postgresql:11.3.0"]`); `--pkg` flags append to this list |
 | `pkg_source` | Package source: `ops` (default) or `jerboa`; an explicit `--pkg-source` flag wins |
 | `disk_size` | Boot disk size each VM gets (e.g. `512M`, `1G`) for runtime scratch space. It is stored in the image manifest and applied when the VM starts; the image itself holds only its contents |
-| `layout` | `compact` (default) or `standard`; see `--layout` |
+| `layout` | Ignored: it chose the layout of the C kernel's images, which Jerboa no longer builds |
 | `include` | Allowlist of project paths to package for `node`, `python` and `raw` builds (e.g. `["server.js", "lib", "node_modules", "**/*.json"]`). Paths are relative to the project root; `*` matches within a path segment, `**` across segments, and a directory matches everything below it. It only narrows what `.unignore` lets through. Node builds package `node_modules` (the production dependencies the driver installs); other languages ignore it by default, and `.unignore` can exclude it explicitly. Python builds must list `packages` (pip dependencies). The build fails if the entrypoint is not included |
 | `dirs` | Absolute directories to create empty in the image — volume mount points (a volume can only mount onto a directory that already exists in the image) and runtime scratch paths |
 | `install_scripts` | `true` lets `npm` run dependencies' install scripts (`preinstall`, `install`, `postinstall`) on the build machine. Off by default: `npm` runs with `--ignore-scripts` |
@@ -457,9 +454,9 @@ format are refused; run `jerboa sign <image>` again to replace them.
 
 Images move between machines through an image registry, by default
 `registry.jerboa.dev`. A push uploads the image's **recipe** and only the files
-the registry does not already have; a pull fetches the files the daemon lacks
-and assembles the disk locally with the recipe's pinned `mkfs`, then verifies it
-byte-for-byte. See the [registry protocol]({% link registry-protocol.md %}).
+the registry does not already have; a pull fetches the chunks of the disk the
+daemon lacks and assembles the disk locally, then verifies it byte-for-byte.
+A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [registry protocol]({% link registry-protocol.md %}).
 
 | Command | Description |
 |---|---|
@@ -555,17 +552,16 @@ digest. Local variants coexist and take precedence over the remote index.
 versions, hashes and provenance. See [ARM64 package workflow]({% link packages-arm64.md %})
 for local sysroots, compatibility rules and reproducible Spark acceptance.
 
-Every build is also recorded as a **recipe**: the mkfs manifest with each file
-replaced by its SHA-256, the pinned kernel toolset version, and the expected disk
-digest. The files themselves are kept once each in the daemon's blob store
-(`~/.jerboa/blobs`). A recipe rebuilds the same disk byte-for-byte on any host, which
-is how registry pushes and pulls will transfer images. `jerboa images inspect`
+Every build is also recorded as a **recipe**: the image's disk cut into chunks
+of 1 MiB, each named by its SHA-256, and the expected disk digest. The chunks
+are kept once each in the daemon's blob store (`~/.jerboa/blobs`). A recipe
+rebuilds the same disk byte-for-byte on any host, which is how registry pushes
+and pulls transfer images. `jerboa images inspect`
 shows the recipe digest and `jerboa images recipe <ref>` prints the recipe.
 `jerboa images sbom <ref>` prints the image's software bill of materials, a
 CycloneDX 1.6 document the build stores with the disk (see
 [What a build produces]({% link build-concepts.md %}#software-bill-of-materials)).
 Pulled images have none yet.
-Images whose toolset has no version marker are built without one.
 
 `pkg load` uses the root command's endpoint and authentication configuration,
 including `--host` and `JERBOA_HOST`. Use `--source jerboa` for local packages.
@@ -683,13 +679,13 @@ Populate an existing volume with an initialized filesystem taken from one or
 more packages, so the data is present the first time the volume is mounted.
 Created volumes are empty; mounting an empty volume over a data directory
 shadows whatever the image baked there. Seeding writes the package files into
-the volume's filesystem (via `mkfs` on the daemon) so the data persists across
-VM lifecycles.
+the volume's filesystem (with `burrow mkfs` on the daemon) so the data persists
+across VM lifecycles.
 
 The canonical use is making a database persistent: a package such as
 `eyberg/postgresql` ships a pre-initialized data directory (`initdb` cannot run
-inside a unikernel — it fork/execs helper processes, which Nanos does not
-support), which is seeded onto a volume and then mounted.
+inside a unikernel — it fork/execs helper processes, which the kernel does
+not support), which is seeded onto a volume and then mounted.
 
 ```sh
 jerboa volume create pgdata --size 1G
@@ -717,18 +713,6 @@ Notes:
 Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
-
-### `jerboa volume convert <name>`
-
-Convert a volume of the C kernel's file system (TFS) to the Rust kernel's
-(Burrow), for images built with `--kernel jerboa`, which do not mount TFS.
-The daemon runs `burrow convert`, which copies files, directories, symbolic
-and hard links, holes, times, the label and the UUID, and then compares the
-copy with the source. The TFS disk is kept beside the volume as
-`disk-tfs.img` until the volume is removed; what is written after the
-conversion is not in it. A volume that holds Burrow already is left as it
-is. Rejected while any VM references the volume, and on a daemon without
-`--burrow`. A conversion cut short leaves the volume as it was.
 
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
@@ -776,17 +760,6 @@ Current behavior to know:
 
 ---
 
-## Kernel Commands
-
-### `jerboa kernel check`
-### `jerboa kernel update`
-
-`kernel update` accepts `-y, --yes` to skip the confirmation prompt.
-
-These manage the cached toolchain (`mkfs`, `boot.img`, `kernel.img`) independently of the CLI version. Both resolve the latest kernel from the signed release manifest at `releases.jerboa.dev` and verify each artifact against its recorded SHA-256; there is no GitHub fallback and no historical version selection.
-
----
-
 ## Maintenance Commands
 
 ### `jerboa doctor`
@@ -803,7 +776,7 @@ Checks that this machine, the daemon and everything the daemon stores are in ord
                        -> jerboa rmi web:latest, then build or pull it again
 ```
 
-What it looks at: the CLI's config and credentials files, hardware virtualization, whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations), and the kernel toolset.
+What it looks at: the CLI's config and credentials files, hardware virtualization, whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations). An image built for the C kernel by a release before 0.1.0 is reported as an error with the `jerboa rmi` that removes it: such images are no longer listed or run, but their disks stay until removed.
 
 | Flag | Meaning |
 |---|---|
@@ -849,9 +822,9 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 ### `jerboa version`
 
-Read-only readout of the installed CLI, the running daemon and the kernel it boots, alongside the latest published version of every component (CLI, kernel, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows the toolset is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+Read-only readout of the installed CLI and the running daemon, alongside the latest published version of every component (CLI, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows Jerboa is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
 
-The kernel line is the version the daemon reports, since its toolset is not always the client's: Jerboa Desktop for macOS bundles its own. When no daemon answers (it is never started for this, and is given 2 seconds), or the daemon predates reporting it, the version marker of a local toolset is shown instead (`~/.jerboa/tools`, or on macOS the `tools` directory beside the `jerboa` executable); `(unknown)` means neither is known. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
+A daemon from before the Rust kernel also names the C kernel it boots. When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
 Add `--channel beta` to query the beta channel instead of stable.
 
@@ -957,20 +930,18 @@ Spark, saying why.
 | `--auth-token` | Deprecated: a token on the command line is visible to other local users in `ps`. Use `--auth-token-file` or `JERBOA_AUTH_TOKEN` |
 | `--insecure` | Allow serving a TCP endpoint without an auth token (unsafe). A TCP endpoint with no token is rejected at startup otherwise; a Unix socket needs no token (it is restricted to the owning user with `0600` permissions) |
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
-| `--spark-kernel` | macOS: the C kernel, an ARM64 ELF (default `tools-dir/kernel.img`). Spark boots the C kernel on macOS only |
-| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots images built with `--kernel jerboa` (default: `jkernel` beside `jerboad`). It is the only kernel Spark boots on Linux and Windows. Without it those images are refused at `run` with that reason |
-| `--burrow` | The `burrow` tool that builds images for the Rust kernel (default: `burrow` on PATH). Without it `build --kernel jerboa` is refused with that reason |
+| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it |
+| `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` on PATH). Without it `build` and `volume seed` are refused with that reason |
 | `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--native-peering` | macOS networks: `auto` (default) links VMs of a network directly when the VMM supports it; `off` sends every frame through the daemon's switch |
-| `--tools-dir` | Toolchain cache/lookup directory (`mkfs`, `boot.img`, `kernel.img`); empty caches under `~/.jerboa/tools` |
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
-| `--memory-reclaim` | Images built with `--kernel jerboa`: give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
+| `--memory-reclaim` | Give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
 | `--log-format` | Log format: `text` (default) or `json` |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
@@ -989,7 +960,7 @@ Environment the daemon reads:
 | `JERBOA_PULL_MAX_BYTES` | Most bytes those files may add up to (default `64G`; a number of bytes, or with a `k`, `m` or `g` suffix) |
 | `JERBOA_PULL_MAX_DISK_SIZE` | Largest disk a pulled image may have, and largest VM disk it may ask for (default `64G`) |
 
-None of these reach the programs the daemon starts. Spark and `mkfs` get only
+None of these reach the programs the daemon starts. Spark and `burrow` get only
 `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`,
 `LANGUAGE`, `LC_*` and `TZ` from the daemon's environment (on Windows also
 the variables a Windows process needs to start). On Linux they are
@@ -1024,7 +995,6 @@ Root commands currently exposed by the built CLI:
 - `images`
 - `init`
 - `inspect`
-- `kernel`
 - `login`
 - `logout`
 - `logs`
@@ -1038,7 +1008,7 @@ Root commands currently exposed by the built CLI:
 - `rmi`
 - `run`
 - `sign`
-- `snapshot` (VMs of the C kernel, on macOS)
+- `snapshot`
 - `stats`
 - `status`
 - `stop`

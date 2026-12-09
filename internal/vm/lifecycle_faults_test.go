@@ -629,53 +629,61 @@ func TestFaults_LifecycleIsPersistedAtEachStep(t *testing.T) {
 }
 
 func TestFaults_RunningStateThatCannotBeSaved(t *testing.T) {
-	for _, f := range durabletest.Failures() {
-		t.Run(f.Name, func(t *testing.T) {
-			dir := t.TempDir()
-			store := restored(t, dir)
-			mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
-			v, err := mgr.Create(context.Background(), faultCfg(t))
-			require.NoError(t, err)
-			stopRecorded := func() bool {
-				data, err := os.ReadFile(filepath.Join(dir, v.ID, "state.json"))
-				var st vmState
-				return err == nil && json.Unmarshal(data, &st) == nil && st.State == StateStopped
-			}
-			// The monitor records the stop after the process is reaped, on
-			// its own goroutine. Wait for that write, or it lands in the
-			// directory while the test removes it.
-			t.Cleanup(func() {
-				_ = mgr.Kill(context.Background(), v.ID)
-				deadline := time.Now().Add(10 * time.Second)
-				for !stopRecorded() && time.Now().Before(deadline) {
-					time.Sleep(5 * time.Millisecond)
+	// Start records the VM twice once its VMM is launched: starting, with
+	// the VMM's pid, then running. Either write may fail.
+	writes := []struct {
+		name string
+		want string
+	}{{"starting", "record starting state"}, {"running", "record running state"}}
+	for nth, w := range writes {
+		for _, f := range durabletest.Failures() {
+			t.Run(w.name+"/"+f.Name, func(t *testing.T) {
+				dir := t.TempDir()
+				store := restored(t, dir)
+				mgr := newFakeSparkManager(t, fakeVMM("block"), WithFCStore(store))
+				v, err := mgr.Create(context.Background(), faultCfg(t))
+				require.NoError(t, err)
+				stopRecorded := func() bool {
+					data, err := os.ReadFile(filepath.Join(dir, v.ID, "state.json"))
+					var st vmState
+					return err == nil && json.Unmarshal(data, &st) == nil && st.State == StateStopped
 				}
+				// The monitor records the stop after the process is reaped, on
+				// its own goroutine. Wait for that write, or it lands in the
+				// directory while the test removes it.
+				t.Cleanup(func() {
+					_ = mgr.Kill(context.Background(), v.ID)
+					deadline := time.Now().Add(10 * time.Second)
+					for !stopRecorded() && time.Now().Before(deadline) {
+						time.Sleep(5 * time.Millisecond)
+					}
+				})
+
+				durabletest.Inject(t, f, nth, nil)
+				err = mgr.Start(context.Background(), v.ID)
+				durable.SetFault(nil)
+
+				// Either the start fails and the process is gone, or the registry
+				// knows about the running VM. A fault after the rename leaves the
+				// state written, so both outcomes are legitimate; what must never
+				// happen is a running process the registry does not know.
+				if err != nil {
+					require.ErrorContains(t, err, w.want)
+					waitDone(t, v)
+					requireReaped(t, vmPID(v))
+					assert.Equal(t, StateStopped, v.GetState())
+
+					// The monitor records the stop once the process is reaped;
+					// the registry must end up saying so, not "running".
+					require.Eventually(t, stopRecorded, 10*time.Second, 5*time.Millisecond, "the registry never recorded the stop")
+					return
+				}
+				var st vmState
+				readJSONFile(t, filepath.Join(dir, v.ID, "state.json"), &st)
+				assert.Equal(t, StateRunning, st.State)
+				assert.Equal(t, vmPID(v), st.PID)
 			})
-
-			durabletest.Inject(t, f, 0, nil)
-			err = mgr.Start(context.Background(), v.ID)
-			durable.SetFault(nil)
-
-			// Either the start fails and the process is gone, or the registry
-			// knows about the running VM. A fault after the rename leaves the
-			// state written, so both outcomes are legitimate; what must never
-			// happen is a running process the registry does not know.
-			if err != nil {
-				require.ErrorContains(t, err, "record running state")
-				waitDone(t, v)
-				requireReaped(t, vmPID(v))
-				assert.Equal(t, StateStopped, v.GetState())
-
-				// The monitor records the stop once the process is reaped;
-				// the registry must end up saying so, not "running".
-				require.Eventually(t, stopRecorded, 10*time.Second, 5*time.Millisecond, "the registry never recorded the stop")
-				return
-			}
-			var st vmState
-			readJSONFile(t, filepath.Join(dir, v.ID, "state.json"), &st)
-			assert.Equal(t, StateRunning, st.State)
-			assert.Equal(t, vmPID(v), st.PID)
-		})
+		}
 	}
 }
 

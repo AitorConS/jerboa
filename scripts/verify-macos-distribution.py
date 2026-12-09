@@ -17,7 +17,7 @@ import tarfile
 import tempfile
 
 
-MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "bin/tools/mkfs", "bin/tools/dump", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib")
+MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib")
 ALLOWED_PREFIXES = ("/usr/lib/", "/System/Library/", "@loader_path/")
 
 
@@ -226,7 +226,7 @@ def main() -> None:
         expected_entitlements = {"com.apple.security.hypervisor": True}
         if entitlements(root / "bin/spark") != expected_entitlements:
             raise SystemExit("Spark must carry exactly the Hypervisor entitlement")
-        for relative in ("bin/jerboa", "bin/jerboad", "bin/tools/mkfs", "bin/tools/dump"):
+        for relative in ("bin/jerboa", "bin/jerboad"):
             if entitlements(root / relative):
                 raise SystemExit(f"unexpected entitlements: {relative}")
 

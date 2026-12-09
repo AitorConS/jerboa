@@ -63,8 +63,7 @@ class ProtocolTests(unittest.TestCase):
     def manifest(self):
         v='v1.0.0';asset={'url':c.BASE+'/cli/v1.0.0/a','sha256':'a'*64,'size':1}
         m={'components':{k:{'version':v,'platforms':{p:dict(asset) for p in platforms}} for k,platforms in c.REQUIRED.items()}}
-        m['components']['distro']={'version':v,'kernel':'v0.2.0',**asset}
-        m['components']['kernel']={'version':'v0.2.0','files':{'kernel':asset}}
+        m['components']['distro']={'version':v,**asset}
         return m
 
     def test_installer_is_pinned_to_its_release_manifest(self):
@@ -198,8 +197,8 @@ class ProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
             try:
-                Path('VERSION.md').write_text('1.0.0\n');Path('kernel').mkdir();Path('kernel/VERSION').write_text('0.2.1\n')
-                values={'VERSION':'v1.0.0','KERNEL_SOURCE':'build','KERNEL_VERSION':'v0.2.1','GITHUB_SHA':'a'*40,'DESKTOP_SHA':'b'*40,
+                Path('VERSION.md').write_text('1.0.0\n')
+                values={'VERSION':'v1.0.0','GITHUB_SHA':'a'*40,'DESKTOP_SHA':'b'*40,
                         'RUNTIME_SHA':'c'*40,'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'AitorConS/jerboa','GITHUB_OUTPUT':'out',**env}
                 with patch.dict(os.environ,values),patch.object(c,'FLOOR_SOURCE',root/c.FLOOR_SOURCE),patch.object(c,'api',side_effect=api) as called,patch.object(c,'release_notes',side_effect=notes) as noted,\
                         patch.object(c,'download',side_effect=download),patch.object(c,'verify_signature') as verify:
@@ -210,15 +209,18 @@ class ProtocolTests(unittest.TestCase):
             finally:os.chdir(old)
 
     def stable(self,generated='2026-11-13T19:07:13Z',channel='stable'):
+        # The live manifest is of a release before the Rust kernel: it still
+        # names the C kernel's toolset, which lock no longer reads.
         file={'url':'u','sha256':'a'*64,'size':3}
         return {'channel':channel,'generated':generated,'components':{'cli':{'version':'v0.9.0'},
-                'kernel':{'version':'v0.2.0','files':{name:dict(file) for name in c.KERNEL_FILES}}}}
+                'kernel':{'version':'v0.2.0','files':{'kernel.img':dict(file)}}}}
 
-    def test_lock_records_the_floor_and_the_published_kernel(self):
+    def test_lock_records_the_floor(self):
         lock,out=self.lock(self.stable())
         self.assertEqual(lock['min_stable_generated'],'2026-11-13T19:07:13Z')
         self.assertIn('min_stable_generated=2026-11-13T19:07:13Z\n',out)
-        self.assertEqual(lock['stable_kernel'],{'version':'v0.2.0','files':{f:{'sha256':'a'*64,'size':3} for f in c.KERNEL_FILES.values()}})
+        self.assertFalse([k for k in lock if 'kernel' in k])
+        self.assertNotIn('kernel',out)
         # Only the signed stable manifest sets the floor, and it must be dated.
         with self.assertRaisesRegex(ValueError,'stable channel'):self.lock(self.stable(channel='candidate'))
         with self.assertRaisesRegex(ValueError,'Expected a UTC time'):self.lock(self.stable(generated=None))

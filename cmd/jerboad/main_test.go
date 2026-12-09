@@ -26,7 +26,7 @@ func TestServe_StartsAndShutsDown(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		err := serve(ctx, socketPath, "", "", t.TempDir(), "file", "", "", "text", "", sparkBin, "", jerboaKernel, "", t.TempDir())
+		err := serve(ctx, socketPath, "", "", t.TempDir(), "file", "", "", "text", "", sparkBin, jerboaKernel, t.TempDir())
 		if err != nil && !strings.Contains(err.Error(), "context canceled") {
 			t.Logf("serve returned: %v", err)
 		}
@@ -100,7 +100,7 @@ func TestServe_VersionQuery(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		_ = serve(ctx, socketPath, "", "", t.TempDir(), "file", "", "", "text", "", sparkBin, "", jerboaKernel, "", t.TempDir())
+		_ = serve(ctx, socketPath, "", "", t.TempDir(), "file", "", "", "text", "", sparkBin, jerboaKernel, t.TempDir())
 	}()
 
 	require.Eventually(t, func() bool {

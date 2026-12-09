@@ -3,14 +3,6 @@ name: Nightly
   schedule:
   - cron: 0 2 * * *
   workflow_dispatch:
-    inputs:
-      suite:
-        description: Run all nightly checks or isolate kernel host tests
-        type: choice
-        default: all
-        options:
-        - all
-        - kernel
 permissions:
   contents: read
 concurrency:
@@ -31,23 +23,6 @@ jobs:
         cache: true
     - name: Run unit tests
       run: go test ./cmd/... ./internal/... -race -shuffle=on -count=1
-    if: inputs.suite != 'kernel'
-  kernel-tests:
-    name: Kernel host tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Install host test toolchain
-      run: |-
-        sudo apt-get update -q
-        sudo apt-get install -y gcc-multilib nasm ent
-    - name: Build test code generator
-      run: make -C kernel contgen
-    - name: Run kernel host suite
-      run: make test-kernel
   e2e-tests:
     name: E2E Tests (all scenarios)
     needs:
@@ -75,7 +50,7 @@ jobs:
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
     # This runner has no gh, so only the SHA-256 that spark.lock and
-    # kernel/rust-kernel.lock pin is checked here. That is enough: the lock
+    # rust-kernel.lock pin is checked here. That is enough: the lock
     # files come from the reviewed checkout, and the GitHub-hosted rust-kernel
     # job verifies the attestation of the same pinned bytes on every change.
     - name: The pinned Spark, Rust kernel and burrow, digests checked
@@ -100,7 +75,7 @@ jobs:
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after
-    if: always() && inputs.suite != 'kernel'
+    if: always()
   benchmarks:
     name: Benchmark Suite
     runs-on:
@@ -127,7 +102,6 @@ jobs:
       with:
         name: benchmark-results-${{ github.run_id }}
         path: benchmark-results.txt
-    if: inputs.suite != 'kernel'
   image-benchmarks:
     name: Image Build & Boot Benchmarks
     runs-on:
@@ -152,7 +126,7 @@ jobs:
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
     # This runner has no gh, so only the SHA-256 that spark.lock and
-    # kernel/rust-kernel.lock pin is checked here. That is enough: the lock
+    # rust-kernel.lock pin is checked here. That is enough: the lock
     # files come from the reviewed checkout, and the GitHub-hosted rust-kernel
     # job verifies the attestation of the same pinned bytes on every change.
     - name: The pinned Spark, Rust kernel and burrow, digests checked
@@ -209,7 +183,6 @@ jobs:
     - name: Remove what the tests left on the runner
       if: always()
       run: python3 scripts/release/kvm-runner-cleanup.py --after
-    if: inputs.suite != 'kernel'
   fuzz-extended:
     name: Fuzz (extended)
     runs-on: ubuntu-latest
@@ -260,7 +233,6 @@ jobs:
         name: fuzz-crashers-${{ github.run_id }}
         path: '**/testdata/fuzz/**'
         if-no-files-found: ignore
-    if: inputs.suite != 'kernel'
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
@@ -286,15 +258,13 @@ jobs:
         exit-code: 1
         skip-dirs: examples
         version: v0.75.0
-    if: inputs.suite != 'kernel'
   rust-kernel:
-    # The pinned Rust kernel (kernel/rust-kernel.lock) on the pinned Spark
+    # The pinned Rust kernel (rust-kernel.lock) on the pinned Spark
     # (spark.lock) under the daemon of main, ten runs. x86_64 only: Spark
     # needs KVM, and GitHub's ARM64 runner has none.
     name: Rust kernel (x86_64, Spark, KVM)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    if: inputs.suite != 'kernel'
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -337,7 +307,6 @@ jobs:
     if: always()
     needs:
     - unit-tests
-    - kernel-tests
     - e2e-tests
     - benchmarks
     - image-benchmarks

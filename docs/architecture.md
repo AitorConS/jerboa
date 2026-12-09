@@ -66,8 +66,8 @@ daemon refuses to start on a host where Spark cannot run, saying why. On Linux
 it needs only read and write access to `/dev/kvm`: no root and no network
 capabilities.
 
-Spark boots the Rust kernel on every platform and the C kernel on macOS only,
-so Linux and Windows refuse C-kernel images.
+Spark boots the Rust kernel, the only kernel Jerboa runs; an image of the C
+kernel is refused with a hint to rebuild it.
 
 Capabilities:
 
@@ -88,12 +88,8 @@ The build path:
 
 1. client prepares build context
 2. client streams it to daemon
-3. daemon resolves `mkfs`
-4. daemon writes the image into its own store
-
-Each newly built image includes a 4 MiB embedded boot filesystem partition for
-the kernel, reducing new image size versus the older 12 MiB layout. Existing
-images keep the layout they were built with.
+3. daemon writes the image's file system with `burrow mkfs`
+4. daemon stores the image and its recipe
 
 ### Networking
 
@@ -175,8 +171,6 @@ The daemon runs natively, on the model of macOS rather than Linux:
   `FirecrackerManager` code path as on Linux and macOS: an API supervisor per
   VM, published ports and outbound traffic through Spark's user-mode network,
   volumes as disk files;
-- only the Rust kernel boots there (`cKernelBoots` is false), so C kernel
-  images are refused with a rebuild hint and builds default to it;
 - Jerboa networks use the same user switch as macOS; Spark reaches its
   AF_UNIX socket through `spark netrelay`, since its confined VMM opens no
   sockets on Windows;
@@ -244,7 +238,7 @@ Windows, `%USERPROFILE%\.jerboa`):
 - network store and address leases
 - volume store (`volumes/`, beside the image store)
 - compose project store (`compose-projects/`, one file per project)
-- snapshot store (VMs of the C kernel, on macOS)
+- snapshot store
 
 VM persistence backends:
 
@@ -254,13 +248,12 @@ VM persistence backends:
 Volumes are raw disk images that the daemon creates (sparse) in its own
 store on `Volume.Create` and labels. They are referenced by name: `VM.Run`
 resolves a volume name to its disk in the store, and never accepts a disk path
-from the client. Their file system is the one of the kernel that mounts them: Burrow for the
-Rust kernel (every volume on Linux and Windows), TFS for the C kernel on
-macOS; `jerboa volume convert` turns a TFS volume into a Burrow one. They are
+from the client. Their file system is Burrow, the Rust kernel's; a volume
+of the C kernel's file system (TFS) is refused when a VM mounts it. They are
 formatted lazily on first attach, or pre-populated up
 front with `jerboa volume seed`: the client streams a package subtree to the
-daemon, which builds a children-only Nanos manifest and runs `mkfs` to write
-the files into the volume's filesystem. This lets a volume carry initialized
+daemon, which runs `burrow mkfs` to write the files into the volume's
+filesystem. This lets a volume carry initialized
 data (e.g. a database cluster that cannot be initialized inside the
 single-process unikernel) before it is ever mounted.
 
@@ -271,6 +264,5 @@ The repo currently contains:
 - unit tests across `cmd/` and `internal/`
 - integration tests in `tests/integration/`
 - e2e tests in `tests/e2e/`
-- kernel tests under `kernel/test/`
 
 CI also builds release binaries, a WSL distro rootfs artifact, and a nightly `jerboa-bench` run comparing an unprivileged Spark daemon running the Rust kernel with Docker on the same host (see [Benchmarks]({% link benchmarks.md %})).

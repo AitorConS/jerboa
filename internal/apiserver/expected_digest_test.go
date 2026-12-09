@@ -23,7 +23,7 @@ func TestHandleRun_ExpectedDigest(t *testing.T) {
 	disk := filepath.Join(t.TempDir(), "disk.img")
 	require.NoError(t, os.WriteFile(disk, []byte("verified disk"), 0o600))
 	m, err := e.imgs.PutMove("app", "v1", image.Manifest{
-		SchemaVersion: image.SchemaVersion, Created: time.Now().UTC(),
+		SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa, Created: time.Now().UTC(),
 		// The host's own architecture: a macOS daemon refuses to run an
 		// x86 image (what an empty architecture means) without emulation.
 		Architecture: runtime.GOARCH,

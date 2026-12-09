@@ -216,7 +216,7 @@ func publish(t *testing.T) published {
 	e := newEnv(t)
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
-	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	r, err := recipe.Load(local, v1)
 	require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestFaults_PullFailsAtEveryStage(t *testing.T) {
 				out := filepath.Join(t.TempDir(), "disk.img")
 				before := p.e.reg.Pulls("alice", "web")
 
-				_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out})
+				_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Out: out})
 				require.Error(t, err)
 				requireNothingPulled(t, store, out)
 				assert.Equal(t, before, p.e.reg.Pulls("alice", "web"), "a failed pull was counted")
@@ -276,7 +276,7 @@ func TestFaults_PullFailsAtEveryStage(t *testing.T) {
 				// network does, and yields the published disk.
 				f.heal()
 				client.ForgetDiscoveries()
-				res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out})
+				res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Out: out})
 				require.NoError(t, err)
 				assert.Equal(t, p.recipe, res.Recipe)
 				sum, err := fileDigest(out)
@@ -311,7 +311,7 @@ func TestFaults_PullRidesOutTransientFailures(t *testing.T) {
 				f := newFlaky(t, p.e.reg)
 				f.on(stages[stage], 2, act)
 				out := filepath.Join(t.TempDir(), "disk.img")
-				res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: newStore(t), Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+				res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: newStore(t), Out: out, NoCount: true})
 				require.NoError(t, err)
 				assert.Equal(t, res.Blobs, res.BlobsFetched)
 				assert.FileExists(t, out)
@@ -334,7 +334,7 @@ func TestFaults_PullDoesNotRetryARefusal(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(code)
 		})
-		_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: newStore(t), Mkfs: p.e.mkfsFor, Out: filepath.Join(t.TempDir(), "d")})
+		_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: newStore(t), Out: filepath.Join(t.TempDir(), "d")})
 		require.Error(t, err)
 		assert.Equal(t, 1, asked, "HTTP %d", code)
 	}
@@ -364,7 +364,7 @@ func TestFaults_PullCanceledWhileAStageStalls(t *testing.T) {
 			done := make(chan error, 1)
 			ref := f.ref(t, "v1")
 			go func() {
-				_, err := Pull(ctx, PullOptions{Client: f.client(), Ref: ref, Store: store, Mkfs: p.e.mkfsFor, Out: out})
+				_, err := Pull(ctx, PullOptions{Client: f.client(), Ref: ref, Store: store, Out: out})
 				done <- err
 			}()
 			select {
@@ -460,7 +460,7 @@ func TestFaults_PullRefusesWellFormedLies(t *testing.T) {
 			f.on(stages[c.stage], -1, c.act)
 			store := newStore(t)
 			out := filepath.Join(t.TempDir(), "disk.img")
-			_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+			_, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 			require.ErrorContains(t, err, c.contains)
 			requireNothingPulled(t, store, out)
 		})
@@ -472,57 +472,6 @@ func mustObject(t *testing.T, p published, key string) []byte {
 	data, ok := p.e.reg.Object(key)
 	require.True(t, ok, key)
 	return data
-}
-
-// The toolset a recipe names cannot be fetched, or its mkfs fails or writes
-// another disk: the pull fails and no disk is left at the destination, even
-// though every blob arrived.
-func TestFaults_PullWhoseAssemblyFails(t *testing.T) {
-	p := publish(t)
-	script := func(t *testing.T, body string) MkfsFor {
-		path := filepath.Join(t.TempDir(), "mkfs")
-		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nfor last; do :; done\n"+body), 0o755))
-		return func(context.Context, string) (string, error) { return path, nil }
-	}
-	cases := map[string]MkfsFor{
-		"no mkfs for the toolset":  func(context.Context, string) (string, error) { return "", fmt.Errorf("toolset is revoked") },
-		"mkfs is not there":        func(context.Context, string) (string, error) { return filepath.Join(t.TempDir(), "absent"), nil },
-		"mkfs fails half-way":      script(t, `printf 'half a disk' > "$last"; echo 'mkfs: no space left on device' >&2; exit 1`+"\n"),
-		"mkfs writes another disk": script(t, `cat > /dev/null; printf 'not the published disk' > "$last"`+"\n"),
-		"mkfs writes nothing":      script(t, "cat > /dev/null; exit 0\n"),
-	}
-	for name, mkfs := range cases {
-		t.Run(name, func(t *testing.T) {
-			store := newStore(t)
-			out := filepath.Join(t.TempDir(), "disk.img")
-			before := p.e.reg.Pulls("alice", "web")
-			_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: mkfs, Out: out})
-			require.Error(t, err)
-			requireNothingPulled(t, store, out)
-			assert.Equal(t, before, p.e.reg.Pulls("alice", "web"), "a pull that assembled nothing was counted")
-
-			// The blobs are kept, so a pull with a working mkfs fetches none.
-			res, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
-			require.NoError(t, err)
-			assert.Zero(t, res.BlobsFetched)
-		})
-	}
-}
-
-// A pull replaces the disk at its destination. When it fails before it has
-// the new one, a stale disk from an earlier pull must not be left looking
-// like the result of this one.
-func TestFaults_FailedAssemblyDoesNotLeaveTheOldDisk(t *testing.T) {
-	p := publish(t)
-	store := newStore(t)
-	out := filepath.Join(t.TempDir(), "disk.img")
-	require.NoError(t, os.WriteFile(out, []byte("disk of an earlier image"), 0o644))
-	failing := filepath.Join(t.TempDir(), "mkfs")
-	require.NoError(t, os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o755))
-	_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, NoCount: true, Out: out,
-		Mkfs: func(context.Context, string) (string, error) { return failing, nil }})
-	require.Error(t, err)
-	assert.NoFileExists(t, out)
 }
 
 // damageBlob flips one bit of a blob in the store, as a failing disk does.
@@ -546,7 +495,7 @@ func TestFaults_PullRepairsADamagedLocalBlob(t *testing.T) {
 			store := newStore(t)
 			out := filepath.Join(t.TempDir(), "disk.img")
 			pull := func() (PullResult, error) {
-				return Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+				return Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 			}
 			_, err := pull()
 			require.NoError(t, err)
@@ -579,7 +528,7 @@ func TestFaults_PullCannotRepairWithoutTheRegistry(t *testing.T) {
 	p := publish(t)
 	store := newStore(t)
 	out := filepath.Join(t.TempDir(), "disk.img")
-	_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+	_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(out))
 	victim := p.parsed.Blobs[0].Digest
@@ -588,39 +537,17 @@ func TestFaults_PullCannotRepairWithoutTheRegistry(t *testing.T) {
 	f := newFlaky(t, p.e.reg)
 	f.on(stages["pack"], -1, errorPage)
 	client.ForgetDiscoveries()
-	_, err = Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+	_, err = Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 	require.Error(t, err)
 	assert.NoFileExists(t, out)
 	assert.False(t, store.Has(victim), "the damaged blob was kept, so the next pull would trust it again")
 
 	f.heal()
 	client.ForgetDiscoveries()
-	res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+	res, err := Pull(context.Background(), PullOptions{Client: f.client(), Ref: f.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.BlobsFetched)
 	require.NoError(t, store.Verify(victim))
-}
-
-// An assembly that fails with every blob intact is not a damaged store:
-// nothing is fetched again and the failure is reported as it is.
-func TestFaults_PullDoesNotRefetchIntactBlobs(t *testing.T) {
-	p := publish(t)
-	store := newStore(t)
-	out := filepath.Join(t.TempDir(), "disk.img")
-	_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(out))
-
-	failing := filepath.Join(t.TempDir(), "mkfs")
-	require.NoError(t, os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o755))
-	res, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, NoCount: true, Out: out,
-		Mkfs: func(context.Context, string) (string, error) { return failing, nil }})
-	require.ErrorContains(t, err, "mkfs")
-	assert.Zero(t, res.BlobsFetched)
-	assert.Zero(t, res.Repaired)
-	for _, b := range p.parsed.Blobs {
-		require.NoError(t, store.Verify(b.Digest))
-	}
 }
 
 // The recipe is stored before the blobs arrive. One damaged on disk is
@@ -630,7 +557,7 @@ func TestFaults_PullReplacesADamagedLocalRecipe(t *testing.T) {
 	store := newStore(t)
 	out := filepath.Join(t.TempDir(), "disk.img")
 	pull := func() error {
-		_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Mkfs: p.e.mkfsFor, Out: out, NoCount: true})
+		_, err := Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: p.e.ref(t, "v1"), Store: store, Out: out, NoCount: true})
 		return err
 	}
 	require.NoError(t, pull())
@@ -661,7 +588,7 @@ func TestFaults_ConcurrentPullsIntoOneStore(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: ref, Store: store, Mkfs: p.e.mkfsFor, Out: outs[i], NoCount: true})
+			_, errs[i] = Pull(context.Background(), PullOptions{Client: p.e.cl, Ref: ref, Store: store, Out: outs[i], NoCount: true})
 		}()
 	}
 	wg.Wait()
@@ -687,7 +614,7 @@ func requireServable(t *testing.T, e *env, tag string, wantRecipe string, pushEr
 	}
 	assert.Contains(t, string(raw), wantRecipe)
 	out := filepath.Join(t.TempDir(), "disk.img")
-	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, tag), Store: newStore(t), Mkfs: e.mkfsFor, Out: out, NoCount: true})
+	_, err := Pull(context.Background(), PullOptions{Client: e.cl, Ref: e.ref(t, tag), Store: newStore(t), Out: out, NoCount: true})
 	require.NoError(t, err, "the registry holds a tag for an image it cannot serve")
 }
 
@@ -721,13 +648,13 @@ func TestFaults_PushFailsAtEveryStage(t *testing.T) {
 				// Each case pushes to its own registry, under its own tag.
 				reg := registrytest.New()
 				t.Cleanup(reg.Close)
-				ce := &env{dir: e.dir, mkfs: e.mkfs, reg: reg, cl: client.New(reg.Host())}
+				ce := &env{dir: e.dir, reg: reg, cl: client.New(reg.Host())}
 				f := newFlaky(t, reg)
 				f.on(stages[stage], -1, act)
 				n++
 				tag := fmt.Sprintf("v%d", n)
 
-				res, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, tag), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+				res, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, tag), Store: local, Recipe: v1})
 				require.Error(t, err)
 				_, tagged := reg.Object("tags/alice/web/" + tag)
 				assert.False(t, tagged, "a failed push moved the tag")
@@ -736,7 +663,7 @@ func TestFaults_PushFailsAtEveryStage(t *testing.T) {
 				// Pushing again uploads only what the first attempt did not
 				// get through, and then the image is there.
 				f.heal()
-				again, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, tag), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+				again, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, tag), Store: local, Recipe: v1})
 				require.NoError(t, err)
 				assert.Equal(t, again.Blobs, res.BlobsUploaded+again.BlobsUploaded, "blobs uploaded before the failure were uploaded again, or some never were")
 				requireServable(t, ce, tag, v1, nil)
@@ -757,7 +684,7 @@ func TestFaults_PushWhoseLastAnswerIsLost(t *testing.T) {
 		answer(r, back)
 		drop(w, r, back)
 	})
-	_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "v1"), Store: local, Recipe: v1})
 	require.Error(t, err)
 	requireServable(t, e, "v1", v1, nil)
 }
@@ -769,12 +696,12 @@ func TestFaults_FailedPushKeepsTheTagWhereItWas(t *testing.T) {
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
 	v2 := e.build(t, local, "version 2")
-	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "latest"), Store: local, Recipe: v1})
 	require.NoError(t, err)
 	for _, stage := range pushStages {
 		f := newFlaky(t, e.reg)
 		f.on(stages[stage], -1, status(http.StatusServiceUnavailable))
-		_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "latest"), Store: local, Recipe: v2, Mkfs: e.mkfsFor})
+		_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "latest"), Store: local, Recipe: v2})
 		require.Error(t, err, stage)
 		requireServable(t, e, "latest", v1, nil)
 	}
@@ -803,7 +730,7 @@ func TestFaults_PushCanceledWhileAnUploadStalls(t *testing.T) {
 			done := make(chan error, 1)
 			ref := f.ref(t, "v1")
 			go func() {
-				_, err := Push(ctx, PushOptions{Client: f.client(), Token: "t", Ref: ref, Store: local, Recipe: v1, Mkfs: e.mkfsFor})
+				_, err := Push(ctx, PushOptions{Client: f.client(), Token: "t", Ref: ref, Store: local, Recipe: v1})
 				done <- err
 			}()
 			select {
@@ -863,7 +790,7 @@ func TestFaults_PushFromADamagedStore(t *testing.T) {
 			s := clone(t)
 			breakIt(t, s)
 			before := len(e.reg.Packs())
-			_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "broken"), Store: s, Recipe: v1, Mkfs: e.mkfsFor})
+			_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "broken"), Store: s, Recipe: v1})
 			require.Error(t, err)
 			assert.Len(t, e.reg.Packs(), before, "a pack was uploaded from a damaged store")
 			_, tagged := e.reg.Object("tags/alice/web/broken")
@@ -871,15 +798,8 @@ func TestFaults_PushFromADamagedStore(t *testing.T) {
 		})
 	}
 
-	t.Run("mkfs for the toolset cannot be had", func(t *testing.T) {
-		_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "broken"), Store: pristine, Recipe: v1,
-			Mkfs: func(context.Context, string) (string, error) { return "", fmt.Errorf("toolset is revoked") }})
-		require.ErrorContains(t, err, "toolset is revoked")
-		assert.Empty(t, e.reg.Packs())
-	})
 	t.Run("the work directory cannot be written", func(t *testing.T) {
-		_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "broken"), Store: pristine, Recipe: v1,
-			Mkfs: e.mkfsFor, WorkDir: filepath.Join(t.TempDir(), "absent", "dir")})
+		_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "broken"), Store: pristine, Recipe: v1, WorkDir: filepath.Join(t.TempDir(), "absent", "dir")})
 		require.Error(t, err)
 		assert.Empty(t, e.reg.Packs())
 	})
@@ -888,7 +808,7 @@ func TestFaults_PushFromADamagedStore(t *testing.T) {
 		f.on(stages["missing query"], -1, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
 			_, _ = w.Write([]byte(`{"missing":["sha256:../../../etc/passwd"]}`))
 		})
-		_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "broken"), Store: pristine, Recipe: v1, Mkfs: e.mkfsFor})
+		_, err := Push(context.Background(), PushOptions{Client: f.client(), Token: "t", Ref: f.ref(t, "broken"), Store: pristine, Recipe: v1})
 		require.ErrorContains(t, err, "does not use")
 		assert.Empty(t, e.reg.Packs())
 	})
@@ -901,12 +821,17 @@ func TestFaults_PushLeavesNoScratchDisk(t *testing.T) {
 	local := newStore(t)
 	v1 := e.build(t, local, "version 1")
 	work := t.TempDir()
-	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, Mkfs: e.mkfsFor, WorkDir: work})
+	_, err := Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v1"), Store: local, Recipe: v1, WorkDir: work})
 	require.NoError(t, err)
-	failing := filepath.Join(t.TempDir(), "mkfs")
-	require.NoError(t, os.WriteFile(failing, []byte("#!/bin/sh\nfor last; do :; done\nprintf partial > \"$last\"\nexit 1\n"), 0o755))
-	_, err = Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v1, WorkDir: work,
-		Mkfs: func(context.Context, string) (string, error) { return failing, nil }})
+	// A chunk that changed in the store fails the dry run part way through
+	// the disk.
+	r, err := recipe.Load(local, v1)
+	require.NoError(t, err)
+	path, err := local.Path(r.Blobs[len(r.Blobs)-1].Digest)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(path, 0o644))
+	require.NoError(t, os.WriteFile(path, []byte("not the chunk"), 0o644))
+	_, err = Push(context.Background(), PushOptions{Client: e.cl, Token: "t", Ref: e.ref(t, "v2"), Store: local, Recipe: v1, WorkDir: work})
 	require.ErrorContains(t, err, "does not rebuild")
 	entries, err := os.ReadDir(work)
 	require.NoError(t, err)

@@ -106,7 +106,6 @@ func burrowConfig(t *testing.T, f *fakeBurrow) BuildConfig {
 	return BuildConfig{
 		Name:       "app",
 		BinaryPath: writeELF(t, dir),
-		Kernel:     KernelJerboa,
 		BurrowRun:  f.run(t),
 		PkgFiles: []pkg.File{
 			{HostPath: lib, GuestPath: "lib/aarch64-linux-gnu/libfoo.so"},
@@ -218,15 +217,6 @@ func TestBuild_ForTheRustKernelRefused(t *testing.T) {
 	_, err := NewBuilder(makeStore(t)).Build(context.Background(), cfg)
 	require.ErrorContains(t, err, "needs the burrow tool")
 
-	cfg = burrowConfig(t, f)
-	cfg.Layout = LayoutCompact
-	_, err = NewBuilder(makeStore(t)).Build(context.Background(), cfg)
-	require.ErrorContains(t, err, "has no layout")
-
-	cfg = burrowConfig(t, f)
-	cfg.Kernel = "linux"
-	_, err = NewBuilder(makeStore(t)).Build(context.Background(), cfg)
-	require.ErrorContains(t, err, `unknown kernel "linux"`)
 }
 
 // With the real tool, when it is on the PATH: the manifest it writes says
@@ -274,13 +264,11 @@ func (r *recordedBuild) Record(_ context.Context, b BuildRecord) (string, error)
 	return "sha256:" + strings.Repeat("e", 64), nil
 }
 
-// A build for the Rust kernel is recorded, without a kernel toolset, with the
-// stored disk for the recorder to read, so the image can be pushed.
+// A build for the Rust kernel is recorded with the stored disk for the recorder to read, so the image can be pushed.
 func TestBuild_RecordsAnImageOfTheRustKernel(t *testing.T) {
 	store := makeStore(t)
 	rec := &recordedBuild{}
 	cfg := burrowConfig(t, &fakeBurrow{})
-	require.Nil(t, cfg.Toolset)
 	m, err := NewBuilder(store).WithRecorder(rec).Build(context.Background(), cfg)
 	require.NoError(t, err)
 	require.Equal(t, "sha256:"+strings.Repeat("e", 64), m.Recipe)

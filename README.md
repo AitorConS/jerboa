@@ -52,7 +52,6 @@ Docker imports, package provenance and Spark acceptance.
   - `jerboa run` pulls an image it does not have yet
 - **Manage**:
   - images and volumes
-  - in-place VM snapshots (C-kernel VMs on macOS)
   - userspace networks: a switch in the daemon and Spark's user-mode networking, with no bridges or TAP devices
   - internal DNS for service discovery
   - compose stacks
@@ -71,21 +70,21 @@ Docker imports, package provenance and Spark acceptance.
 - By default guests reach public addresses only, not the host or private networks; `jerboad --spark-security` replaces that policy.
 - On Linux, published ports reach a VM through a managed network. `jerboa run -p 8080:80 app` without `--network` puts the VM on the `default` network, which the daemon creates the first time it is needed; VMs that publish no ports get no network.
 - The daemon publishes TCP and UDP ports with a userspace forwarder on every platform.
-- Linux and Windows boot only the Rust kernel (`jerboa build --kernel jerboa`, the default there); the C kernel boots on macOS only. There is no x86 emulation: an image runs on a host of its own architecture.
+- Images run the Rust kernel, the only kernel Jerboa builds and boots. There is no x86 emulation: an image runs on a host of its own architecture.
 - macOS provides userspace networks, guest DNS and TCP/UDP forwarding.
 - macOS uses CPU priority and an RSS watchdog as resource controls; these do not provide Linux cgroup isolation guarantees.
 
 See [Architecture](docs/architecture.md) for the full component breakdown.
 
-## Why Nanos
+## Why a unikernel
 
-Jerboa images boot [**Nanos**](https://nanos.org), a small kernel purpose-built
-to run exactly one application. There is no shell to interpret scripts, no init
+Jerboa images boot the Jerboa kernel, a small kernel written in Rust and
+purpose-built to run exactly one application. There is no shell to interpret scripts, no init
 system, and no `fork`/`exec` — the kernel boots straight into your program and
 nothing else ever runs beside it. This is what makes a unikernel fundamentally
 different from a container: a container shares the host kernel and userland; a
-Nanos-based image packages your app plus a minimal kernel into one bootable
-disk and runs it as its own VM.
+Jerboa image packages your app into one disk that the kernel boots as its own
+VM.
 
 The practical implication is the **one-process model**: setup tooling that
 spawns child processes (an `initdb`, a Docker-style entrypoint script) cannot
@@ -95,8 +94,8 @@ data directory baked directly into the image. Read
 [Build Concepts](docs/build-concepts.md) for the full explanation, including
 volume seeding for stateful services.
 
-The `kernel/` directory in this repository is Jerboa's Nanos-derived kernel and
-toolchain tree — see [kernel/INTERFACE.md](kernel/INTERFACE.md).
+The kernel lives in its own repository; [`rust-kernel.lock`](rust-kernel.lock)
+pins the release of it, and of `burrow`, that this version of Jerboa runs.
 
 ## Quick Start
 
@@ -125,7 +124,7 @@ For networking, volumes, DNS, and compose stacks, see
 
 Spark requires macOS 26+. Releases publish a self-contained Jerboa
 Desktop DMG (the `desktop` component's `darwin-arm64` asset). Its app bundles
-the CLI, daemon, Spark, its libraries and kernel tools,
+the CLI, daemon, Spark and its libraries,
 starts the user daemon through launchd, offers to add `jerboa` to
 `/usr/local/bin` and updates itself from inside the app. It is not
 Developer ID signed or notarized yet, so allow its first launch in System
@@ -184,9 +183,7 @@ Artifacts are written to `dist/`. Useful targets:
 | `make build-cli` | Build only the CLI |
 | `make build-daemon` | Build only the daemon |
 | `make -j2 build` | Build both binaries in parallel |
-| `make kernel` | Build the Nanos-derived kernel tree (see `kernel/Makefile`) |
 | `make test` | Run the unit test suite with race detection and coverage |
-| `make test-kernel` | Run kernel unit tests |
 | `make e2e` | Run end-to-end tests (`tests/e2e/`) |
 | `make smoke` | Build the CLI and run the smoke test binary against it |
 | `make lint` | Run `golangci-lint` |
@@ -205,7 +202,7 @@ cmd/jerboa-agent/   local HTTP/SSE sidecar for the desktop app
 cmd/jerboa-sign/    image signing tool
 cmd/jerboa-verify/  release manifest verification
 cmd/jerboa-manifest/manifest tooling
-cmd/jerboa-smoke/, cmd/jerboa-bench/, cmd/jerboa-determinism/   test and measurement tools
+cmd/jerboa-smoke/, cmd/jerboa-bench/   test and measurement tools
 internal/vm/        VM lifecycle: Spark, stats, persistence
 internal/image/     image store and build pipeline
 internal/network/   userspace switch, IPAM, port forwarder
@@ -214,7 +211,6 @@ internal/registry/, internal/ociregistry/, internal/ociblob/   image registry cl
 internal/snapshot/, internal/volume/   snapshots and volumes
 internal/durable/   crash-safe state files
 internal/release/, internal/signing/   signed releases and updates
-kernel/             Nanos-derived kernel tree and tooling
 distro/             Windows WSL2 distro rootfs build
 scripts/            installers, package build scripts and release tooling (scripts/release/)
 examples/           sample projects (Go, Node, Python, Ruby, databases, ...)
@@ -247,14 +243,13 @@ and synchronizes website downloads. See [release operations](docs/release-proces
 ## Versioning
 
 - CLI/daemon version: [`VERSION.md`](VERSION.md) (source version; wire protocol 3)
-- Kernel version: [`kernel/VERSION`](kernel/VERSION)
+- Kernel version: [`rust-kernel.lock`](rust-kernel.lock)
 - What changed in each version: [`CHANGELOG.md`](CHANGELOG.md)
 
 Check installed versions against the latest release:
 
 ```bash
-jerboa version          # installed CLI/kernel vs latest of every component
-jerboa kernel check     # is a newer kernel available?
+jerboa version          # installed CLI vs latest of every component
 ```
 
 ## Contributing
@@ -277,5 +272,4 @@ systems project.
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE). See
-[NOTICE](NOTICE) for third-party attribution, including the `kernel/` subtree,
-which carries its own license.
+[NOTICE](NOTICE) for third-party attribution.

@@ -50,9 +50,9 @@ fi
 # A socket path in a temporary directory can be longer than a socket
 # allows: the daemon runs in its HOME and the path is relative.
 home=$work/home
-mkdir -p "$home" "$work/tools"
+mkdir -p "$home"
 export JERBOA_AUTH_TOKEN=rust-kernel-e2e
-daemon_args=(--host unix://d.sock --spark-bin "$spark" --tools-dir "$work/tools"
+daemon_args=(--host unix://d.sock --spark-bin "$spark"
              --jerboa-kernel "$kernel" --burrow "$burrow")
 (cd "$home" && HOME=$home exec "$bin/jerboad" "${daemon_args[@]}" >"$work/daemon.log" 2>&1) &
 daemon=$!
@@ -62,7 +62,7 @@ for _ in $(seq 1 100); do j images >/dev/null 2>&1 && break; sleep 0.1; done
 j images >/dev/null 2>&1 || fail "the daemon did not come up"
 ok "jerboad ($("$spark" --version)) with $(basename "$kernel")"
 
-out=$(j build "$app" --name rk-e2e --tag 1 --port 8080 --memory 128M --kernel jerboa 2>&1) || fail "build: $out"
+out=$(j build "$app" --name rk-e2e --tag 1 --port 8080 --memory 128M 2>&1) || fail "build: $out"
 ok "image built for the Rust kernel"
 
 port=18089

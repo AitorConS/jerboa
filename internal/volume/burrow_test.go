@@ -125,89 +125,96 @@ func TestNewStore_RemovesFormatsCutShort(t *testing.T) {
 	require.Equal(t, "disk.img", entries[0].Name())
 }
 
-// fakeConvert writes a Burrow disk that carries the TFS disk's bytes after
-// the magic, so a test can tell the copy came from the source.
-func fakeConvert(_ context.Context, src, dst string, size int64) error {
-	data, err := os.ReadFile(src)
+// fakeSeed writes what burrow mkfs --from would: the magic, the label, and
+// the bytes of the one file under from, to size.
+func fakeSeed(_ context.Context, img, from string, size int64, label string) error {
+	content, err := os.ReadFile(filepath.Join(from, "data.txt"))
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, append(append([]byte{}, burrowMagic...), data...), 0o644)
+	data := make([]byte, size)
+	copy(data, burrowMagic)
+	copy(data[64:], label)
+	copy(data[128:], content)
+	return os.WriteFile(img, data, 0o644)
 }
 
-func TestConvertToBurrow(t *testing.T) {
-	tfs := append([]byte("NVMTFS"), []byte("files of the application")...)
-	p := disk(t, tfs)
-	kept, err := ConvertToBurrow(context.Background(), p, fakeConvert)
-	require.NoError(t, err)
-	require.Equal(t, filepath.Join(filepath.Dir(p), TFSKeptName), kept)
-	got, err := os.ReadFile(p)
-	require.NoError(t, err)
-	require.Equal(t, append([]byte("BURROWFS"), tfs...), got)
-	old, err := os.ReadFile(kept)
-	require.NoError(t, err)
-	require.Equal(t, tfs, old, "the TFS disk is kept as it was")
-	info, err := os.Stat(p)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+// A seeded volume is Burrow, holds the files it was seeded with, keeps its
+// mode, is at least the size asked for in whole blocks, and leaves nothing
+// beside it. Seeding replaces what the volume held.
+func TestSeedBurrow(t *testing.T) {
+	from := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(from, "data.txt"), []byte("seeded"), 0o644))
+	for _, before := range [][]byte{make([]byte, 16384), append([]byte("BURROWFS"), make([]byte, 16384-8)...)} {
+		p := disk(t, before)
+		var gotSize int64
+		require.NoError(t, SeedBurrow(context.Background(), p, "db", from, 3*4096+100, func(ctx context.Context, img, dir string, size int64, label string) error {
+			gotSize = size
+			require.Equal(t, from, dir)
+			return fakeSeed(ctx, img, dir, size, label)
+		}))
+		require.Equal(t, int64(16384), gotSize, "the disk's own size is more than asked for")
+		got, err := os.ReadFile(p)
+		require.NoError(t, err)
+		require.Equal(t, "seeded", string(got[128:134]))
+		held, err := Probe(p)
+		require.NoError(t, err)
+		require.Equal(t, Burrow, held)
+		info, err := os.Stat(p)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		entries, err := os.ReadDir(filepath.Dir(p))
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+	}
 
-	// Again: the volume is Burrow, and nothing changes.
-	again, err := ConvertToBurrow(context.Background(), p, func(context.Context, string, string, int64) error {
-		t.Fatal("a Burrow volume is not converted")
-		return nil
-	})
-	require.NoError(t, err)
-	require.Empty(t, again)
+	p := disk(t, make([]byte, 4096))
+	var gotSize int64
+	require.NoError(t, SeedBurrow(context.Background(), p, "db", from, 3*4096+100, func(ctx context.Context, img, dir string, size int64, label string) error {
+		gotSize = size
+		return fakeSeed(ctx, img, dir, size, label)
+	}))
+	require.Equal(t, int64(4*4096), gotSize, "the size asked for, rounded up to whole blocks")
 }
 
-func TestConvertToBurrow_Failures(t *testing.T) {
-	tfs := append([]byte("NVMTFS"), make([]byte, 100)...)
-	for _, tc := range []struct {
-		name    string
-		data    []byte
-		convert BurrowConverter
-		msg     string
-	}{
-		{"converter fails", tfs, func(ctx context.Context, src, dst string, size int64) error {
-			require.NoError(t, os.WriteFile(dst, []byte("half"), 0o600))
-			return errors.New("attributes: use --drop-attributes")
-		}, "--drop-attributes"},
-		{"converter writes no Burrow", tfs, func(ctx context.Context, src, dst string, size int64) error {
-			return os.WriteFile(dst, []byte("nonsense"), 0o600)
-		}, "did not write a Burrow"},
-		{"new volume", make([]byte, 4096), fakeConvert, "nothing to convert"},
-		{"unknown", []byte("ext4 or so"), fakeConvert, "nothing to convert"},
+// A seed that fails, or writes no Burrow, leaves the volume as it was and
+// nothing beside it; one cut short by a crash leaves a temporary file the
+// store removes when it opens.
+func TestSeedBurrow_Failures(t *testing.T) {
+	from := t.TempDir()
+	for name, seed := range map[string]BurrowSeeder{
+		"burrow fails": func(ctx context.Context, img, _ string, size int64, label string) error {
+			require.NoError(t, fakeMkfs(ctx, img, size/2, label))
+			return errors.New("disk full")
+		},
+		"burrow writes no Burrow": func(_ context.Context, img, _ string, _ int64, _ string) error {
+			return os.WriteFile(img, []byte("nonsense"), 0o600)
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := disk(t, tc.data)
-			_, err := ConvertToBurrow(context.Background(), p, tc.convert)
-			require.ErrorContains(t, err, tc.msg)
-			got, rerr := os.ReadFile(p)
-			require.NoError(t, rerr)
-			require.Equal(t, tc.data, got, "the volume is as it was")
-			entries, rerr := os.ReadDir(filepath.Dir(p))
-			require.NoError(t, rerr)
-			require.Len(t, entries, 1, "nothing is left beside it")
+		t.Run(name, func(t *testing.T) {
+			before := append([]byte("BURROWFS"), []byte("the data it held")...)
+			before = append(before, make([]byte, 8192)...)
+			p := disk(t, before)
+			require.Error(t, SeedBurrow(context.Background(), p, "db", from, 0, seed))
+			got, err := os.ReadFile(p)
+			require.NoError(t, err)
+			require.Equal(t, before, got)
+			entries, err := os.ReadDir(filepath.Dir(p))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
 		})
 	}
-}
+	require.ErrorContains(t, SeedBurrow(context.Background(), disk(t, nil), "", from, 0, fakeSeed), "empty label")
+	require.Error(t, SeedBurrow(context.Background(), filepath.Join(t.TempDir(), "missing"), "db", from, 0, fakeSeed))
 
-// A conversion cut short after the TFS disk got its second name: the next
-// one replaces that name and finishes.
-func TestConvertToBurrow_AfterACrash(t *testing.T) {
-	tfs := append([]byte("NVMTFS"), []byte("data")...)
-	p := disk(t, tfs)
-	dir := filepath.Dir(p)
-	require.NoError(t, os.Link(p, filepath.Join(dir, TFSKeptName)))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".disk.img.tmp-convert"), []byte("BURROWFS"), 0o600))
-	_, err := NewStore(filepath.Dir(dir))
+	root := t.TempDir()
+	dir := filepath.Join(root, "db")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "disk.img"), make([]byte, 4096), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".disk.img.tmp-seed"), []byte("BURROWFS"), 0o600))
+	_, err := NewStore(root)
 	require.NoError(t, err)
-	_, err = os.Stat(filepath.Join(dir, ".disk.img.tmp-convert"))
-	require.ErrorIs(t, err, os.ErrNotExist, "the store removes the half-written copy")
-
-	kept, err := ConvertToBurrow(context.Background(), p, fakeConvert)
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	old, err := os.ReadFile(kept)
-	require.NoError(t, err)
-	require.Equal(t, tfs, old)
+	require.Len(t, entries, 1)
 }

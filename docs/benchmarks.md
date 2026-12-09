@@ -70,8 +70,7 @@ artifacts.
 | `host` | jerboa | Daemon endpoint |
 | `network` | jerboa | Network to join (required on Linux for port publishing) |
 | `store` | jerboa | The daemon's `--store`, used to measure image sizes (default `~/.jerboa/images`) |
-| `layout` | jerboa | `standard` or `compact`, for C-kernel images (macOS) |
-| `kernel` | jerboa | The kernel the test app's image is built for, as `jerboa build --kernel` takes it: `jerboa` for the Rust kernel, which the daemon needs `--jerboa-kernel` for |
+| `kernel` | jerboa | The kernel the test app's image is built for, `jerboa` (the Rust kernel, the only one), which the daemon needs `--jerboa-kernel` for |
 | `bin` | jerboa | A different `jerboa` CLI for this runtime |
 | `image` | both | Use a prebuilt image instead of the test app (sizes and binary verification are skipped) |
 | `args` | both | Extra, space-separated `run` flags, e.g. `args=--memory 512M` or `args=-e POSTGRES_HOST_AUTH_METHOD=trust` |

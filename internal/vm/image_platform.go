@@ -25,21 +25,13 @@ func (m *FirecrackerManager) ValidateImagePlatform(architecture string, emulate 
 // imageKernelJerboa mirrors image.KernelJerboa.
 const imageKernelJerboa = "jerboa"
 
-// ValidateImageLayout accepts every layout: Spark always loads the kernel
-// directly and only reads the root filesystem from the image.
-func (m *FirecrackerManager) ValidateImageLayout(_ string, _ bool) error {
-	return nil
-}
-
-// ValidateImageKernel accepts the C kernel's images, and the Rust kernel's
-// where the VMM can boot them (validateImageKernel, per platform).
+// ValidateImageKernel accepts the Rust kernel's images where the VMM can boot
+// them. An empty kernel is the C kernel's: a VM created from such an image
+// before the C kernel was removed is refused with what to do.
 func (m *FirecrackerManager) ValidateImageKernel(kernel string) error {
 	switch kernel {
 	case "":
-		if !cKernelBoots {
-			return errCKernelUnsupported()
-		}
-		return nil
+		return fmt.Errorf("the image is for the C kernel, which Jerboa no longer runs: rebuild it with this version of jerboa and run it again")
 	case imageKernelJerboa:
 		return m.validateImageKernel()
 	default:

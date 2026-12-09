@@ -111,7 +111,6 @@ func newRootCmd() *cobra.Command {
 		newExecCmd(&endpoint),
 		newComposeCmd(&endpoint, &outputFmt),
 		newVolumeCmd(&endpoint, &storePath, &outputFmt, &verbose),
-		newKernelCmd(&verbose),
 		newVersionCmd(&endpoint),
 		newPkgCmd(&endpoint),
 		newNetworkCmd(&endpoint, &outputFmt),
@@ -134,7 +133,7 @@ func newRootCmd() *cobra.Command {
 
 // needsDaemon reports whether the command (or any ancestor) talks to the
 // daemon. Local-only command groups and the bare root are excluded so that
-// e.g. `jerboa config` or `jerboa kernel` never start the Windows daemon.
+// e.g. `jerboa config` never starts the Windows daemon.
 func needsDaemon(cmd *cobra.Command) bool {
 	// `pkg load` downloads a package and then builds AND runs an image through
 	// the daemon (api.Dial → Image.Build/VM.Run), so despite living in the
@@ -154,7 +153,7 @@ func needsDaemon(cmd *cobra.Command) bool {
 	// Every volume command uses the daemon-owned store, including create,
 	// list and migration. Keep the whole group on the remote-command path.
 	localGroups := map[string]bool{
-		"config": true, "kernel": true, "pkg": true,
+		"config": true, "pkg": true,
 		"completion": true, "help": true,
 		"daemon": true, "init": true, "version": true,
 		// The doctor reports an unreachable daemon as a finding; it brings

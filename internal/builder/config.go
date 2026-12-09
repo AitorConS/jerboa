@@ -39,9 +39,9 @@ type BuildConfig struct {
 	// Use when the default content-based image size leaves insufficient free space
 	// for runtime writes (e.g. database temp tablespaces, log files).
 	DiskSize string `toml:"disk_size"`
-	// Layout selects the disk image layout: "standard" (default, bootable by
-	// every hypervisor) or "compact" (no boot code or boot filesystem; smaller,
-	// for Firecracker and QEMU direct kernel boot only).
+	// Layout was the disk layout of an image of the C kernel. It is read so
+	// that a file which sets it still loads, and is otherwise ignored: an
+	// image of the Rust kernel is a root file system with no boot code.
 	Layout string `toml:"layout"`
 	// Include is an allowlist of project paths to package for interpreted
 	// languages (node, python, raw). Empty packages every file that .unignore

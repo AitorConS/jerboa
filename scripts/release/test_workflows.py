@@ -13,24 +13,10 @@ class WorkflowContracts(unittest.TestCase):
    self.assertNotIn('publish-packages:',text)
   self.assertIn('cancel-in-progress: false',(workflows/'promote.yml').read_text())
   self.assertIn('environment: release',(workflows/'promote.yml').read_text())
- def test_selected_kernel_is_boot_gated_and_shared_by_packagers(self):
+ def test_release_inputs_have_no_stale_defaults(self):
   text=(ROOT/'.github/workflows/release.yml').read_text()
-  stage=text.split('  kernel-stage:',1)[1].split('  kernel-test:',1)[0]
-  boot=text.split('  kernel-test:',1)[1].split('  build-release:',1)[0]
-  self.assertIn('name: kernel-linux',stage)
-  self.assertIn('candidate.py kernel',stage)
-  self.assertIn('environment: kvm',boot)
-  self.assertIn('validate-kernel.py',boot)
-  self.assertIn('name: validated-kernel',boot)
-  for job,next_job in [('build-distro','build-macos'),('assemble',None)]:
-   part=text.split('  '+job+':',1)[1]
-   if next_job:part=part.split('  '+next_job+':',1)[0]
-   self.assertIn('    - kernel-test',part)
-   self.assertIn('name: validated-kernel',part)
-  self.assertIn('JERBOA_KERNEL_TOOLSET: kernel-candidate',text)
-  self.assertNotIn('default: v0.2.0',text)
   # A release names the hypervisor commit it ships: a default goes stale.
-  self.assertNotIn('default:',text.split('      runtime_sha:',1)[1].split('      kernel_version:',1)[0])
+  self.assertNotIn('default:',text.split('      runtime_sha:',1)[1].split('\npermissions:',1)[0])
  def test_self_hosted_jobs_never_run_fork_code(self):
   workflows=ROOT/'.github/workflows'
   fork="github.event.pull_request.head.repo.full_name == github.repository"
@@ -46,23 +32,14 @@ class WorkflowContracts(unittest.TestCase):
      if 'pull_request' in triggers or 'workflow_call' in triggers:
       self.assertIn('environment: kvm',job)
       self.assertIn(fork,job)
-  # Release assembly takes the kernel from the GitHub-hosted selection; the
-  # KVM runner's upload may only add its boot report.
-  text=(workflows/'release.yml').read_text()
-  for job,next_job in [('build-distro','build-macos'),('assemble',None)]:
-   part=text.split('  '+job+':',1)[1]
-   if next_job:part=part.split('  '+next_job+':',1)[0]
-   self.assertIn('name: selected-kernel',part)
-  self.assertIn('candidate.py selected',text.split('  build-distro:',1)[1].split('  build-macos:',1)[0])
- def test_scope_handles_docs_and_kernel(self):
+ def test_scope_handles_docs_and_the_kernel_pin(self):
   spec=importlib.util.spec_from_file_location('scope',Path(__file__).with_name('ci-select.py'))
   scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
   self.assertEqual(scope.classify(['docs/foo.md']),(False,False))
   self.assertEqual(scope.classify(['internal/api/client.go']),(True,False))
-  self.assertEqual(scope.classify(['kernel/platform/pc/main.c']),(True,True))
+  self.assertEqual(scope.classify(['rust-kernel.lock']),(True,True))
   self.assertEqual(scope.classify(['tests/integration/package_pipeline_test.go']),(True,True))
   self.assertEqual(scope.classify(['tests/e2e/build_test.go']),(True,True))
-  self.assertEqual(scope.classify(['tests/guest/truncate.c']),(True,True))
   # What the end-to-end suite covers runs it before the merge.
   for path in ['cmd/jerboa/run.go','cmd/jerboad/main.go','internal/vm/firecracker.go','internal/network/native_switch.go','internal/builder/sandbox.go']:
    self.assertEqual(scope.classify([path]),(True,True),path)
@@ -75,7 +52,7 @@ class WorkflowContracts(unittest.TestCase):
   text=(ROOT/'.github/workflows/validate.yml').read_text()
   release=(ROOT/'.github/workflows/release.yml').read_text()
   self.assertIn('uses: ./.github/workflows/validate.yml\n    with:\n      full: true',release)
-  for name in ['build-release','kernel-stage']:
+  for name in ['build-release','build-distro','build-macos']:
    needs=release.split('  '+name+':\n',1)[1].split('    steps:',1)[0]
    self.assertIn('validate',needs)
   # The state-compatibility tests run with the unit tests.
@@ -240,7 +217,7 @@ class WorkflowContracts(unittest.TestCase):
   def job(name,next_job):return text.split('  '+name+':\n',1)[1].split('  '+next_job+':\n',1)[0]
   self.assertIn('MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-release','build-distro'))
   self.assertEqual(job('build-release','build-distro').count(flag+'${MIN_STABLE_GENERATED}'),2)
-  self.assertIn('JERBOA_MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-macos','determinism'))
+  self.assertIn('JERBOA_MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-macos','windows'))
   # The distro bakes the daemon build-release produced.
   self.assertIn('JERBOA_DAEMON_BINARY: dist/jerboad-linux-amd64',job('build-distro','build-macos'))
  def test_security_policy_names_the_embedded_release_key(self):
@@ -264,9 +241,14 @@ class WorkflowContracts(unittest.TestCase):
     self.assertIn('-X main.version=${CLI_VERSION}',command)
   self.assertIn('BUILDFLAGS       := -trimpath',(ROOT/'Makefile').read_text())
  def test_candidate_checks_the_installed_runner_guard(self):
-  text=(ROOT/'.github/workflows/release.yml').read_text()
-  boot=text.split('  kernel-test:',1)[1].split('  build-release:',1)[0]
-  self.assertLess(boot.index('kvm-runner-guard.py check-installed'),boot.index('validate-kernel.py'))
+  text=(ROOT/'.github/workflows/validate.yml').read_text()
+  e2e=text.split('  e2e-tests:',1)[1].split('  release-tests:',1)[0]
+  check=e2e.index('kvm-runner-guard.py check-installed')
+  self.assertIn("if: github.workflow == 'Build release candidate'\n      run: python3 scripts/release/kvm-runner-guard.py check-installed",e2e)
+  self.assertLess(check,e2e.index('scripts/run-e2e.sh'))
+  release=(ROOT/'.github/workflows/release.yml').read_text()
+  self.assertIn('name: Build release candidate\n',release)
+  self.assertIn('uses: ./.github/workflows/validate.yml\n    with:\n      full: true',release)
  def test_kvm_jobs_that_run_as_root_clean_the_runner(self):
   # Processes started under sudo outlive a cancelled job: the runner kills
   # only its own user's. Each KVM job that starts some removes what an
@@ -283,8 +265,9 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     if 'self-hosted' not in job or not re.search(r'(- kvm\n|, kvm\])',job):continue
     name=f'{path.name}:{job.split(":",1)[0]}'
-    # Comments say "sudo" too; only what runs counts.
-    job='\n'.join(l for l in job.split('\n') if not l.lstrip().startswith('#'))
+    # Comments say "sudo" too; only what runs counts. The split takes the
+    # newline that ends a job's last line.
+    job='\n'.join(l for l in job.split('\n') if not l.lstrip().startswith('#'))+'\n'
     if not any(s in job for s in starters) and not as_root.search(job):
      unrooted.add(name);continue
     rooted.add(name)
@@ -298,12 +281,9 @@ class WorkflowContracts(unittest.TestCase):
      self.assertIn('if: always()\n      run: '+cleanup+' --after\n',job)
   self.assertEqual(rooted,{'validate.yml:e2e-tests','nightly.yml:e2e-tests','nightly.yml:image-benchmarks'})
   # These run everything as the runner user, which the runner kills when a
-  # job ends or is cancelled: the release boot test runs QEMU and
-  # Firecracker itself, the guest storage tests run Firecracker
-  # themselves, the benchmarks are go test. A new KVM job lands in one list
-  # or the other on purpose.
-  self.assertEqual(unrooted,{'release.yml:kernel-test','validate.yml:guest-tests',
-                             'nightly.yml:benchmarks'})
+  # job ends or is cancelled: the benchmarks are go test. A new KVM job
+  # lands in one list or the other on purpose.
+  self.assertEqual(unrooted,{'nightly.yml:benchmarks'})
  def test_promotion_runs_from_a_checkout_that_holds_the_evidence(self):
   # promote reads docs/releases/<version>/native-macos.json from its own
   # checkout of main, never from the candidate.
@@ -347,8 +327,8 @@ class WorkflowContracts(unittest.TestCase):
    assets=dict(re.findall(r'(?m)^asset (\S+) ([0-9a-f]{64})$',text))
    return fields,assets
   for prefix,path,asset in [('SPARK','spark.lock','spark-x86_64-unknown-linux-musl.tar.gz'),
-                            ('KERNEL','kernel/rust-kernel.lock','jerboa-kernel-{version}-x86_64.boot'),
-                            ('BURROW','kernel/rust-kernel.lock','burrow-{version}-linux-x86_64')]:
+                            ('KERNEL','rust-kernel.lock','jerboa-kernel-{version}-x86_64.boot'),
+                            ('BURROW','rust-kernel.lock','burrow-{version}-linux-x86_64')]:
    fields,assets=lock(path)
    name=asset.format(version=fields['version'])
    self.assertEqual(pin(prefix+'_URL'),f"https://github.com/{fields['repo']}/releases/download/v{fields['version']}/{name}",prefix)
@@ -401,7 +381,7 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     dirs=re.findall(r'(?m)^        path: (\$\{\{ runner\.temp \}\}/artifacts/\S+)$',job)
     self.assertEqual(len(dirs),len(set(dirs)),job.split(':',1)[0])
-  self.assertGreaterEqual(found,29)
+  self.assertGreaterEqual(found,15)
   # The scripts never take an artifact from the checkout either.
   for name in ['release.yml','validate.yml','promote.yml']:
    text=(ROOT/'.github/workflows'/name).read_text()

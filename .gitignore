@@ -10,9 +10,6 @@ coverage.html
 cov*.out
 *.o
 *.a
-kernel/build/
-kernel/output/
-kernel/vendor/
 examples/**/*-linux
 examples/**/*.img
 examples/nextapp/node_modules/

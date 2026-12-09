@@ -27,8 +27,8 @@ func Manager(t testing.TB, mode string, opts ...vm.FCOption) *vm.FirecrackerMana
 		t.Fatal(err)
 	}
 	base := []vm.FCOption{
-		vm.WithFCCommandFunc(vmtest.Command(mode)), vm.WithFCJerboaKernel(kernel),
+		vm.WithFCCommandFunc(vmtest.Command(mode)),
 		vm.WithFCDiskDir(t.TempDir()), vm.WithFCSnapshotStore(snaps),
 	}
-	return vm.NewFirecrackerManager("fake-spark", "", append(base, opts...)...)
+	return vm.NewFirecrackerManager("fake-spark", kernel, append(base, opts...)...)
 }

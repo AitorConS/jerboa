@@ -1,11 +1,6 @@
 {
   "fingerprint": {
     "files": {
-      "binutils/aarch64-elf-as": "b0908c96b6f938db5e864fb1208328bcc2a084473f5ebf5cf2e0d735eed8ee4c",
-      "binutils/aarch64-elf-ld": "7be783c065413bf20e6d27ac5e7ac2f74026c1ef39a1776f5fb7ac9f16b4cda6",
-      "binutils/aarch64-elf-objcopy": "fa17976eb8ab2b7fd436d924eb45939def5ed9a9bde9b23d4e25fe72d5e32361",
-      "binutils/aarch64-elf-objdump": "767f211953e5d4143885850a94e9af21c79d5b29754c6f558e5bbe30f16ddb62",
-      "binutils/aarch64-elf-strip": "f74fa7ce67ad83df45c936c7ecacc5b202926450a59f33796548ba6f5b430d29",
       "clt/SDKSettings.json": "f8d005f09381389167f9e0aeaa169bc9e7dff162ef22ca2fd8e98df7ff1acafe",
       "clt/ar": "d26c671be515802ff5a18edde5ca73c6bcaaf87048ef192025f00002be515794",
       "clt/clang": "f30550eab15fdf5ab8c0dc54c52679711241e5d4b636b027e18c09fef531775d",
@@ -41,25 +36,17 @@
       "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)\nbinary: rustc\ncommit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3\ncommit-date: 2026-07-07\nhost: aarch64-apple-darwin\nrelease: 1.97.0\nLLVM version: 22.1.6",
       "sdk_build": "25F70",
       "sdk_version": "26.5"
-    },
-    "x86_tools": {
-      "boot.img": "c63c7a87c9617a6ab42547b383b62de596504a12408ad57fddaa81a088496fd2",
-      "kernel-version.txt": "fb31663e843d506f2c2bb375bb125b8e99e8692482d903e7fdcf5aad1f5f72b2",
-      "kernel.img": "4a43d44a15465de25a16d8b236a7da1e5e3c4e62c818abf059911fc7a20cfdf7"
     }
   },
   "format_version": 1,
   "macosx_deployment_target": "26.0",
   "native_prefix": "/opt/jerboa-hvf-native",
   "paths": {
-    "aarch64_elf_binutils": "/opt/homebrew/opt/aarch64-elf-binutils/bin",
     "cargo_dependency_home": "../Spark/experiments/hvf/build/cargo",
     "go_module_download_cache": "~/go/pkg/mod/cache/download",
     "go_root": "../Spark/experiments/hvf/build/guest-tools/go",
-    "rustup_home": "../Spark/experiments/hvf/build/rustup",
-    "x86_tools": "dist/claude-closure/reproducibilidad/pinned-inputs/tools-x86"
+    "rustup_home": "../Spark/experiments/hvf/build/rustup"
   },
   "rust_toolchain": "1.97.0",
-  "scope": "Bit-for-bit reproducibility is claimed only on macOS ARM64 with exactly these toolchain bytes, SDK and host build; other environments are unverified.",
-  "x86_tools_provenance": "prebuilt signed Jerboa release kernel/boot images fetched by scripts/fetch-x86-tools.go; not rebuilt here (no x86_64 guest cross toolchain is pinned); preserved by hash"
+  "scope": "Bit-for-bit reproducibility is claimed only on macOS ARM64 with exactly these toolchain bytes, SDK and host build; other environments are unverified."
 }

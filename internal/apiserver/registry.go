@@ -16,15 +16,14 @@ import (
 	"github.com/AitorConS/jerboa/internal/registry/transfer"
 )
 
-// EnableRegistry turns on Image.Push and Image.Pull. mkfsFor returns the mkfs
-// of a toolset version: pushes assemble the image once before uploading, and
-// pulls assemble the disk from the recipe.
-func (s *Server) EnableRegistry(mkfsFor transfer.MkfsFor) {
-	s.registryMkfs = mkfsFor
+// EnableRegistry turns on Image.Push and Image.Pull. They need the image
+// store and the recipe store (EnableRecipes) as well.
+func (s *Server) EnableRegistry() {
+	s.registry = true
 }
 
 func (s *Server) registryEnabled() *api.RPCError {
-	if s.imgStore == nil || s.recipes == nil || s.registryMkfs == nil {
+	if s.imgStore == nil || s.recipes == nil || !s.registry {
 		return &api.RPCError{Code: -32601, Message: "registry push and pull are disabled on this daemon"}
 	}
 	return nil
@@ -72,7 +71,7 @@ func (s *Server) handleImagePush(ctx context.Context, params json.RawMessage) (a
 	}
 	res, err := transfer.Push(ctx, transfer.PushOptions{
 		Client: client.New(ref.Registry), Token: p.Token, Ref: ref,
-		Store: s.recipes, Recipe: m.Recipe, Mkfs: s.registryMkfs,
+		Store: s.recipes, Recipe: m.Recipe,
 	})
 	if err != nil {
 		return nil, rpcErr(err)
@@ -110,7 +109,7 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (a
 	}
 	defer func() { _ = os.Remove(out) }()
 	res, err := transfer.Pull(ctx, transfer.PullOptions{
-		Client: client.New(ref.Registry), Ref: ref, Store: s.recipes, Mkfs: s.registryMkfs, Out: out,
+		Client: client.New(ref.Registry), Ref: ref, Store: s.recipes, Out: out,
 		NoCount: p.NoCount || transfer.DoNotTrack(), Platform: p.Platform, Recipe: p.Recipe,
 		Have: s.imgStore.Has, Limits: limits,
 	})
@@ -123,7 +122,8 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (a
 		tag = strings.TrimPrefix(res.Recipe, "sha256:")[:12]
 	}
 	manifest := image.Manifest{
-		SchemaVersion: image.SchemaVersion,
+		SchemaVersion: image.SchemaKernel,
+		Kernel:        image.KernelJerboa,
 		Platform:      r.Platform,
 		Architecture:  r.Architecture,
 		Packages:      r.Packages,
@@ -132,10 +132,6 @@ func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (a
 		Created:       time.Now().UTC(),
 		DiskSize:      r.DiskSize,
 		Recipe:        res.Recipe,
-	}
-	// A disk recipe is the disk of an image of the Rust kernel.
-	if r.IsDisk() {
-		manifest.SchemaVersion, manifest.Kernel = image.SchemaKernel, image.KernelJerboa
 	}
 	var m image.Manifest
 	if res.AlreadyCached {

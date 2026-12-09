@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +16,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/durable/durabletest"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/vm"
-	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 // The hypervisor refuses to register the VM: the address the daemon picked
@@ -122,36 +120,16 @@ func TestRunFault_UnusableVolume(t *testing.T) {
 	readOnly := writable
 	readOnly.Volumes = []api.VolumeMountSpec{{Name: "data", GuestPath: "/data", ReadOnly: true}}
 	_, rpcErr := e.run(readOnly)
-	if runtime.GOOS == "darwin" {
-		// The C kernel's volumes, formatted with its toolchain.
-		requireRPCError(t, rpcErr, -32000, "seed it first")
+	requireRPCError(t, rpcErr, -32000, "mount it writable once first")
 
-		// A writable one needs the formatter, and the toolchain cannot be had.
-		e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-			return nil, fmt.Errorf("download toolchain: no route to host")
-		})
-		_, rpcErr = e.run(writable)
-		requireRPCError(t, rpcErr, -32000, "no route to host")
+	// A writable one needs burrow, which this daemon does not have.
+	_, rpcErr = e.run(writable)
+	requireRPCError(t, rpcErr, -32000, "--burrow")
 
-		// The formatter itself fails.
-		e.s.EnableVolumeFormatResolver(func(context.Context) (volume.Formatter, error) {
-			return func(context.Context, string, string, int64) error { return fmt.Errorf("mkfs exited 1") }, nil
-		})
-		_, rpcErr = e.run(writable)
-		requireRPCError(t, rpcErr, -32000, "mkfs exited 1")
-	} else {
-		// The jerboa kernel's volumes, formatted with burrow.
-		requireRPCError(t, rpcErr, -32000, "mount it writable once first")
-
-		// A writable one needs burrow, which this daemon does not have.
-		_, rpcErr = e.run(writable)
-		requireRPCError(t, rpcErr, -32000, "--burrow")
-
-		// burrow itself fails.
-		e.s.EnableBurrow(mkfsBurrow(true))
-		_, rpcErr = e.run(writable)
-		requireRPCError(t, rpcErr, -32000, "no space left")
-	}
+	// burrow itself fails.
+	e.s.EnableBurrow(mkfsBurrow(true))
+	_, rpcErr = e.run(writable)
+	requireRPCError(t, rpcErr, -32000, "no space left")
 
 	// The disk went missing under the store.
 	require.NoError(t, os.Rename(vol.DiskPath, vol.DiskPath+".gone"))

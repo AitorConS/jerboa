@@ -6,14 +6,13 @@ It exists to keep the Windows story consistent:
 
 - `jerboa.exe` runs on the host
 - `jerboad` runs as Linux inside its own imported distro
-- QEMU, Firecracker, and the kernel toolchain live there with it
+- QEMU and Firecracker live there with it
 
 ## What The Rootfs Contains
 
 - `/usr/local/bin/jerboad`
 - `/usr/local/bin/firecracker`
 - QEMU installed from the distro package manager
-- kernel tools under `/root/.jerboa/tools/`
 
 The daemon is launched as `root` inside this distro.
 
@@ -22,8 +21,6 @@ The daemon is launched as `root` inside this distro.
 From the repo root:
 
 ```bash
-make kernel
-make -C kernel tools
 bash distro/build.sh
 ```
 

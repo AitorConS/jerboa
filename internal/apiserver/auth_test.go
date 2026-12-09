@@ -30,7 +30,7 @@ func startAuthServer(t *testing.T, token string) string {
 	store, err := image.NewStore(t.TempDir())
 	require.NoError(t, err)
 	srv.SetImageStore(store)
-	srv.EnableImageBuild(fakeMkfs(t))
+	srv.EnableBurrow(fakeBurrow)
 	if token != "" {
 		srv.SetAuthToken(token)
 	}

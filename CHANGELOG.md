@@ -31,8 +31,7 @@ Which versions exist, and where:
   ordinary user: it needs `/dev/kvm` (the `kvm` group), not root or
   `CAP_NET_ADMIN`. Guest networks on Linux are the daemon's own switch, as
   on macOS: no bridges, tap devices or nftables tables, and ports are
-  published by the daemon. `jerboa build` defaults to `--kernel jerboa` on
-  Linux; images of the C kernel boot only on macOS. `jerboad` finds Spark
+  published by the daemon. `jerboad` finds Spark
   with `--spark-bin` (default: `spark` on PATH, else beside `jerboad`), and
   `scripts/spark.sh` fetches the release `spark.lock` pins, checking its
   digest and provenance. Snapshots of Rust-kernel VMs are refused for now,
@@ -62,6 +61,16 @@ Which versions exist, and where:
   `jerboa daemon install`, `reinstall` and `uninstall`, and the
   `daemon.backend` key of `jerboa config` are gone. A configuration file
   that still sets `daemon.backend` is read without it.
+- **The C kernel.** Images, volumes and recipes are for the Rust kernel
+  only, on every platform. `jerboa build --kernel` and `--layout`,
+  `jerboad --tools-dir` and `--spark-kernel`, and `jerboa kernel` are gone,
+  and `~/.jerboa/tools` is no longer read or written. An image of the C
+  kernel (manifest schema 1) is no longer listed and is refused with a
+  message to rebuild or remove it; its disk stays until `jerboa rmi`, and
+  `jerboad` names such images in a warning when it starts and `jerboa
+  system check` reports each one. `jerboa pull` refuses a C-kernel recipe. Volumes are Burrow only: TFS
+  volumes and `jerboa volume convert` are gone. The kernel source moved out
+  of this repository; `rust-kernel.lock` at the root pins the Rust kernel.
 
 ### Added
 
@@ -97,7 +106,7 @@ Which versions exist, and where:
   C kernel. Snapshots refuse these images with a reason for now. Older
   daemons do not read schema version 2.
 
-- **A pinned release of the Rust kernel.** `kernel/rust-kernel.lock` names
+- **A pinned release of the Rust kernel.** `rust-kernel.lock` names
   the release of `AitorConS/jerboa-kernel` this version runs (0.1.0) and the
   SHA-256 of every file taken from it; `scripts/rust-kernel.sh DIR` fetches
   the kernels and `burrow`, refuses any other bytes and, with `gh` and a
@@ -135,6 +144,11 @@ Which versions exist, and where:
   Spark tells that kernel to ask the network's gateway for names, and the
   daemon answered only at its own resolver address, so lookups of other VMs
   and of public hosts timed out. The daemon now answers at the gateway too.
+- **A VM that was booting when the daemon was killed no longer leaves its
+  Spark process running.** The daemon recorded the process only once the VM
+  was ready, so a daemon killed during the boot came back with no record of
+  it, and the process outlived the VM. It is now recorded as soon as it is
+  launched, and the restarted daemon adopts it like any other running VM.
 
 ## [0.64.0] - 2026-12-04
 

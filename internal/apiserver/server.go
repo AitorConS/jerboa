@@ -33,8 +33,6 @@ import (
 	"github.com/AitorConS/jerboa/internal/netconst"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
-	"github.com/AitorConS/jerboa/internal/registry/transfer"
-	"github.com/AitorConS/jerboa/internal/tools"
 	"github.com/AitorConS/jerboa/internal/vm"
 	"github.com/AitorConS/jerboa/internal/vmdns"
 	"github.com/AitorConS/jerboa/internal/volume"
@@ -48,34 +46,19 @@ type Server struct {
 	listener   net.Listener
 	shutdownFn func()
 	version    string
-	// hypervisor is what Daemon.Version says this daemon runs and why.
-	// kernelDir holds the kernel-version.txt naming the kernel VMs boot;
-	// empty when that kernel did not come from a toolset with a marker.
-	kernelDir string
-	resolver  *vmdns.Resolver
-	imgStore  *image.Store
-	volStore  *volume.Store
+	resolver   *vmdns.Resolver
+	imgStore   *image.Store
+	volStore   *volume.Store
 	// compose runs the Compose.* methods; nil disables them.
-	compose      *compose.Orchestrator
-	mkfsMu       sync.Mutex
-	mkfsResolver func(context.Context) (image.MkfsFunc, error)
-	mkfsCached   image.MkfsFunc
-	// burrow makes images for the Rust kernel; nil when the daemon has no
-	// burrow tool.
+	compose *compose.Orchestrator
+	// burrow makes images and volumes for the Rust kernel; nil when the
+	// daemon has no burrow tool.
 	burrow image.BurrowFunc
-	// recipes holds build inputs and image recipes; nil disables recording.
-	recipes    *cas.Store
-	toolsetFor func(platform string) (*image.Toolset, error)
-	// registryMkfs returns the mkfs of a toolset version, for registry
-	// pushes (dry run) and pulls (assembly).
-	registryMkfs transfer.MkfsFor
-	volFmtMu     sync.Mutex
-	volFmtResolv func(context.Context) (volume.Formatter, error)
-	volFmtCached volume.Formatter
-	volSeedMu    sync.Mutex
-	volSeedResol func(context.Context) (volume.Seeder, error)
-	volSeedCache volume.Seeder
-	authToken    string
+	// recipes holds image chunks and recipes; nil disables recording.
+	recipes *cas.Store
+	// registry turns on Image.Push and Image.Pull.
+	registry  bool
+	authToken string
 	// handshakes bounds the connections that have not authenticated yet, and
 	// pending lists them per peer (handshakePeer), oldest first, so no single
 	// peer can hold every slot and a full peer gives up its oldest one.
@@ -123,14 +106,6 @@ func (s *Server) createUnique(ctx context.Context, cfg vm.Config) (*vm.VM, error
 // increment lifecycle counters. Optional: nil-safe when metrics are disabled.
 func (s *Server) SetCollectors(c *metrics.Collectors) {
 	s.collectors = c
-}
-
-// SetKernelDir names the toolset directory whose kernel-version.txt
-// describes the kernel this daemon boots, for Daemon.Version. The marker is
-// read on every call so a kernel updated in place is reported as it is. Leave
-// it unset when the kernel was given by path and its version is unknown.
-func (s *Server) SetKernelDir(dir string) {
-	s.kernelDir = dir
 }
 
 // SetAuthToken requires every connection to authenticate via an Auth.Hello
@@ -554,8 +529,6 @@ func (s *Server) dispatch(ctx context.Context, req *api.Request, conn net.Conn, 
 		return s.handleNetworkRemove(req.Params)
 	case "Volume.Remove":
 		return s.handleVolumeRemove(req.Params)
-	case "Volume.Convert":
-		return s.handleVolumeConvert(ctx, req.Params)
 	case "Volume.Create", "Volume.Get", "Volume.List":
 		return s.handleVolume(req.Method, req.Params)
 	case "Compose.Up", "Compose.Down", "Compose.Get", "Compose.List", "Compose.Import":
@@ -695,17 +668,12 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	}
 
 	// An image given by path has no manifest to say what it is for: it is
-	// taken to be for this host's architecture and for the kernel the host
-	// boots, which outside macOS is only the Rust kernel.
+	// taken to be for this host's architecture and the Rust kernel.
 	architecture := ""
-	imageKernel := image.KernelC
 	if p.ImagePath != "" || (looksLikePath(p.Image) && !s.isStoredImage(p.Image)) {
 		architecture = runtime.GOARCH
 		if runtime.GOOS == "darwin" && p.EmulateX86 {
 			architecture = "amd64"
-		}
-		if runtime.GOOS != "darwin" {
-			imageKernel = image.KernelJerboa
 		}
 	}
 	if m := resolvedManifest; m != nil {
@@ -715,7 +683,6 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		}
 	}
 
-	imageLayout := ""
 	var minDiskSize int64
 	if m := resolvedManifest; m != nil {
 		// The image's run defaults may come from a registry, and reach the
@@ -724,20 +691,11 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		if err := image.ValidateRunConfig(m.Config); err != nil {
 			return nil, &api.RPCError{Code: -32602, Message: fmt.Sprintf("image %s: %v: rebuild it, or remove it with jerboa rmi", p.Image, err)}
 		}
-		imageLayout = m.Layout
-		imageKernel = m.Kernel
 		minDiskSize = m.Config.MinDiskSize
-		// A manager that does not say which kernels it boots knows only
-		// the C kernel's.
+		// The store holds only manifests of the Rust kernel; the manager
+		// says whether it can boot one now.
 		if validator, ok := s.mgr.(interface{ ValidateImageKernel(string) error }); ok {
 			if err := validator.ValidateImageKernel(m.Kernel); err != nil {
-				return nil, &api.RPCError{Code: -32000, Message: err.Error()}
-			}
-		} else if m.Kernel != image.KernelC {
-			return nil, &api.RPCError{Code: -32000, Message: fmt.Sprintf("image %s is for the %s kernel, which this daemon cannot boot", p.Image, m.Kernel)}
-		}
-		if validator, ok := s.mgr.(interface{ ValidateImageLayout(string, bool) error }); ok {
-			if err := validator.ValidateImageLayout(m.Layout, p.EmulateX86); err != nil {
 				return nil, &api.RPCError{Code: -32000, Message: err.Error()}
 			}
 		}
@@ -750,11 +708,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 	if rerr := s.resolveNamedVolumes(p.Volumes); rerr != nil {
 		return nil, rerr
 	}
-	if imageKernel == image.KernelJerboa {
-		if rerr := s.ensureBurrowVolumes(ctx, p.Volumes); rerr != nil {
-			return nil, rerr
-		}
-	} else if rerr := s.ensureVolumesFormatted(ctx, p.Volumes); rerr != nil {
+	if rerr := s.ensureBurrowVolumes(ctx, p.Volumes); rerr != nil {
 		return nil, rerr
 	}
 
@@ -879,8 +833,7 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		Architecture:   architecture,
 		ImagePath:      imagePath,
 		ImageDigest:    imageDigest,
-		ImageLayout:    imageLayout,
-		ImageKernel:    imageKernel,
+		ImageKernel:    image.KernelJerboa,
 		MinDiskSize:    minDiskSize,
 		ImageRef:       p.Image,
 		Memory:         memory,
@@ -1310,13 +1263,7 @@ func (s *Server) handleDaemonShutdown() (any, *api.RPCError) {
 
 func (s *Server) handleDaemonVersion() (any, *api.RPCError) {
 	// Strings only: clients before DaemonInfo decode this into a string map.
-	out := map[string]string{"version": s.version}
-	if s.kernelDir != "" {
-		if v := tools.LocalVersion(s.kernelDir); v != tools.UnknownVersion {
-			out["kernel"] = v
-		}
-	}
-	return out, nil
+	return map[string]string{"version": s.version}, nil
 }
 
 func (s *Server) handleInspect(params json.RawMessage) (any, *api.RPCError) {
@@ -1438,66 +1385,8 @@ func portMapsFromSpec(specs []api.PortMapSpec) []vm.PortMap {
 	return out
 }
 
-// ensureVolumesFormatted formats each attached volume as a labeled TFS
-// filesystem before the VM starts, unless it is already formatted (idempotent,
-// so existing data is preserved). Read-only volumes are never formatted — they
-// must already hold a filesystem. Returns an RPC error on failure.
-func (s *Server) ensureVolumesFormatted(ctx context.Context, specs []api.VolumeMountSpec) *api.RPCError {
-	if len(specs) == 0 {
-		return nil
-	}
-	var formatter volume.Formatter
-	for _, sp := range specs {
-		if sp.DiskPath == "" || sp.GuestPath == "" {
-			continue // bare block device with no mount point; nothing to format
-		}
-		if sp.ReadOnly {
-			// Read-only volumes are never formatted at attach time (they must
-			// already hold a filesystem). A freshly created, still-raw volume
-			// mounted read-only therefore fails deep in the guest with a cryptic
-			// "tfs magic mismatch". Detect the empty/unformatted case here and
-			// fail the run with an actionable message instead.
-			formatted, err := volume.IsFormatted(sp.DiskPath)
-			if err != nil {
-				return &api.RPCError{Code: -32000, Message: "volume probe: " + err.Error()}
-			}
-			if !formatted {
-				return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
-					"read-only volume mounted at %s is empty (no filesystem): a read-only volume is never formatted at attach time, so seed it first (e.g. jerboa volume create --seed-pkg / jerboa volume seed) before mounting it :ro",
-					sp.GuestPath)}
-			}
-			continue
-		}
-		formatted, err := volume.IsFormatted(sp.DiskPath)
-		if err != nil {
-			return &api.RPCError{Code: -32000, Message: "volume probe: " + err.Error()}
-		}
-		if formatted {
-			continue
-		}
-		if formatter == nil {
-			f, err := s.resolveVolumeFormatter(ctx)
-			if err != nil {
-				return &api.RPCError{Code: -32000, Message: "resolve volume formatter: " + err.Error()}
-			}
-			formatter = f
-		}
-		label := sp.Label
-		if label == "" {
-			label = volume.SanitizeLabel(filepath.Base(filepath.Dir(sp.DiskPath)))
-		}
-		if err := s.volumeUnused(sp.DiskPath); err != nil {
-			return &api.RPCError{Code: -32000, Message: err.Error()}
-		}
-		if err := volume.EnsureFormatted(ctx, sp.DiskPath, label, 0, formatter); err != nil {
-			return &api.RPCError{Code: -32000, Message: err.Error()}
-		}
-	}
-	return nil
-}
-
-// ensureBurrowVolumes readies the volumes of a VM of the jerboa kernel,
-// which mounts only its own file system: a new volume is formatted with
+// ensureBurrowVolumes readies the volumes of a VM, whose kernel mounts only
+// its own file system: a new volume is formatted with
 // Burrow, one that holds Burrow is used as it is, and anything else is
 // refused before the VM starts, with what to do, rather than mounted by
 // nobody in the guest. A read-only volume is never formatted.
@@ -1515,7 +1404,7 @@ func (s *Server) ensureBurrowVolumes(ctx context.Context, specs []api.VolumeMoun
 			continue
 		case held == volume.TFS:
 			return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
-				"the volume mounted at %s holds %s, which the jerboa kernel does not mount: convert it with jerboa volume convert, or run an image built for the C kernel",
+				"the volume mounted at %s holds %s, the C kernel's file system, which Jerboa no longer mounts: copy its data out with an earlier release, then create the volume again",
 				sp.GuestPath, held)}
 		case held != volume.Blank:
 			return &api.RPCError{Code: -32000, Message: fmt.Sprintf(
@@ -1543,15 +1432,26 @@ func (s *Server) ensureBurrowVolumes(ctx context.Context, specs []api.VolumeMoun
 	return nil
 }
 
-// burrowMkfs writes an empty Burrow file system with the burrow tool. The
-// file system's UUID is chosen here: burrow draws its default from
-// /dev/urandom, which Windows does not have.
+// burrowMkfs writes an empty Burrow file system with the burrow tool.
 func (s *Server) burrowMkfs(ctx context.Context, img string, size int64, label string) error {
+	return s.runBurrowMkfs(ctx, img, size, label)
+}
+
+// burrowSeed writes a Burrow file system holding the files under from.
+func (s *Server) burrowSeed(ctx context.Context, img, from string, size int64, label string) error {
+	return s.runBurrowMkfs(ctx, img, size, label, "--from", from)
+}
+
+// runBurrowMkfs runs burrow mkfs. The file system's UUID is chosen here:
+// burrow draws its default from /dev/urandom, which Windows does not have.
+func (s *Server) runBurrowMkfs(ctx context.Context, img string, size int64, label string, extra ...string) error {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return fmt.Errorf("volume uuid: %w", err)
 	}
-	return runBurrow(s.burrow(ctx, "mkfs", img, "--size", strconv.FormatInt(size, 10), "--label", label, "--uuid", hex.EncodeToString(id[:])))
+	args := append([]string{"mkfs", img}, extra...)
+	args = append(args, "--size", strconv.FormatInt(size, 10), "--label", label, "--uuid", hex.EncodeToString(id[:]))
+	return runBurrow(s.burrow(ctx, args...))
 }
 
 // runBurrowSaidMax bounds what runBurrow keeps of the tool's output for an

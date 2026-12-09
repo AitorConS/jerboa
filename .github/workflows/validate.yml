@@ -5,11 +5,6 @@ name: Validate
       full:
         type: boolean
         default: false
-    outputs:
-      # Digest of the kernel-linux artifact as kernel-build uploaded it; the
-      # release candidate checks its download against it (see release.yml).
-      kernel_linux_sha256:
-        value: ${{ jobs.kernel-build.outputs.kernel_linux_sha256 }}
 permissions:
   contents: read
 jobs:
@@ -174,44 +169,8 @@ jobs:
       run: |
         go install golang.org/x/vuln/cmd/govulncheck@v1.5.0
         govulncheck ./...
-  kernel-build:
-    name: Kernel Build
-    # Pinned: the E2E job runs this build's mkfs on the KVM runner, and
-    # mkfs built on ubuntu-26.04 dies there with an illegal instruction.
-    # Move it only together with that runner.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      kernel_linux_sha256: ${{ steps.digest.outputs.kernel_linux_sha256 }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Install cross-compiler toolchain
-      run: |
-        # The GitHub ubuntu image ships a Google Chrome apt source that
-        # periodically serves a corrupt index ("Hash Sum mismatch"), failing
-        # apt-get update. Our packages are all in the Ubuntu archive, whose
-        # indices do refresh, so tolerate a failed update and let the install
-        # resolve from the lists that updated fine.
-        sudo apt-get update -q || true
-        sudo apt-get install -y gcc-multilib nasm qemu-utils
-    - name: Build kernel
-      run: |-
-        make kernel && make -C kernel tools
-        tar -czf kernel-linux.tar.gz kernel/output
-    - name: Record artifact digest
-      id: digest
-      run: python3 scripts/release/artifact-digest.py record kernel_linux_sha256 kernel-linux.tar.gz
-    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: kernel-linux
-        path: kernel-linux.tar.gz
-        if-no-files-found: error
-        retention-days: 30
-    if: inputs.full
   rust-kernel:
-    # The Rust kernel that kernel/rust-kernel.lock pins, on the Spark that
+    # The Rust kernel that rust-kernel.lock pins, on the Spark that
     # spark.lock pins, under this change's daemon. GitHub's runners have
     # KVM; the daemon, Spark and the guests all run as the runner user.
     name: Rust kernel (Spark, KVM)
@@ -253,65 +212,6 @@ jobs:
         name: rust-kernel-logs
         path: ${{ runner.temp }}/rk-e2e/*.log
         retention-days: 14
-  guest-tests:
-    name: Guest storage tests
-    environment: kvm
-    runs-on:
-    - self-hosted
-    - linux
-    - kvm
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Check KVM
-      run: |
-        test -e /dev/kvm || (echo "/dev/kvm not found" && exit 1)
-        test -r /dev/kvm && test -w /dev/kvm || (echo "Add runner user to kvm group: sudo usermod -aG kvm \$USER" && exit 1)
-        command -v firecracker
-    # The kernel and mkfs of this change, not a release.
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: kernel-linux
-        path: ${{ runner.temp }}/artifacts/kernel-linux
-    - name: Check the download is kernel-build's
-      run: python3 scripts/release/artifact-digest.py verify "$KERNEL_LINUX" "$RUNNER_TEMP/artifacts/kernel-linux"
-      env:
-        KERNEL_LINUX: ${{ needs.kernel-build.outputs.kernel_linux_sha256 }}
-    - name: Restore tested kernel
-      run: tar -xzf "$RUNNER_TEMP/artifacts/kernel-linux/kernel-linux.tar.gz" kernel/output
-    - name: Build guest programs
-      run: python3 tests/guest/suite.py build --out "$RUNNER_TEMP/guest-bin"
-    # Boots each program of tests/guest/suite.py on a fresh disk, then again
-    # on the same disk for its restart check; each disk is removed after its
-    # case, so the largest (6 GiB, sparse) is the most the job holds at once.
-    - name: Run guest tests
-      run: |
-        python3 tests/guest/suite.py run --bin "$RUNNER_TEMP/guest-bin" \
-          --kernel kernel/output/platform/pc/bin/kernel.elf \
-          --mkfs kernel/output/tools/bin/mkfs \
-          --firecracker "$(command -v firecracker)" \
-          --work "$RUNNER_TEMP/guest-work"
-    - name: Upload guest logs
-      if: failure()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: guest-test-logs
-        path: ${{ runner.temp }}/guest-work
-        retention-days: 7
-    - name: Remove guest work
-      if: always()
-      run: rm -rf "$RUNNER_TEMP/guest-bin" "$RUNNER_TEMP/guest-work"
-    # Self-hosted KVM runner: never for pull requests from forks, whose
-    # workflow changes it would run. A maintainer pushes such a branch here.
-    # A fork can edit these lines, so the runner job-started hook
-    # (scripts/release/kvm-runner-guard.py) is what enforces it.
-    if: inputs.full && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs:
-    - lint
-    - unit-tests
-    - kernel-build
   e2e-tests:
     name: E2E Tests
     environment: kvm
@@ -337,8 +237,13 @@ jobs:
     # the runner when a job is cancelled.
     - name: Remove what earlier test runs left on the runner
       run: python3 scripts/release/kvm-runner-cleanup.py
+    # The hook that keeps fork jobs off this runner is a copy installed on
+    # the machine: a release is when a stale copy gets noticed.
+    - name: Check the installed runner guard is this revision's
+      if: github.workflow == 'Build release candidate'
+      run: python3 scripts/release/kvm-runner-guard.py check-installed
     # This runner has no gh, so only the SHA-256 that spark.lock and
-    # kernel/rust-kernel.lock pin is checked here. That is enough: the lock
+    # rust-kernel.lock pin is checked here. That is enough: the lock
     # files come from the reviewed checkout, and the GitHub-hosted rust-kernel
     # job verifies the attestation of the same pinned bytes on every change.
     - name: The pinned Spark, Rust kernel and burrow, digests checked
@@ -406,12 +311,9 @@ jobs:
     - lint
     - unit-tests
     - vuln-check
-    - kernel-build
     - rust-kernel
-    - guest-tests
     - e2e-tests
     - release-tests
-    - kernel-host-tests
     steps:
     - name: Require expected jobs
       run: |-
@@ -419,7 +321,7 @@ jobs:
         import json,os
         jobs=json.loads(os.environ["JOBS"])
         full=os.environ["FULL"]=="true"
-        optional={"kernel-build","kernel-host-tests","guest-tests","e2e-tests"} if not full else set()
+        optional={"e2e-tests"} if not full else set()
         bad={k:v["result"] for k,v in jobs.items() if v["result"]!="success" and not(k in optional and v["result"]=="skipped")}
         if bad and os.environ["FORK"]=="true":
           print("::error::KVM tests do not run for pull requests from forks; a maintainer must push the branch to this repository")
@@ -429,20 +331,3 @@ jobs:
         JOBS: ${{ toJSON(needs) }}
         FULL: ${{ inputs.full }}
         FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-  kernel-host-tests:
-    name: Kernel host tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Install host test toolchain
-      run: |-
-        sudo apt-get update -q
-        sudo apt-get install -y gcc-multilib nasm ent
-    - name: Build test code generator
-      run: make -C kernel contgen
-    - name: Run kernel host suite
-      run: make test-kernel
-    if: inputs.full

@@ -23,8 +23,6 @@ EXECUTABLES = {
     "bin/jerboa",
     "bin/jerboad",
     "bin/spark",
-    "bin/tools/mkfs",
-    "bin/tools/dump",
 }
 
 
@@ -168,7 +166,6 @@ def create_archive(bundle: pathlib.Path, archive: pathlib.Path, epoch: int) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jerboa-dir", required=True, type=pathlib.Path)
-    parser.add_argument("--tools-dir", required=True, type=pathlib.Path)
     parser.add_argument("--spark-package", required=True, type=pathlib.Path)
     parser.add_argument("--output-dir", required=True, type=pathlib.Path)
     parser.add_argument("--version", required=True)
@@ -188,13 +185,9 @@ def main() -> None:
         raise SystemExit(f"output already exists (refusing to overwrite): {args.output_dir}")
 
     validate_input_tree(args.jerboa_dir, "Jerboa input")
-    validate_input_tree(args.tools_dir, "tools input")
     validate_input_tree(args.spark_package, "Spark input")
     for name in ("jerboa", "jerboad"):
         require_file(args.jerboa_dir / name, name)
-    for name in ("mkfs", "dump", "kernel.img", "boot.img", "platform.txt", "kernel-version.txt",
-                 "THIRD_PARTY_LICENSES"):
-        require_file(args.tools_dir / name, f"tool {name}")
     for name in ("bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib", "manifest.json"):
         require_file(args.spark_package / name, f"Spark {name}")
     verify_upstream_checksums(args.spark_package)
@@ -208,7 +201,6 @@ def main() -> None:
     (bundle / "bin").mkdir(parents=True)
     shutil.copy2(args.jerboa_dir / "jerboa", bundle / "bin/jerboa")
     shutil.copy2(args.jerboa_dir / "jerboad", bundle / "bin/jerboad")
-    copy_tree(args.tools_dir, bundle / "bin/tools")
     shutil.copy2(args.spark_package / "bin/spark", bundle / "bin/spark")
     copy_tree(args.spark_package / "lib", bundle / "lib")
     metadata = bundle / "share/spark"

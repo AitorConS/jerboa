@@ -68,12 +68,6 @@ func WithFCTrustedImages(fn TrustedImageFunc) FCOption {
 	return func(m *FirecrackerManager) { m.trustedImage = fn }
 }
 
-// WithFCJerboaKernel names the Rust kernel that boots images built for it
-// (image kernel "jerboa"). Empty: such images are refused.
-func WithFCJerboaKernel(path string) FCOption {
-	return func(m *FirecrackerManager) { m.jerboaKernel = path }
-}
-
 // WithFCDiskDir sets the directory for per-VM private root disks. It should be
 // on the same filesystem as the image store so disks can be cloned instead of
 // copied. Empty uses the system temp dir.
@@ -94,10 +88,8 @@ type FirecrackerManager struct {
 	trustedImage TrustedImageFunc
 	store        Store
 	fcBin        string
+	// kernelImage is the Rust kernel every VM boots.
 	kernelImage  string
-	// jerboaKernel is the Rust kernel, for images built for it; empty when
-	// the daemon was given none.
-	jerboaKernel string
 	fcSecurity   json.RawMessage
 	fcDefaultDNS string
 	// noPeerControl records that the VMM rejected security.unix_control
@@ -133,7 +125,7 @@ type FirecrackerManager struct {
 
 // NewFirecrackerManager returns a FirecrackerManager.
 // fcBin is the path to the firecracker binary.
-// kernelImage is the path to a Firecracker-compatible vmlinux ELF kernel.
+// kernelImage is the path to the Rust kernel, an ELF that Spark loads.
 func NewFirecrackerManager(fcBin, kernelImage string, opts ...FCOption) *FirecrackerManager {
 	m := &FirecrackerManager{
 		store:             NewMemoryStore(),
@@ -293,6 +285,13 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		v.SetExplicitStop()
 		_ = cmd.Process.Kill()
 		m.monitor(v, cmd, exit, sockPath, cfgPath, vmmLog, rootfs)
+	}
+	// The VMM outlives a daemon that dies while it boots. Recording its pid
+	// now, while the VM is still starting, lets the next daemon start adopt
+	// it (or find it gone) instead of leaving a process nothing knows of.
+	if err := m.store.Save(v); err != nil {
+		abort()
+		return fmt.Errorf(vmmName+" start %s: record starting state: %w", id, err)
 	}
 	if err := awaitFCReady(ctx, sockPath, exit); err != nil {
 		// Before abort: the monitor deletes the config the VMM is asked about.

@@ -68,8 +68,8 @@ recognizes these messages and prints an explanation automatically.
 
 ## What A Build Produces
 
-`jerboa build` assembles three things into a bootable **TFS disk image** (the
-Nanos filesystem), using the `mkfs` tool from the kernel toolchain:
+`jerboa build` assembles three things into a bootable **Burrow disk image** (the
+Rust kernel's file system), which the daemon writes with `burrow mkfs`:
 
 1. **Your program** — a Linux ELF binary (compiled from your source, taken
    from a package, or given directly as a file path).
@@ -281,7 +281,7 @@ VM. It turns "the build succeeded but does it boot?" into part of the build.
 ## Volumes And Seeding
 
 Everything inside the root image is **ephemeral** — it lives and dies with the
-VM. For data that must survive `jerboa rm`, mount a **volume** (a separate TFS
+VM. For data that must survive `jerboa rm`, mount a **volume** (a separate Burrow
 disk):
 
 ```sh
@@ -364,8 +364,6 @@ pkgs = []                # packages to include (e.g. ["eyberg/postgresql:11.3.0"
 pkg_source = "ops"       # "ops" (default) or "jerboa"
 disk_size = "1G"         # boot disk size each VM gets (free space for runtime writes);
                          # the stored image holds only its contents
-layout = "compact"       # C-kernel images only: "compact" (default: Spark loads the
-                         # kernel) or "standard" (BIOS boot code)
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
                          # (node/python/raw); `jerboa build --size-report` shows what is left
 dirs = ["/data"]         # empty directories to create (mount points, scratch paths)

@@ -43,8 +43,7 @@ signed package is published, use the DMG or the source build below. See the
 
 ## Build and run
 
-Build Jerboa and the ARM64 kernel with `./scripts/build-macos.sh`. If the native
-tools already exist, rebuilding only the CLI and daemon is sufficient:
+Build Jerboa with `./scripts/build-macos.sh`, or the CLI and daemon directly:
 
 ```sh
 go build -o dist/macos-arm64/ ./cmd/jerboa ./cmd/jerboad
@@ -58,46 +57,34 @@ The launcher resolves `JERBOA_SPARK_BIN`, then a `spark` executable
 beside `jerboad`, then PATH or `/opt/homebrew/bin`. It records the absolute path
 in the launchd service. Keep Spark and its native dependencies in place.
 
-Foreground operation permits explicit kernel and policy selection:
+## The Rust kernel
+
+Spark boots Jerboa's kernel, written in Rust, on every platform. The daemon
+needs the kernel and the `burrow` tool:
 
 ```sh
 ./dist/macos-arm64/jerboad \
   --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
-  --tools-dir "$PWD/dist/macos-arm64/tools"
-```
-
-On macOS the C kernel is `tools/kernel.img`, an ARM64 ELF; `--spark-kernel`
-overrides it. macOS is the only platform where Spark boots the C kernel: Linux
-and Windows boot only the Rust kernel. The executable retains Spark's own code-signing and entitlement
-requirements; Jerboa does not rebuild or re-sign it.
-
-## The Rust kernel (preview)
-
-Jerboa's new kernel, written in Rust, boots on Spark. An image is built for it
-with `--kernel jerboa` (the default on Linux and Windows, where it is the only
-kernel), and the daemon needs the kernel and the `burrow` tool:
-
-```sh
-./dist/macos-arm64/jerboad \
-  --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
-  --tools-dir "$PWD/dist/macos-arm64/tools" \
   --jerboa-kernel /path/to/jkernel.boot \
   --burrow /path/to/burrow
-./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --kernel jerboa
+./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64
 ./dist/macos-arm64/jerboa run hello:latest -p 127.0.0.1:8080:8080 -e KEY=VALUE
 ```
+
+The executable retains Spark's own code-signing and entitlement requirements;
+Jerboa does not rebuild or re-sign it.
 
 Give the daemon `jkernel.boot`, which the kernel's `cargo xtask build` writes
 beside `jkernel`: the same kernel without its debug sections, 1.5 MB instead
 of 25. The kernel this version of Jerboa is tested with is the release that
-`kernel/rust-kernel.lock` pins; `scripts/rust-kernel.sh DIR` downloads it and
+`rust-kernel.lock` pins; `scripts/rust-kernel.sh DIR` downloads it and
 `burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
 `DIR/jkernel-aarch64.boot` and `DIR/burrow` to pass to the daemon. Spark keeps the kernel file in memory while the machine runs, so
 `jkernel` costs each machine about 24 MB more on the host.
 
 The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
-schema version 2), and the daemon boots that kernel for it; images without
-the field keep booting the C kernel. Spark must offer the `v1` profile
+schema version 2). An image of the C kernel, which Jerboa no longer has,
+is refused with a message to rebuild it. Spark must offer the `v1` profile
 (`spark --capabilities`), through which the kernel receives the environment,
 network and mounts. `jerboa stop` delivers `SIGTERM` to the program, which the
 kernel then shuts down cleanly.
@@ -111,23 +98,17 @@ The memory the program frees goes back to macOS about two seconds later:
 the kernel reports free blocks of 2 MiB and more through a virtio-balloon
 and Spark drops what is behind them, so the VM's footprint follows what the
 program uses instead of staying at its peak. `jerboad --memory-reclaim=false`
-leaves the device out. VMs of the C kernel on Spark do not get it, nor do
-VMs on a Spark whose `spark --capabilities` does not list `memory_reclaim`.
+leaves the device out. VMs on a Spark whose `spark --capabilities` does not list `memory_reclaim`.
 
 Volumes (`-v`) hold Burrow, the new kernel's file system. A new volume is
 formatted with it on the first `run` that mounts it writable, with the
-volume's label; a volume that holds Burrow is mounted as it is. A volume of
-the C kernel's file system (TFS) is refused with the way across:
-`jerboa volume convert NAME` copies it into Burrow, verifies the copy and
-keeps the TFS disk beside it as `disk-tfs.img`, the way back to the C
-kernel until the volume is removed (what the program writes after the
-conversion is not in it). A converted volume is not mounted by images of
-the C kernel. An empty volume mounted `:ro` is refused, as it is for the C
-kernel.
+volume's label; a volume that holds Burrow is mounted as it is. A volume
+of the C kernel's file system (TFS) is refused: Jerboa no longer reads it.
+An empty volume mounted `:ro` is refused.
 
 Not yet supported for these images, and refused with that reason:
-snapshots (`a VM of the jerboa kernel`). An older daemon that does not
-know `--kernel` builds for the C kernel; the CLI notices and says to update
+snapshots (`a VM of the jerboa kernel`). An older daemon that still
+builds for the C kernel is noticed by the CLI, which says to update
 `jerboad`.
 
 ## Supported behavior
@@ -336,8 +317,8 @@ network suffix: `database.app` assigned to `postgres` wins over service
 is tried within that same scope. Explicit caller scope never switches networks.
 Unscoped dotted queries infer their scope from the final suffix.
 
-For an isolated build, put the rebuilt CLI and daemon in a separate directory
-and link its `tools` directory to the existing ARM64 tools. Set
+For an isolated build, put the rebuilt CLI and daemon in a separate directory.
+Set
 `JERBOA_TEST_BIN` to that directory and `JERBOA_SPARK_BIN` to the signed
 Spark executable. `test-spark-network.py` covers IPAM, IP/name/alias
 traffic, isolation, unpublished health, TCP/UDP bindings and collisions,

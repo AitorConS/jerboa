@@ -391,24 +391,15 @@ func readNativeFCNetStats(socket string) (int64, int64) {
 	return metrics.RX, metrics.TX
 }
 
-// bootKernel is the kernel a VM of cfg boots: the one its image was built
-// for.
-func (m *FirecrackerManager) bootKernel(cfg Config) string {
-	if cfg.ImageKernel == imageKernelJerboa {
-		return m.jerboaKernel
-	}
-	return m.kernelImage
-}
-
 // validateImageKernel accepts the Rust kernel when the daemon was given it
 // and Spark boots the v1 profile, where the kernel takes its configuration
 // on the control channel.
 func (m *FirecrackerManager) validateImageKernel() error {
-	if m.jerboaKernel == "" {
+	if m.kernelImage == "" {
 		return fmt.Errorf("the image is for the jerboa kernel and this daemon has none; start jerboad with --jerboa-kernel PATH")
 	}
-	if info, err := os.Stat(m.jerboaKernel); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("the image is for the jerboa kernel, which is not at %s", m.jerboaKernel)
+	if info, err := os.Stat(m.kernelImage); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the image is for the jerboa kernel, which is not at %s", m.kernelImage)
 	}
 	if !slices.Contains(m.fcCapabilities().Profiles, "v1") {
 		return fmt.Errorf("the image is for the jerboa kernel, which needs a Spark that boots the v1 profile; update Spark")
@@ -423,7 +414,7 @@ func (m *FirecrackerManager) validateFCPlatform(cfg Config) error {
 	if err := m.ValidateImageKernel(cfg.ImageKernel); err != nil {
 		return err
 	}
-	if err := validateHostConfig(cfg, m.bootKernel(cfg)); err != nil {
+	if err := validateHostConfig(cfg, m.kernelImage); err != nil {
 		return err
 	}
 	mem, err := parseMiB(cfg.Memory)
@@ -537,13 +528,10 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	c := nativeFCConfig{Firmware: map[string]string{}}
-	if cfg.ImageKernel == imageKernelJerboa {
-		// Spark turns the firmware files below into the control channel's
-		// CONFIG for a v1 guest: the same settings, another way in.
-		c.Profile = "v1"
-	}
-	c.BootSource.Kernel, err = filepath.Abs(m.bootKernel(cfg))
+	// Spark turns the firmware files below into the control channel's CONFIG
+	// for a v1 guest: the same settings, another way in.
+	c := nativeFCConfig{Firmware: map[string]string{}, Profile: "v1"}
+	c.BootSource.Kernel, err = filepath.Abs(m.kernelImage)
 	if err != nil {
 		return "", fmt.Errorf("resolve kernel path: %w", err)
 	}
@@ -557,10 +545,9 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 		return "", err
 	}
 	c.Machine.PowerButton = true
-	// The Rust kernel reports free memory; the C kernel's balloon driver
-	// was never run on Spark, so its VMs keep the machine they had. A Spark
-	// that does not announce the balloon would refuse the whole config.
-	c.Machine.MemoryReclaim = cfg.ImageKernel == imageKernelJerboa && MemoryReclaim() && m.fcCapabilities().MemoryReclaim
+	// The Rust kernel reports free memory. A Spark that does not announce
+	// the balloon would refuse the whole config.
+	c.Machine.MemoryReclaim = MemoryReclaim() && m.fcCapabilities().MemoryReclaim
 	c.Drives = []fcDrive{{DriveID: "rootfs", PathOnHost: rootfs, IsRootDevice: true}}
 	for i, vol := range cfg.Volumes {
 		p, err := filepath.Abs(vol.DiskPath)

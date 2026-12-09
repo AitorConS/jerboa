@@ -25,7 +25,7 @@ func leaveUntagged(t *testing.T, storePath string) {
 	require.NoError(t, err)
 	disk := filepath.Join(t.TempDir(), "old.img")
 	require.NoError(t, os.WriteFile(disk, []byte("an older build of the image"), 0o600))
-	m := image.Manifest{SchemaVersion: 1, Name: "old", Tag: "x", Created: time.Now(), Config: image.Config{Memory: "256M", CPUs: 1}}
+	m := image.Manifest{SchemaVersion: image.SchemaKernel, Kernel: image.KernelJerboa, Name: "old", Tag: "x", Created: time.Now(), Config: image.Config{Memory: "256M", CPUs: 1}}
 	require.NoError(t, store.Put("old", "x", m, disk))
 	refs := map[string]string{}
 	data, err := os.ReadFile(filepath.Join(storePath, "refs.json"))

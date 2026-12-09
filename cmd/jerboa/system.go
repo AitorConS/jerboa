@@ -61,7 +61,8 @@ var usageLabels = map[string]string{
 	"volumes":     "Volumes",
 	"snapshots":   "Snapshots",
 	"build-cache": "Build cache",
-	"tools":       "Kernel tools",
+	// Reported by daemons from before the Rust kernel.
+	"tools": "Kernel tools",
 }
 
 func renderDF(out io.Writer, df api.SystemDF) error {

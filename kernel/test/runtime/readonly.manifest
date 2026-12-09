@@ -1,9 +1,0 @@
-(
-    children:(
-              readonly:(contents:(host:output/test/runtime/bin/readonly)))
-    program:/readonly
-    fault:t
-    arguments:[readonly]
-    environment:(USER:bobby PWD:/)
-    readonly_rootfs:t
-)

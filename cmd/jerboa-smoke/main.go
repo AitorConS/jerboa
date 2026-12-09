@@ -86,7 +86,7 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "smoke setup failed (write kernel): %v\n", err)
 		return 2
 	}
-	mgr := vm.NewFirecrackerManager("fake-spark", "", vm.WithFCCommandFunc(vmtest.Command("block")), vm.WithFCJerboaKernel(kernel), vm.WithFCDiskDir(baseDir))
+	mgr := vm.NewFirecrackerManager("fake-spark", kernel, vm.WithFCCommandFunc(vmtest.Command("block")), vm.WithFCDiskDir(baseDir))
 	srv, err := apiserver.NewServer(mgr, netStore, socketPath, nil, "smoke")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "smoke setup failed (start api server): %v\n", err)
@@ -182,10 +182,9 @@ func run() int {
 
 	addCmd(runUni, add, "rmi", "rmi", "hello:latest")
 
-	skip("build", "requires mkfs/kernel artifacts in host environment")
+	skip("build", "requires the burrow tool and the kernel in the host environment")
 	addCmd(runUni, add, "pkg list", "pkg", "list")
 	skip("pkg search/get/push", "package index/network dependent")
-	skip("kernel", "remote kernel release interaction")
 
 	printResults(results)
 

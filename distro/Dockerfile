@@ -1,5 +1,5 @@
 # Builds the dedicated jerboa WSL2 root filesystem: a self-contained Linux
-# environment with jerboad, qemu, firecracker, and the kernel build toolchain.
+# environment with jerboad, qemu and firecracker.
 # distro/build.sh exports this image's filesystem to a tarball that the client
 # imports with `wsl --import`, the way Docker Desktop ships its own distro.
 # Pinned by digest (the ubuntu:24.04 multi-arch index, as in packages.yml):
@@ -53,10 +53,6 @@ RUN chmod 0755 /usr/local/bin/jerboad
 # Jerboa's own license and notice and the license texts of the Go modules
 # linked into jerboad, staged by distro/build.sh.
 COPY LICENSE NOTICE THIRD_PARTY_LICENSES-go.txt /usr/local/share/doc/jerboa/
-
-# Kernel build toolchain at the daemon's default cache dir (root's home), so
-# image builds and the firecracker kernel resolve locally without downloads.
-COPY tools/ /root/.jerboa/tools/
 
 # A dedicated interactive user; the daemon itself runs as root for firecracker.
 RUN useradd -m -s /bin/bash jerboa

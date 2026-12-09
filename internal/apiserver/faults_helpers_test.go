@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -332,9 +333,10 @@ func arm64ELF() []byte {
 	return b
 }
 
-// okMkfs stands in for the kernel toolchain: it writes a disk and succeeds.
-func okMkfs(ctx context.Context, imgPath, _ string, manifest string) *exec.Cmd {
-	if err := os.WriteFile(imgPath, []byte("fake-disk:"+manifest), 0o600); err != nil {
+// quietBurrow stands in for the burrow tool: mkfs writes a file system at
+// the image it names, with its arguments, and succeeds without a word.
+func quietBurrow(ctx context.Context, args ...string) *exec.Cmd {
+	if len(args) < 2 || args[0] != "mkfs" || os.WriteFile(args[1], []byte("BURROWFS "+strings.Join(args, " ")), 0o600) != nil {
 		return exec.CommandContext(ctx, "false")
 	}
 	return exec.CommandContext(ctx, "true")

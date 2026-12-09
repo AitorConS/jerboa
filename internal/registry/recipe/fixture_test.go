@@ -6,9 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"testing"
 
@@ -35,20 +35,14 @@ func TestWriteWorkerFixture(t *testing.T) {
 	if out == "" {
 		t.Skip("set JERBOA_WORKER_FIXTURE to regenerate the Worker test fixture")
 	}
-	contents := map[string][]byte{
-		"program": []byte("\x7fELF program bytes"),
-		"lib":     bytes.Repeat([]byte("library text "), 8000),
-		"empty":   {},
-		"boot":    []byte("boot image"),
-		"kernel":  []byte("kernel image"),
-	}
+	// A disk of a chunk, a chunk of zeros and a short last chunk.
+	chunks := [][]byte{bytes.Repeat([]byte("superblock "), ChunkSize/11+1)[:ChunkSize], []byte("the last chunk")}
 	w, err := pack.NewWriter(zstd.SpeedDefault)
 	require.NoError(t, err)
-	digests := map[string]string{}
-	for _, name := range []string{"program", "lib", "empty", "boot", "kernel"} {
-		data := contents[name]
-		digests[name] = digestOf(data)
-		require.NoError(t, w.Add(pack.Blob{Digest: digests[name], Size: int64(len(data)),
+	var digests []string
+	for _, data := range chunks {
+		digests = append(digests, digestOf(data))
+		require.NoError(t, w.Add(pack.Blob{Digest: digestOf(data), Size: int64(len(data)),
 			Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }}))
 	}
 	packs := w.Close()
@@ -56,17 +50,19 @@ func TestWriteWorkerFixture(t *testing.T) {
 	upload, err := pack.EncodeUpload(packs[0])
 	require.NoError(t, err)
 
+	disk := slices.Concat(chunks[0], make([]byte, ChunkSize), chunks[1])
+	manifest, err := json.Marshal(diskManifest{ChunkSize: ChunkSize, Chunks: []string{digests[0], "zero:1", digests[1]}})
+	require.NoError(t, err)
 	r := &Recipe{
 		SchemaVersion: SchemaVersion, MediaType: MediaType,
-		Platform: "linux/amd64", Architecture: "amd64", Layout: image.LayoutCompact,
-		Config:  image.Config{Memory: "256M", CPUs: 1},
-		Toolset: Toolset{Version: "v0.2.3", Boot: digests["boot"], Kernel: digests["kernel"]},
-		Manifest: fmt.Sprintf("(\n    children:(\n        lib:(contents:(host:\"blob:%s\"))\n        empty:(contents:(host:\"blob:%s\"))\n        program:(contents:(host:\"blob:%s\"))\n    )\n    program:/program\n)",
-			digests["lib"], digests["empty"], digests["program"]),
-		DiskDigest: digestOf([]byte("disk")), DiskSize: 4,
+		Platform: "linux/amd64", Architecture: "amd64",
+		Config:     image.Config{Memory: "256M", CPUs: 1},
+		Toolset:    Toolset{Version: DiskToolset, Boot: EmptyDigest, Kernel: EmptyDigest},
+		Manifest:   string(manifest),
+		DiskDigest: digestOf(disk), DiskSize: int64(len(disk)),
 	}
-	for _, name := range []string{"program", "lib", "empty", "boot", "kernel"} {
-		r.Blobs = append(r.Blobs, Blob{Digest: digests[name], Size: int64(len(contents[name]))})
+	for i, data := range chunks {
+		r.Blobs = append(r.Blobs, Blob{Digest: digests[i], Size: int64(len(data))})
 	}
 	sort.Slice(r.Blobs, func(i, j int) bool { return r.Blobs[i].Digest < r.Blobs[j].Digest })
 	require.NoError(t, r.Validate())

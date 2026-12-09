@@ -40,8 +40,8 @@ func faultCfg(t *testing.T) Config {
 // with the Rust kernel at a fake path and boot disks in a private dir.
 func newFakeSparkManager(t *testing.T, cmd CommandFunc, opts ...FCOption) *FirecrackerManager {
 	t.Helper()
-	base := []FCOption{WithFCCommandFunc(cmd), WithFCJerboaKernel(fakeKernel(t)), WithFCDiskDir(t.TempDir())}
-	return NewFirecrackerManager("fake-spark", "", append(base, opts...)...)
+	base := []FCOption{WithFCCommandFunc(cmd), WithFCDiskDir(t.TempDir())}
+	return NewFirecrackerManager("fake-spark", fakeKernel(t), append(base, opts...)...)
 }
 
 // fakeManager is a Spark manager whose guests run until stopped (block) or

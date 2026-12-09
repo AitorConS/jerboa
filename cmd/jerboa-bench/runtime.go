@@ -155,11 +155,12 @@ func (j *jerboaRuntime) Prepare(ctx context.Context, app appConfig) (imageInfo, 
 	name := "jerboa-bench-" + sanitize(j.spec.Label)
 	args := j.cli("build", app.BinaryPath, "--name", name, "--tag", app.BinarySHA256[:12],
 		"--port", strconv.Itoa(app.GuestPort), "--memory", app.Memory)
+	// Both chose among the C kernel's images, which Jerboa no longer builds.
 	if l := j.spec.Opts["layout"]; l != "" {
-		args = append(args, "--layout", l)
+		return info, fmt.Errorf("layout %q: image layouts were for the C kernel, which Jerboa no longer builds", l)
 	}
-	if k := j.spec.Opts["kernel"]; k != "" {
-		args = append(args, "--kernel", k)
+	if k := j.spec.Opts["kernel"]; k != "" && k != "jerboa" {
+		return info, fmt.Errorf("kernel %q: Jerboa builds images for the jerboa kernel only", k)
 	}
 	out, err := command(ctx, j.bin, args...)
 	if err != nil {

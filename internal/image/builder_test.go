@@ -29,7 +29,7 @@ func failureCmd() *exec.Cmd {
 }
 
 func TestBuildManifest_NoPkgFiles(t *testing.T) {
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello")})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello")})
 	require.Contains(t, got, "program:/program")
 	require.Contains(t, got, "program:(contents:(host:")
 	require.NotContains(t, got, "node")
@@ -40,7 +40,7 @@ func TestBuildManifest_WithPkgFiles(t *testing.T) {
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages/node/20.11.0/files/bin/node"), GuestPath: "node"},
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages/node/20.11.0/files/lib/libnode.so"), GuestPath: "libnode.so"},
 	}
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
 	require.Contains(t, got, "program:/program")
 	require.Contains(t, got, "node:(contents:(host:")
 	require.Contains(t, got, "libnode.so:(contents:(host:")
@@ -54,7 +54,7 @@ func TestBuildManifest_ProgramPath(t *testing.T) {
 		{HostPath: filepath.FromSlash("/pkgs/postgres/sysroot/usr/local/postgresql/bin/postgres"), GuestPath: "usr/local/postgresql/bin/postgres"},
 		{HostPath: filepath.FromSlash("/pkgs/postgres/sysroot/usr/local/postgresql/lib/libpq.so.5"), GuestPath: "usr/local/postgresql/lib/libpq.so.5"},
 	}
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath:  filepath.FromSlash("/pkgs/postgres/sysroot/usr/local/postgresql/bin/postgres"),
 		ProgramPath: "usr/local/postgresql/bin/postgres",
 		PkgFiles:    pkgFiles,
@@ -72,7 +72,7 @@ func TestBuildManifest_ProgramPathRootFallback(t *testing.T) {
 	// A ProgramPath that normalizes to the image root must not produce program:/
 	// or place the binary at "". It falls back to the flat /program layout.
 	for _, p := range []string{"/", ".", "bin/.."} {
-		got := BuildManifest(BuildConfig{
+		got := manifestOf(BuildConfig{
 			BinaryPath:  filepath.FromSlash("/usr/bin/hello"),
 			ProgramPath: p,
 		})
@@ -87,7 +87,7 @@ func TestBuildManifest_OpsSysrootPkgFiles(t *testing.T) {
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages-ops/eyberg/node_v16/files/sysroot/lib/x86_64-linux-gnu/libnss_dns.so.2"), GuestPath: "lib/x86_64-linux-gnu/libnss_dns.so.2"},
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages-ops/eyberg/node_v16/files/sysroot/etc/ssl/certs/ca-certificates.crt"), GuestPath: "etc/ssl/certs/ca-certificates.crt"},
 	}
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
 	require.Contains(t, got, "node:(contents:(host:")
 	// Nested tree — no slash-separated flat manifest keys (the Nanos parser rejects them).
 	// Check key form "foo/bar:" is absent; host path may still contain the substring.
@@ -100,40 +100,12 @@ func TestBuildManifest_OpsSysrootPkgFiles(t *testing.T) {
 	require.Contains(t, got, "ca-certificates.crt:(contents:(host:")
 }
 
-func TestBuildVolumeManifest(t *testing.T) {
-	files := []pkg.File{
-		{HostPath: filepath.FromSlash("/seed/PG_VERSION"), GuestPath: "PG_VERSION"},
-		{HostPath: filepath.FromSlash("/seed/base/1/PG_VERSION"), GuestPath: "base/1/PG_VERSION"},
-		{GuestPath: "pg_wal", IsDir: true},
-	}
-	got := BuildVolumeManifest(files)
-
-	// Children-only: no program, no arguments, no environment sections.
-	require.Contains(t, got, "children:(")
-	require.NotContains(t, got, "program:")
-	require.NotContains(t, got, "arguments:")
-	require.NotContains(t, got, "environment:")
-
-	// Files placed at their guest path; nested dirs become nested children.
-	require.Contains(t, got, "PG_VERSION:(contents:(host:")
-	require.Contains(t, got, "base:(\n")
-	require.Contains(t, got, "1:(\n")
-	// Empty directory node present (a child scope with no contents host).
-	require.Contains(t, got, "pg_wal:(")
-}
-
-func TestBuildVolumeManifest_Empty(t *testing.T) {
-	got := BuildVolumeManifest(nil)
-	require.Contains(t, got, "children:(")
-	require.NotContains(t, got, "contents:(host:")
-}
-
 func TestBuildManifest_NamesWithSpecialChars(t *testing.T) {
 	pkgFiles := []pkg.File{
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages-ops/eyberg/python_3.10.6/files/sysroot/usr/lib/python3.10/site-packages/jaraco/text/Lorem ipsum.txt"), GuestPath: "usr/lib/python3.10/site-packages/jaraco/text/Lorem ipsum.txt"},
 		{HostPath: filepath.FromSlash("/home/user/.jerboa/packages-ops/eyberg/python_3.10.6/files/sysroot/usr/lib/python3.10/site-packages/setuptools/script (dev).tmpl"), GuestPath: "usr/lib/python3.10/site-packages/setuptools/script (dev).tmpl"},
 	}
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello"), PkgFiles: pkgFiles})
 
 	// Names containing characters the tuple parser treats as terminators
 	// (whitespace, parens) must be quoted, or the parser misreads them —
@@ -168,7 +140,7 @@ func TestBuildManifest_PkgFilesIntegration(t *testing.T) {
 		{HostPath: binPath, GuestPath: "myapp"},
 		{HostPath: libPath, GuestPath: "libmyapp.so"},
 	}
-	got := BuildManifest(BuildConfig{BinaryPath: binPath, PkgFiles: pkgFiles})
+	got := manifestOf(BuildConfig{BinaryPath: binPath, PkgFiles: pkgFiles})
 
 	require.Contains(t, got, "myapp:(contents:(host:")
 	require.Contains(t, got, "libmyapp.so:(contents:(host:")
@@ -184,7 +156,7 @@ func TestBuildManifest_WithEnv(t *testing.T) {
 		"PYTHONPATH":       "/packages",
 		"PYTHONUNBUFFERED": "1",
 	}
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/python3"),
 		Env:        env,
 	})
@@ -200,7 +172,7 @@ func TestBuildManifest_WithEnv(t *testing.T) {
 // A port no longer bakes a static network section into the manifest; the IP
 // is injected at run time (fw_cfg / boot args) from the daemon-assigned TAP IP.
 func TestBuildManifest_WithPortHasNoBakedNetwork(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/python3"),
 		Port:       8080,
 	})
@@ -209,17 +181,17 @@ func TestBuildManifest_WithPortHasNoBakedNetwork(t *testing.T) {
 }
 
 func TestBuildManifest_NoPortNoNetwork(t *testing.T) {
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/python3")})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/python3")})
 	require.NotContains(t, got, "network:(")
 }
 
 func TestBuildManifest_NoArgsNoArguments(t *testing.T) {
-	got := BuildManifest(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello")})
+	got := manifestOf(BuildConfig{BinaryPath: filepath.FromSlash("/usr/bin/hello")})
 	require.NotContains(t, got, "arguments:(")
 }
 
 func TestBuildManifest_EntrypointOnly(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/node"),
 		Entrypoint: "server.js",
 	})
@@ -227,7 +199,7 @@ func TestBuildManifest_EntrypointOnly(t *testing.T) {
 }
 
 func TestBuildManifest_ArgsOnly(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/java"),
 		Args:       []string{"-jar", "/app.jar"},
 	})
@@ -235,7 +207,7 @@ func TestBuildManifest_ArgsOnly(t *testing.T) {
 }
 
 func TestBuildManifest_EntrypointAndArgs(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/python3"),
 		Entrypoint: "main.py",
 		Args:       []string{"--verbose"},
@@ -244,7 +216,7 @@ func TestBuildManifest_EntrypointAndArgs(t *testing.T) {
 }
 
 func TestBuildManifest_ArgsWithSpaceQuoted(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/java"),
 		Args:       []string{"-jar", "/My App.jar"},
 	})
@@ -253,7 +225,7 @@ func TestBuildManifest_ArgsWithSpaceQuoted(t *testing.T) {
 
 func TestBuildManifest_DiskSizeIsNotPadding(t *testing.T) {
 	// disk_size is applied when a VM starts; the stored image is not padded.
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/mysqld"),
 		DiskSize:   "512M",
 	})
@@ -262,13 +234,13 @@ func TestBuildManifest_DiskSizeIsNotPadding(t *testing.T) {
 
 func TestBuildRecordsMinDiskSize(t *testing.T) {
 	m, err := NewBuilder(makeStore(t)).Build(context.Background(), BuildConfig{
-		Name: "db", BinaryPath: writeELF(t, t.TempDir()), MkfsRun: fakeMkfsRun(t), DiskSize: "1G",
+		Name: "db", BinaryPath: writeELF(t, t.TempDir()), BurrowRun: burrowRun(t), DiskSize: "1G",
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(1<<30), m.Config.MinDiskSize)
 
 	_, err = NewBuilder(makeStore(t)).Build(context.Background(), BuildConfig{
-		Name: "db", BinaryPath: writeELF(t, t.TempDir()), MkfsRun: fakeMkfsRun(t), DiskSize: "lots",
+		Name: "db", BinaryPath: writeELF(t, t.TempDir()), BurrowRun: burrowRun(t), DiskSize: "lots",
 	})
 	require.ErrorContains(t, err, "invalid disk size")
 }
@@ -289,7 +261,7 @@ func TestParseDiskSize(t *testing.T) {
 }
 
 func TestBuildManifest_NoDiskSize(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: filepath.FromSlash("/usr/bin/app"),
 	})
 	require.NotContains(t, got, "imagesize")
@@ -318,13 +290,24 @@ func TestManifestValue(t *testing.T) {
 }
 
 func TestBuildManifest_EmptyValues(t *testing.T) {
-	got := BuildManifest(BuildConfig{
+	got := manifestOf(BuildConfig{
 		BinaryPath: "/program",
 		Args:       []string{"--save", "", "--appendonly", "no", ""},
 		Env:        map[string]string{"EMPTY": ""},
 	})
 	require.Contains(t, got, `arguments:(0:/program 1:--save 2:"" 3:--appendonly 4:no 5:"")`)
 	require.Contains(t, got, `EMPTY:""`)
+}
+
+// manifestOf is the content description ContentUUID hashes, with host paths
+// as they are.
+func manifestOf(cfg BuildConfig) string {
+	return buildManifest(cfg, func(host string) string { return host })
+}
+
+// burrowRun is a burrow that writes an image and succeeds.
+func burrowRun(t *testing.T) BurrowFunc {
+	return (&fakeBurrow{}).run(t)
 }
 
 func TestNewBuilder(t *testing.T) {
@@ -347,18 +330,6 @@ func writeELF(t *testing.T, dir string) string {
 	return p
 }
 
-func fakeMkfsRun(t *testing.T) MkfsFunc {
-	t.Helper()
-	return func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd {
-		f, err := os.Create(imgPath)
-		require.NoError(t, err)
-		_, err = f.WriteString("fake disk")
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-		return successCmd()
-	}
-}
-
 func TestBuild_Success(t *testing.T) {
 	s := makeStore(t)
 	b := NewBuilder(s)
@@ -369,7 +340,7 @@ func TestBuild_Success(t *testing.T) {
 		Name:       "hello",
 		Tag:        "v1",
 		BinaryPath: binPath,
-		MkfsRun:    fakeMkfsRun(t),
+		BurrowRun:  burrowRun(t),
 		Memory:     "512M",
 		CPUs:       2,
 	}
@@ -393,7 +364,7 @@ func TestBuild_BakesPorts(t *testing.T) {
 	cfg := BuildConfig{
 		Name:       "svc",
 		BinaryPath: binPath,
-		MkfsRun:    fakeMkfsRun(t),
+		BurrowRun:  burrowRun(t),
 		Memory:     "512M",
 		CPUs:       2,
 		Ports:      []string{"5432:5432"},
@@ -413,7 +384,7 @@ func TestBuild_Defaults(t *testing.T) {
 	cfg := BuildConfig{
 		Name:       "hello",
 		BinaryPath: binPath,
-		MkfsRun:    fakeMkfsRun(t),
+		BurrowRun:  burrowRun(t),
 	}
 
 	m, err := b.Build(context.Background(), cfg)
@@ -423,68 +394,16 @@ func TestBuild_Defaults(t *testing.T) {
 	require.Equal(t, 1, m.Config.CPUs)
 }
 
-func TestBuild_WithPkgFiles(t *testing.T) {
-	s := makeStore(t)
-	b := NewBuilder(s)
-	dir := t.TempDir()
-	binPath := writeELF(t, dir)
-
-	pkgFile := filepath.Join(dir, "node")
-	require.NoError(t, os.WriteFile(pkgFile, []byte("nodebin"), 0o755))
-
-	mkfsRun := func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd {
-		require.Contains(t, manifest, "node:(contents:(host:")
-		f, err := os.Create(imgPath)
-		require.NoError(t, err)
-		_, err = f.WriteString("x")
-		require.NoError(t, err)
-		require.NoError(t, f.Close())
-		return successCmd()
-	}
-
-	cfg := BuildConfig{
-		Name:       "hello",
-		BinaryPath: binPath,
-		MkfsRun:    mkfsRun,
-		PkgFiles:   []pkg.File{{HostPath: pkgFile, GuestPath: "node"}},
-	}
-
-	m, err := b.Build(context.Background(), cfg)
-	require.NoError(t, err)
-	require.Equal(t, "hello", m.Name)
-}
-
-func TestBuild_ValidationError(t *testing.T) {
-	s := makeStore(t)
-	b := NewBuilder(s)
-
-	cases := []struct {
-		name string
-		cfg  BuildConfig
-	}{
-		{"missing name", BuildConfig{BinaryPath: "/bin/true", MkfsRun: func(context.Context, string, string, string) *exec.Cmd { return nil }}},
-		{"missing binary", BuildConfig{Name: "hello", MkfsRun: func(context.Context, string, string, string) *exec.Cmd { return nil }}},
-		{"missing mkfs", BuildConfig{Name: "hello", BinaryPath: "/bin/true"}},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := b.Build(context.Background(), tc.cfg)
-			require.Error(t, err)
-		})
-	}
-}
-
 // What jerboa run would refuse is not built.
 func TestBuild_RefusesRunDefaultsARunWouldRefuse(t *testing.T) {
 	b := NewBuilder(makeStore(t))
-	mkfs := func(context.Context, string, string, string) *exec.Cmd { return nil }
+	burrow := func(context.Context, ...string) *exec.Cmd { return nil }
 	for _, cfg := range []BuildConfig{
 		{Memory: "2048MB"},
 		{Memory: "1.5G"},
 		{CPUs: MaxCPUs + 1},
 	} {
-		cfg.Name, cfg.BinaryPath, cfg.MkfsRun, cfg.Layout = "hello", "/bin/true", mkfs, LayoutStandard
+		cfg.Name, cfg.BinaryPath, cfg.BurrowRun = "hello", "/bin/true", burrow
 		_, err := b.Build(context.Background(), cfg)
 		require.ErrorContains(t, err, "invalid default", "%+v", cfg)
 	}
@@ -500,7 +419,7 @@ func TestBuild_NotELF(t *testing.T) {
 	cfg := BuildConfig{
 		Name:       "hello",
 		BinaryPath: binPath,
-		MkfsRun:    func(context.Context, string, string, string) *exec.Cmd { return successCmd() },
+		BurrowRun:  burrowRun(t),
 	}
 
 	_, err := b.Build(context.Background(), cfg)
@@ -515,28 +434,11 @@ func TestBuild_ELFMissingFile(t *testing.T) {
 	cfg := BuildConfig{
 		Name:       "hello",
 		BinaryPath: "/nonexistent/path/to/binary",
-		MkfsRun:    func(context.Context, string, string, string) *exec.Cmd { return successCmd() },
+		BurrowRun:  burrowRun(t),
 	}
 
 	_, err := b.Build(context.Background(), cfg)
 	require.Error(t, err)
-}
-
-func TestBuild_MkfsFailure(t *testing.T) {
-	s := makeStore(t)
-	b := NewBuilder(s)
-	dir := t.TempDir()
-	binPath := writeELF(t, dir)
-
-	cfg := BuildConfig{
-		Name:       "hello",
-		BinaryPath: binPath,
-		MkfsRun:    func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd { return failureCmd() },
-	}
-
-	_, err := b.Build(context.Background(), cfg)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "mkfs")
 }
 
 func TestBuild_StorePutFailure(t *testing.T) {
@@ -560,35 +462,11 @@ func TestBuild_StorePutFailure(t *testing.T) {
 	cfg := BuildConfig{
 		Name:       "hello",
 		BinaryPath: binPath,
-		MkfsRun:    fakeMkfsRun(t),
+		BurrowRun:  burrowRun(t),
 	}
 
 	_, err = b.Build(context.Background(), cfg)
 	require.Error(t, err)
-}
-
-func TestValidateBuildConfig(t *testing.T) {
-	cases := []struct {
-		name    string
-		cfg     BuildConfig
-		wantErr bool
-	}{
-		{"valid", BuildConfig{Name: "a", BinaryPath: "/b", MkfsRun: func(context.Context, string, string, string) *exec.Cmd { return nil }}, false},
-		{"no name", BuildConfig{BinaryPath: "/b", MkfsRun: func(context.Context, string, string, string) *exec.Cmd { return nil }}, true},
-		{"no binary", BuildConfig{Name: "a", MkfsRun: func(context.Context, string, string, string) *exec.Cmd { return nil }}, true},
-		{"no mkfs", BuildConfig{Name: "a", BinaryPath: "/b"}, true},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateBuildConfig(tc.cfg)
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
 }
 
 func TestCheckELF(t *testing.T) {
@@ -630,24 +508,6 @@ func TestCheckELF(t *testing.T) {
 	})
 }
 
-func TestRunMkfs(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		mkfsRun := func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd {
-			return successCmd()
-		}
-		require.NoError(t, runMkfs(context.Background(), mkfsRun, "/tmp/img", "/tmp/bin", "manifest", nil))
-	})
-
-	t.Run("failure", func(t *testing.T) {
-		mkfsRun := func(ctx context.Context, imgPath, binaryPath string, manifest string) *exec.Cmd {
-			return failureCmd()
-		}
-		err := runMkfs(context.Background(), mkfsRun, "/tmp/img", "/tmp/bin", "manifest", nil)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "mkfs")
-	})
-}
-
 func TestContentUUIDDependsOnContentNotHostPaths(t *testing.T) {
 	layout := func(lib string) BuildConfig {
 		dir := t.TempDir()
@@ -678,41 +538,36 @@ func TestContentUUIDDependsOnContentNotHostPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, a, d, "different environment")
 
-	cfg = layout("v1")
-	cfg.Layout = LayoutCompact
-	e, err := ContentUUID(cfg)
-	require.NoError(t, err)
-	require.NotEqual(t, a, e, "different layout")
 }
 
+func TestValidateBuildConfig(t *testing.T) {
+	burrow := func(context.Context, ...string) *exec.Cmd { return nil }
+	require.NoError(t, validateBuildConfig(BuildConfig{Name: "a", BinaryPath: "/b", BurrowRun: burrow}))
+	require.ErrorContains(t, validateBuildConfig(BuildConfig{BinaryPath: "/b", BurrowRun: burrow}), "name")
+	require.Error(t, validateBuildConfig(BuildConfig{Name: "a", BurrowRun: burrow}))
+	require.ErrorContains(t, validateBuildConfig(BuildConfig{Name: "a", BinaryPath: "/b"}), "burrow")
+}
+
+// Two builds of the same input get the same file system UUID, and the time
+// the build was asked to stamp.
 func TestBuildPassesContentUUIDAndCreated(t *testing.T) {
 	s := makeStore(t)
-	var manifests []string
-	mkfs := func(ctx context.Context, imgPath, _ string, manifest string) *exec.Cmd {
-		manifests = append(manifests, manifest)
-		require.NoError(t, os.WriteFile(imgPath, []byte("fake disk"), 0o600))
-		return successCmd()
-	}
+	var uuids []string
 	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for range 2 {
-		dir := t.TempDir()
+		f := &fakeBurrow{}
 		m, err := NewBuilder(s).Build(context.Background(), BuildConfig{
-			Name: "hello", BinaryPath: writeELF(t, dir), MkfsRun: mkfs, Created: fixed,
+			Name: "hello", BinaryPath: writeELF(t, t.TempDir()), BurrowRun: f.run(t), Created: fixed,
 		})
 		require.NoError(t, err)
 		require.Equal(t, fixed, m.Created)
+		line := strings.Join(f.args, " ")
+		require.Contains(t, line, "--time 1767323045")
+		i := strings.Index(line, "--uuid ")
+		require.Positive(t, i)
+		uuids = append(uuids, strings.Fields(line[i:])[1])
 	}
-	require.Len(t, manifests, 2)
-	uuidLine := func(manifest string) string {
-		for _, line := range strings.Split(manifest, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "uuid:") {
-				return line
-			}
-		}
-		return ""
-	}
-	require.NotEmpty(t, uuidLine(manifests[0]))
-	require.Equal(t, uuidLine(manifests[0]), uuidLine(manifests[1]), "two builds of the same input get the same UUID")
+	require.Equal(t, uuids[0], uuids[1], "two builds of the same input get the same UUID")
 }
 
 func TestResolvConfIsTheSameOnEveryHost(t *testing.T) {

@@ -185,13 +185,9 @@ func (r *Recipe) validateDisk(listed map[string]bool) error {
 	return nil
 }
 
-// AssembledBytes is how many bytes assembling r writes: the files mkfs reads
-// for a recipe of the C kernel, every chunk that is not zeros for a disk
-// recipe (a chunk can fill more than one place). r must be valid.
+// AssembledBytes is how many bytes assembling r writes: every chunk that is
+// not zeros (a chunk can fill more than one place). r must be valid.
 func (r *Recipe) AssembledBytes() int64 {
-	if !r.IsDisk() {
-		return r.BlobBytes()
-	}
 	entries, err := parseDiskManifest(r.Manifest, r.DiskSize)
 	if err != nil {
 		return r.DiskSize

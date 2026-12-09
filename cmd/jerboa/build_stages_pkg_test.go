@@ -14,6 +14,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/builder"
+	"github.com/AitorConS/jerboa/internal/image"
 	pkg "github.com/AitorConS/jerboa/internal/package"
 )
 
@@ -48,7 +49,7 @@ func TestBuildStagesTakeTheRuntimeNamedWithPkg(t *testing.T) {
 	})
 	t.Run("--pkg names the runtime", func(t *testing.T) {
 		d := fdNew(t).on("Image.Build", func(n int, req api.Request) fdReply {
-			rep := fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096, Kernel: lfBuildKernel()})(n, req)
+			rep := fdOK(api.ImageManifestResult{Name: "svc", Tag: "latest", DiskDigest: "sha256:abc", DiskSize: 4096, Kernel: image.KernelJerboa})(n, req)
 			rep.drain = true
 			return rep
 		})

@@ -57,8 +57,6 @@ func newBuildCmd(endpoint *string, verbose *bool) *cobra.Command {
 		configFile  string
 		noPreflight bool
 		smoke       bool
-		layout      string
-		kernel      string
 		sizeReportF string
 		sbomOut     string
 		allow       buildAllow
@@ -272,9 +270,6 @@ project markers (go.mod, package.json, etc.).`,
 			var runPorts []string
 			if cfg != nil {
 				diskSize = cfg.Build.DiskSize
-				if !cmd.Flags().Changed("layout") && cfg.Build.Layout != "" {
-					layout = cfg.Build.Layout
-				}
 				// Bake declared directories (e.g. volume mount points) into the
 				// image as empty dirs. A TFS volume can only be mounted onto a
 				// directory that already exists in the root image.
@@ -318,15 +313,6 @@ project markers (go.mod, package.json, etc.).`,
 				}
 			}
 
-			if !cmd.Flags().Changed("kernel") && runtime.GOOS != "darwin" {
-				// Spark boots the C kernel only on macOS: elsewhere the
-				// only image the daemon can run is one for the jerboa kernel.
-				kernel = image.KernelJerboa
-			}
-			imageLayout, err := buildLayout(kernel, layout, cmd.Flags().Changed("layout"), packageArchFor(cmd.Context()))
-			if err != nil {
-				return fmt.Errorf("build: %w", err)
-			}
 			if sizeReportF != "" {
 				if sizeReportF != "text" && sizeReportF != "json" {
 					return fmt.Errorf("build: --size-report must be text or json")
@@ -412,8 +398,7 @@ project markers (go.mod, package.json, etc.).`,
 				Port:        port,
 				Ports:       runPorts,
 				DiskSize:    diskSize,
-				Layout:      imageLayout,
-				Kernel:      kernel,
+				Kernel:      image.KernelJerboa,
 				Created:     sourceDateEpoch(),
 				SBOM:        bom,
 			}, pr)
@@ -422,7 +407,7 @@ project markers (go.mod, package.json, etc.).`,
 				return fmt.Errorf("build: %w", err)
 			}
 
-			if res.Kernel != kernel {
+			if res.Kernel != image.KernelJerboa {
 				sp.Fail("Image assembly failed")
 				return fmt.Errorf("build: the daemon built %s:%s for the C kernel: it predates the jerboa kernel; update jerboad and build again", res.Name, res.Tag)
 			}
@@ -464,8 +449,6 @@ project markers (go.mod, package.json, etc.).`,
 	cmd.Flags().StringVar(&sizeReportF, "size-report", "", "print what the image contains, grouped by program, package, npm module, Python distribution and top-level path: text or json")
 	cmd.Flags().Lookup("size-report").NoOptDefVal = "text"
 	cmd.Flags().StringVar(&sbomOut, "sbom", "", "also write the image's CycloneDX SBOM to this file (it is always stored with the image: see jerboa images sbom)")
-	cmd.Flags().StringVar(&kernel, "kernel", "", "the kernel the image is for: jerboa, the Rust kernel (an image made with burrow, run on Spark), or none for the C kernel (default: jerboa; the C kernel on macOS)")
-	cmd.Flags().StringVar(&layout, "layout", "", "disk image layout of a C-kernel image: compact (no boot code; Spark loads the kernel) or standard (BIOS boot code); default compact, standard for x86 images built on macOS")
 	cmd.Flags().IntVar(&port, "port", 0, "declared service port; enables network in the image manifest (required for HTTP servers)")
 	cmd.Flags().StringVarP(&configFile, "file", "f", "", "path to the unikernel.toml to use (default: <path>/unikernel.toml)")
 	cmd.Flags().BoolVar(&noPreflight, "no-preflight", false, "skip optional CLI preflight diagnostics (ELF/platform and final guest validation remain mandatory)")
@@ -941,14 +924,6 @@ func buildStages(cmd *cobra.Command, cfg *builder.Config, sandbox builder.Sandbo
 	return finalResult.binaryPath, finalResult.programPath, finalResult.pkgFiles, finalResult.sourceDir == "", nil
 }
 
-func defaultToolsPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".jerboa", "tools")
-	}
-	return filepath.Join(home, ".jerboa", "tools")
-}
-
 // sourceDateEpoch returns SOURCE_DATE_EPOCH (seconds since the Unix epoch) as
 // an RFC 3339 time, or "" when it is unset or invalid. Reproducible-build
 // tooling sets it so the image manifest carries a fixed creation time.
@@ -962,36 +937,4 @@ func sourceDateEpoch() string {
 		return ""
 	}
 	return time.Unix(secs, 0).UTC().Format(time.RFC3339)
-}
-
-// buildLayout is the layout to build an image for kernel with. An image for
-// the Rust kernel has none: the kernel is loaded by the VMM and the disk is
-// its root file system.
-func buildLayout(kernel, layout string, layoutChosen bool, arch string) (string, error) {
-	switch kernel {
-	case image.KernelC:
-		return image.ParseLayout(resolveLayout(layout, arch))
-	case image.KernelJerboa:
-		if layoutChosen && layout != "" {
-			return "", fmt.Errorf("--layout does not apply to an image for the jerboa kernel")
-		}
-		return image.LayoutStandard, nil
-	default:
-		return "", fmt.Errorf("--kernel %q: want jerboa, or none for the C kernel", kernel)
-	}
-}
-
-// resolveLayout returns the image layout to build when neither --layout nor
-// [build] layout chose one: compact, which Firecracker, native ARM64 QEMU and
-// QEMU with KVM boot by loading the kernel directly. x86 images built on macOS
-// can only run under x86 emulation, which boots through the BIOS boot code of
-// a standard image.
-func resolveLayout(layout, arch string) string {
-	if layout != "" {
-		return layout
-	}
-	if runtime.GOOS == "darwin" && arch == "amd64" {
-		return "standard"
-	}
-	return image.LayoutCompact
 }

@@ -50,7 +50,7 @@ func TestBuildManifest(t *testing.T) {
 	assert.NotEmpty(t, win.SHA256)
 	assert.Equal(t, int64(len("WINDOWS-CLI")), win.Size)
 
-	kern, _ := parsed.Component(ComponentKernel)
+	kern, _ := parsed.Component("kernel")
 	assert.Equal(t, "https://releases.jerboa.dev/kernel/v0.2.1/kernel.img", kern.Files["kernel.img"].URL)
 
 	distro, _ := parsed.Component(ComponentDistro)
