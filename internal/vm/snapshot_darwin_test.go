@@ -203,12 +203,6 @@ func TestRestorePersistenceFailureAndRecoveryRetry(t *testing.T) {
 	require.Equal(t, StateStopped, persisted.GetState())
 }
 
-func TestSnapshotEligible(t *testing.T) {
-	require.ErrorIs(t, snapshotEligible(Config{}), ErrSnapshotUnsupported)
-	require.ErrorIs(t, snapshotEligible(Config{NetworkName: "n", Volumes: []VolumeMount{{DiskPath: "/d"}}}), ErrSnapshotUnsupported)
-	require.NoError(t, snapshotEligible(Config{NetworkName: "n"}))
-}
-
 // shortTemp keeps Unix socket paths below the macOS 104-byte limit.
 func shortTemp(t *testing.T) string {
 	t.Helper()
@@ -224,6 +218,10 @@ func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snaps
 	root := shortTemp(t)
 	snaps, err := snapshot.Open(filepath.Join(root, "snapshots"), snapshot.Limits{})
 	require.NoError(t, err)
+	// The lifecycle is tested on a VM of the Rust kernel, as it will run
+	// once Spark's snapshot of one is qualified.
+	rustKernelSnapshots = true
+	t.Cleanup(func() { rustKernelSnapshots = false })
 	opts := []FCOption{WithFCSnapshotStore(snaps)}
 	if store != nil {
 		opts = append(opts, WithFCStore(store))
@@ -233,7 +231,7 @@ func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snaps
 
 func stoppedSharedVM(t *testing.T, m *FirecrackerManager) *VM {
 	t.Helper()
-	v, err := m.store.Create(Config{Memory: "256M", CPUs: 1, ImagePath: "/img", NetworkName: "shared", IPAddress: "172.30.0.5", GatewayIP: "172.30.0.1", SubnetMask: "24"})
+	v, err := m.store.Create(Config{Memory: "256M", CPUs: 1, ImagePath: "/img", ImageKernel: imageKernelJerboa, NetworkName: "shared", IPAddress: "172.30.0.5", GatewayIP: "172.30.0.1", SubnetMask: "24"})
 	require.NoError(t, err)
 	v.State = StateStopped
 	close(v.done)

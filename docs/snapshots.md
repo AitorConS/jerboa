@@ -20,9 +20,24 @@ which Jerboa no longer runs; VMs of the Rust kernel are refused with
 available until Spark snapshots them. The rest of this page describes the
 feature as it worked for the C kernel.
 
+Each refusal names its reason, the first that applies: a VM without a named
+network, a VM with Jerboa volumes and x86 emulation are refused as the
+requirements below say, and then:
+
+- `a VM of the C kernel, which Jerboa no longer runs`: a VM created before
+  the C kernel was removed. It does not start either; rebuild its image and
+  create the VM again. A snapshot taken of it is not restored.
+- `this host gives VMs a GICv2 interrupt controller`: an ARM64 host whose own
+  GIC cannot be virtualised as a GICv3 (a Raspberry Pi 4 or 5). Spark reports
+  the controller in `spark --capabilities` (`"gic": "v2"`) and snapshots only
+  a GICv3, so the daemon refuses before the VM is paused or stopped.
+- `a VM of the jerboa kernel`: every other VM, until Spark snapshots the
+  Rust kernel.
+
 ## Requirements and scope
 
-- The VM runs the C kernel.
+- The VM runs the Rust kernel (once Spark snapshots it).
+- On ARM64, the host gives VMs a GICv3.
 - The VM is attached to a named Jerboa network (`--network`). VMs without
   one (the default private network of a VM) are rejected with
   `UNSUPPORTED_CAPABILITY`.

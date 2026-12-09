@@ -98,7 +98,9 @@ upgraded in place: their history is in the git history of this file.
   [JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel).
 - **Snapshots,** for now: a snapshot of a VM of the Rust kernel has not been
   qualified on Spark, so `jerboa snapshot` refuses one with a reason, on
-  every platform.
+  every platform. A VM of the C kernel is refused as such, and so is any VM
+  on an ARM64 host whose VMs get a GICv2 (a Raspberry Pi 4 or 5), which
+  Spark cannot snapshot: the daemon reads it from `spark --capabilities`.
 
 ### Fixed
 

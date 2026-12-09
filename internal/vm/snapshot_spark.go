@@ -27,17 +27,36 @@ const snapshotBackend = "firecracker-hvf"
 
 func snapshotGuestMAC(v *VM) string { return nativeGuestMAC(v.ID) }
 
-func snapshotPlatformEligible(c Config) error {
+// snapshotPlatformEligible refuses what Spark cannot snapshot. gic is the
+// interrupt controller Spark gives VMs on this host, from --capabilities:
+// "v3", "v2", or "" off ARM64.
+func snapshotPlatformEligible(c Config, gic string) error {
 	if c.EmulateX86 {
 		return fmt.Errorf("%w: x86 emulation is not a Spark configuration", ErrSnapshotUnsupported)
 	}
-	// Spark's snapshot of a v1 guest, with its control channel, has not
-	// been tried against the Rust kernel.
-	if c.ImageKernel == imageKernelJerboa {
+	// A VM recorded before the C kernel was removed no longer starts, and a
+	// snapshot of one would restore a kernel Jerboa no longer runs.
+	if c.ImageKernel != imageKernelJerboa {
+		return fmt.Errorf("%w: a VM of the C kernel, which Jerboa no longer runs; rebuild its image and create the VM again", ErrSnapshotUnsupported)
+	}
+	// A snapshot holds the registers of a GICv3. Spark refuses one on a host
+	// whose VMs get a GICv2 (the GIC-400 of a Raspberry Pi 4 or 5); saying
+	// so here names the host as the reason before the VM is paused.
+	if gic == "v2" {
+		return fmt.Errorf("%w: this host gives VMs a GICv2 interrupt controller, and Spark snapshots only a GICv3", ErrSnapshotUnsupported)
+	}
+	if !rustKernelSnapshots {
 		return fmt.Errorf("%w: a VM of the jerboa kernel", ErrSnapshotUnsupported)
 	}
 	return nil
 }
+
+// rustKernelSnapshots is whether a snapshot of a VM of the Rust kernel is
+// offered. Spark's snapshot of a v1 guest, with its control channel, has not
+// been qualified against the Rust kernel, so every snapshot is refused for
+// now; the tests of the snapshot lifecycle turn it on, so they do not run in
+// parallel.
+var rustKernelSnapshots = false
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
 	mac := v.Cfg.nativeMAC

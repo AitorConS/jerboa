@@ -98,7 +98,7 @@ func (m *FirecrackerManager) SnapshotCreate(ctx context.Context, id, name string
 	if st := v.GetState(); st != StateRunning {
 		return info, fmt.Errorf("snapshot create %s: vm is %s; a running VM is required", v.ID, st)
 	}
-	if err := snapshotEligible(v.Cfg); err != nil {
+	if err := snapshotEligible(v.Cfg, m.fcCapabilities().GIC); err != nil {
 		return info, fmt.Errorf("snapshot create %s: %w", v.ID, err)
 	}
 	socket := m.vmSockPath(v.ID)
@@ -238,7 +238,7 @@ func (m *FirecrackerManager) SnapshotRestore(ctx context.Context, id, name strin
 	if st := v.GetState(); st != StateStopped {
 		return fmt.Errorf("snapshot restore %s: vm is %s; restore is in place and requires a stopped VM", v.ID, st)
 	}
-	if err := snapshotEligible(v.Cfg); err != nil {
+	if err := snapshotEligible(v.Cfg, m.fcCapabilities().GIC); err != nil {
 		return fmt.Errorf("snapshot restore %s: %w", v.ID, err)
 	}
 	if _, err := vmRuntimeDir(); err != nil {
@@ -584,14 +584,14 @@ func (m *FirecrackerManager) SnapshotRemove(name string) error {
 	return m.snapshots.Remove(name)
 }
 
-func snapshotEligible(c Config) error {
+func snapshotEligible(c Config, gic string) error {
 	switch {
 	case c.NetworkName == "":
 		return fmt.Errorf("%w: v1 snapshots require a VM attached to a named Jerboa network", ErrSnapshotUnsupported)
 	case len(c.Volumes) > 0:
 		return fmt.Errorf("%w: v1 snapshots reject VMs with Jerboa volumes because volume consistency cannot be guaranteed", ErrSnapshotUnsupported)
 	}
-	return snapshotPlatformEligible(c)
+	return snapshotPlatformEligible(c, gic)
 }
 
 // validateRestoreTarget checks that the snapshot was taken of this VM, in its

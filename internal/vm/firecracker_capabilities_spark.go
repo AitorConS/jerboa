@@ -27,6 +27,10 @@ type fcCapabilities struct {
 	// MemoryReclaim reports that the VMM takes machine-config.memory_reclaim:
 	// one that does not rejects the field, so it is sent only to one that says.
 	MemoryReclaim bool `json:"memory_reclaim"`
+	// GIC is the interrupt controller VMs get on an ARM64 host, "v3" or "v2"
+	// ("" elsewhere, where the VMM reports null). Spark snapshots only a
+	// GICv3.
+	GIC string `json:"gic"`
 	// declared is false for a VMM too old to say: the bounds are then those
 	// every such build had, and whether it takes a direct VM-to-VM link is
 	// found by asking it about a config (preflightFCConfig).
