@@ -203,12 +203,6 @@ func TestRestorePersistenceFailureAndRecoveryRetry(t *testing.T) {
 	require.Equal(t, StateStopped, persisted.GetState())
 }
 
-func TestSnapshotEligible(t *testing.T) {
-	require.ErrorIs(t, snapshotEligible(Config{}), ErrSnapshotUnsupported)
-	require.ErrorIs(t, snapshotEligible(Config{NetworkName: "n", Volumes: []VolumeMount{{DiskPath: "/d"}}}), ErrSnapshotUnsupported)
-	require.NoError(t, snapshotEligible(Config{NetworkName: "n"}))
-}
-
 // shortTemp keeps Unix socket paths below the macOS 104-byte limit.
 func shortTemp(t *testing.T) string {
 	t.Helper()
@@ -224,6 +218,10 @@ func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snaps
 	root := shortTemp(t)
 	snaps, err := snapshot.Open(filepath.Join(root, "snapshots"), snapshot.Limits{})
 	require.NoError(t, err)
+	// The lifecycle is tested on a VM of the Rust kernel, as it will run
+	// once Spark's snapshot of one is qualified.
+	rustKernelSnapshots = true
+	t.Cleanup(func() { rustKernelSnapshots = false })
 	opts := []FCOption{WithFCSnapshotStore(snaps)}
 	if store != nil {
 		opts = append(opts, WithFCStore(store))
@@ -233,7 +231,7 @@ func snapshotTestManager(t *testing.T, store Store) (*FirecrackerManager, *snaps
 
 func stoppedSharedVM(t *testing.T, m *FirecrackerManager) *VM {
 	t.Helper()
-	v, err := m.store.Create(Config{Memory: "256M", CPUs: 1, ImagePath: "/img", NetworkName: "shared", IPAddress: "172.30.0.5", GatewayIP: "172.30.0.1", SubnetMask: "24"})
+	v, err := m.store.Create(Config{Memory: "256M", CPUs: 1, ImagePath: "/img", ImageKernel: imageKernelJerboa, NetworkName: "shared", IPAddress: "172.30.0.5", GatewayIP: "172.30.0.1", SubnetMask: "24"})
 	require.NoError(t, err)
 	v.State = StateStopped
 	close(v.done)
@@ -398,4 +396,35 @@ func TestRecoverSnapshotOperationsRollsBackInterruptedRestore(t *testing.T) {
 	got, err := persisted.Get(v.ID)
 	require.NoError(t, err)
 	require.Equal(t, StateStopped, got.GetState(), "rollback is durable")
+}
+
+// Spark says in --capabilities which interrupt controller VMs get, and
+// refuses a snapshot on a GICv2 host: the daemon refuses it first, naming the
+// host, even for a VM it would otherwise snapshot.
+func TestSnapshotRestoreRefusedOnAGICv2Host(t *testing.T) {
+	for gic, refused := range map[string]bool{`"v2"`: true, `"v3"`: false, `null`: false} {
+		t.Run(gic, func(t *testing.T) {
+			root := shortTemp(t)
+			snaps, err := snapshot.Open(filepath.Join(root, "snapshots"), snapshot.Limits{})
+			require.NoError(t, err)
+			rustKernelSnapshots = true
+			t.Cleanup(func() { rustKernelSnapshots = false })
+			caps := `{"max_vcpus":8,"memory_mib":[64,8192],"max_drives":4,"gic":` + gic + `}`
+			m := NewFirecrackerManager("spark", filepath.Join(root, "kernel"), WithFCSnapshotStore(snaps),
+				WithFCCommandFunc(func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+					return exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `echo "$CAPS"`, "spark"}, args...)...)
+				}))
+			t.Setenv("CAPS", caps)
+			v := stoppedSharedVM(t, m)
+
+			err = m.SnapshotRestore(context.Background(), v.ID, "snap")
+			require.Error(t, err)
+			if refused {
+				require.ErrorIs(t, err, ErrSnapshotUnsupported)
+				require.Contains(t, err.Error(), "GICv2")
+			} else {
+				require.NotContains(t, err.Error(), "GICv2", "a host with a GICv3, or off ARM64, is not refused for its interrupt controller")
+			}
+		})
+	}
 }

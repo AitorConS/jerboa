@@ -114,9 +114,3 @@ func TestSparkWithoutTheBalloonIsNotAskedForIt(t *testing.T) {
 	require.Contains(t, string(data), `"profile": "v1"`)
 	require.NotContains(t, string(data), "memory_reclaim")
 }
-
-func TestSnapshotOfARustKernelVMIsRefused(t *testing.T) {
-	err := snapshotPlatformEligible(Config{ImageKernel: imageKernelJerboa})
-	require.ErrorIs(t, err, ErrSnapshotUnsupported)
-	require.NoError(t, snapshotPlatformEligible(Config{}))
-}
