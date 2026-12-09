@@ -11,7 +11,7 @@ Two ways to use it:
   # Compare results.json files that already exist.
   benchmark-compare.py --base base1.json base2.json --new new1.json new2.json
 
-A build is its CLI and daemon directory (with tools/ inside, or --*-tools) and
+A build is its CLI and daemon directory (with jkernel and burrow beside them) and
 its VMM. Rounds alternate which build goes first, so drift on the host does
 not favor one. A metric regresses when the new median is worse than the base
 median by more than its threshold and, with two or more rounds per build, no
@@ -72,7 +72,7 @@ def compare(base, new, threshold_scale=1.0):
 
 
 def run(script, build, args, work):
-    command = [sys.executable, str(script), "--bin", str(build["bin"]), "--tools", str(build["tools"]),
+    command = [sys.executable, str(script), "--bin", str(build["bin"]),
                "--firecracker", str(build["firecracker"]), "--packages", str(args.packages), "--work", str(work),
                "--cases", args.cases, "--network-seconds", str(args.network_seconds), "--fio-engine", args.fio_engine]
     if build["jerboa_kernel"]:
@@ -92,9 +92,8 @@ def main():
     parser.add_argument("--new", nargs="+", type=Path, help="results.json files of the new build")
     for side in ("base", "new"):
         parser.add_argument(f"--{side}-bin", type=Path)
-        parser.add_argument(f"--{side}-tools", type=Path, help="default: BIN/tools")
         parser.add_argument(f"--{side}-firecracker", type=Path)
-        parser.add_argument(f"--{side}-jerboa-kernel", type=Path, help="build the images for the Rust kernel, booted on this kernel")
+        parser.add_argument(f"--{side}-jerboa-kernel", type=Path, help="Rust kernel to boot (default: BIN/jkernel)")
         parser.add_argument(f"--{side}-burrow", type=Path, help="burrow tool for the Rust kernel's images (default: BIN/burrow)")
     parser.add_argument("--packages", type=Path)
     parser.add_argument("--fio-engine", default="libaio", choices=("libaio", "psync"),
@@ -116,7 +115,7 @@ def main():
             binary, vmm = getattr(a, side + "_bin"), getattr(a, side + "_firecracker")
             if not binary or not vmm or not a.packages:
                 parser.error("give --base and --new results, or both builds and --packages")
-            builds[side] = {"bin": binary, "tools": getattr(a, side + "_tools") or binary / "tools", "firecracker": vmm,
+            builds[side] = {"bin": binary, "firecracker": vmm,
                             "jerboa_kernel": getattr(a, side + "_jerboa_kernel"), "burrow": getattr(a, side + "_burrow")}
         if a.rounds < 1:
             parser.error("rounds must be at least one")

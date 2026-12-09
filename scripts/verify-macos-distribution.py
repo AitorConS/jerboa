@@ -17,7 +17,7 @@ import tarfile
 import tempfile
 
 
-MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib")
+MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "bin/burrow", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib")
 ALLOWED_PREFIXES = ("/usr/lib/", "/System/Library/", "@loader_path/")
 
 
@@ -226,7 +226,11 @@ def main() -> None:
         expected_entitlements = {"com.apple.security.hypervisor": True}
         if entitlements(root / "bin/spark") != expected_entitlements:
             raise SystemExit("Spark must carry exactly the Hypervisor entitlement")
-        for relative in ("bin/jerboa", "bin/jerboad"):
+        # The daemon boots the Rust kernel it finds beside it: an ARM64 ELF.
+        if not (root / "bin/jkernel").read_bytes()[:20].startswith(b"\x7fELF\x02\x01\x01") \
+                or (root / "bin/jkernel").read_bytes()[18:20] != b"\xb7\x00":
+            raise SystemExit("bin/jkernel is not an ARM64 ELF kernel")
+        for relative in ("bin/jerboa", "bin/jerboad", "bin/burrow"):
             if entitlements(root / relative):
                 raise SystemExit(f"unexpected entitlements: {relative}")
 

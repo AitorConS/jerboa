@@ -15,7 +15,7 @@ consumes signed published metadata. A VERSION.md edit alone never publishes anyt
 `main.yml` is a small entry point with one required status, **CI required**. It calls
 `validate.yml`; the final check fails on missing, failed or cancelled selected jobs.
 Documentation-only PRs skip code validation. Changes of the pinned Rust kernel
-(`rust-kernel.lock`), the distro, workflows and integration/E2E tests run the full
+(`rust-kernel.lock`), of the pinned Spark (`spark.lock`), workflows and integration/E2E tests run the full
 validation suite even on PRs. Main pushes and release candidates run full
 validation. Other PRs run tidy, lint, unit/race/coverage, vulnerability and release
 protocol checks. Keep the `kvm` environment review for code that will run on owned
@@ -102,9 +102,11 @@ before that is upgraded in place.
 
 ## Prepare a candidate
 
-1. Merge validated engine and Desktop changes. Choose exact 40-character Desktop
-   and Spark commits. The candidate refuses a `runtime_sha` that is not on
-   the main branch of `AitorConS/Spark` or whose check runs did not
+1. Merge validated engine and Desktop changes. Choose the exact 40-character
+   Desktop commit. Spark and the Rust kernel are the ones `spark.lock` and
+   `rust-kernel.lock` pin in the commit being released: change them in a
+   pull request, not at dispatch. The candidate refuses a Spark commit that
+   is not on the main branch of `JerboaVM/Spark` or whose check runs did not
    all succeed.
 2. Run `python3 scripts/release/prepare-release.py X.Y.Z` and merge the result.
    It names the `Unreleased` section of `CHANGELOG.md` after the version (dated
@@ -115,14 +117,11 @@ before that is upgraded in place.
    a version without one, naming this command, and carries the entry as
    `releases/<v>/notes.md` in its signed inventory.
 3. Dispatch **Build release candidate** (`release.yml`) on `main`, providing the
-   product version, Desktop SHA and Spark SHA. The Rust kernel a release runs is
-   the one `rust-kernel.lock` pins.
+   product version and Desktop SHA.
 4. Approve the KVM validation environment after reviewing the source revisions.
-5. Wait for validation, Linux builds, Mac packaging, Windows packaging and the full Windows
-   installer smoke. Windows consumes the current run's CLI artifact plus an
-   explicit version/hash manifest; it never fetches stable to decide what to package.
-   The installer smoke runs on a Windows machine started for this run only (see
-   [Windows installer smoke](#windows-installer-smoke)); assembly waits for it.
+5. Wait for validation, Linux builds, Mac packaging and Windows packaging.
+   Windows consumes the current run's CLI artifact plus an explicit version/hash
+   manifest; it never fetches stable to decide what to package.
 6. Download `release-candidate` and `macos-app` from the run. The candidate includes a
    manifest signed for the `candidate` channel, a signed inventory with source
    revisions, exact payload hashes, and a generated Windows update feed. Stable
@@ -157,6 +156,20 @@ Nothing below is entered or remembered by the operator; the `inputs` job
   changes what a candidate must contain bumps the number; a test pins the
   inventory's fields to it and fails when they change without a bump.
 - **Release notes.** The changelog entry of the version (see step 2).
+- **Runtime.** A release ships the Spark, Rust kernel and burrow its lock
+  files pin, and names them in its signed manifest as the `spark`, `kernel`
+  and `burrow` components (Spark and burrow per platform, the kernel per
+  architecture), re-hosted beside the release. Assembly (`candidate.py
+  runtime`) downloads each file from the GitHub release of its repository,
+  refuses one whose SHA-256 is not the one its lock pins, and requires a
+  build-provenance attestation from that repository's release workflow at
+  the pinned tag (`gh attestation verify --signer-workflow --source-ref`). The Mac package carries the
+  kernel (`bin/jkernel`, aarch64) and burrow beside `jerboad`, fetched the
+  same way by `scripts/rust-kernel.sh` with `REQUIRE_PROVENANCE=1`; its Spark
+  is built from source at `spark.lock`'s commit.
+- **Restart.** Promotion refuses a version lower than the live one, except
+  once: the stable manifest of v0.64.0, the last release before the restart
+  at 0.1.0, may be replaced by a 0.1.x release.
 - **Runner guard.** See [Self-hosted KVM runner access](#self-hosted-kvm-runner-access).
 - A version that is not newer than the published one only gets a warning: such a
   candidate can be built to exercise the pipeline, and promotion refuses it.
@@ -165,41 +178,6 @@ Candidates currently retain artifacts for 30 days (platform intermediates use th
 repository default unless overridden). Expired candidates must be rebuilt and
 revalidated. Never pretend a rebuilt binary is the old candidate. R2 release artifacts
 are retained; these workflows contain no automated deletion.
-
-### Windows installer smoke
-
-The smoke installs the signed `desktop-windows` installer silently, provisions the
-WSL2 distro from the run's `distro-rootfs` artifact and boots example unikernels
-through `scripts/windows-install-smoke.sh`. Hosted runners do not offer WSL2, so the
-candidate workflow brings its own machine:
-
-- `windows-runner-up` (GitHub-hosted Linux, `windows-runner` environment) registers
-  a single-job [just-in-time runner](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/autoscaling-with-self-hosted-runners#using-just-in-time-runners)
-  labelled `jerboa-run-<run id>-<attempt>`, starts one EC2 Windows instance from the
-  prepared image and launch template, and waits until the runner is online. It
-  starts once Windows packaging and the WSL rootfs are built.
-- `windows-smoke` runs on that runner only. It has read-only repository access and
-  no secrets.
-- `windows-runner-down` always runs once an instance was started: it terminates the
-  instance and removes the runner registration if the machine never took the job.
-  The instance also stops itself after its job and at the latest 90 minutes after
-  boot.
-
-`scripts/release/windows-runner.sh` holds these steps. AWS access uses the job's
-OIDC token and a role that may only start and terminate these instances; the runner
-is registered through a GitHub App installed on this repository alone. The image,
-launch template, role and App come from the `jerboa-infra` Windows runner setup,
-which also fills the `windows-runner` environment (main only): variables
-`WINDOWS_RUNNER_ROLE_ARN`, `WINDOWS_RUNNER_REGION`,
-`WINDOWS_RUNNER_LAUNCH_TEMPLATE_ID`, `WINDOWS_RUNNER_APP_ID` and secret
-`WINDOWS_RUNNER_APP_PRIVATE_KEY`.
-
-The smoke is required: if the environment is not configured, `windows-runner-up`
-fails with the list of missing settings and no candidate is assembled. To retry a
-failed smoke, re-run `windows-runner-up` (which re-runs its dependents) rather than
-only the failed jobs: a new machine is registered under the new attempt's label.
-To run the smoke by hand, use a Windows machine with WSL2 and follow the steps of
-`windows-smoke`.
 
 ## Promote
 

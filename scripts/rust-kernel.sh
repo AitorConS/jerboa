@@ -3,6 +3,7 @@
 # (rust-kernel.lock) and refuses any asset whose SHA-256 is not
 # the pinned one. With gh and a token it also checks each asset's build
 # provenance: built by the release workflow of the kernel's repository.
+# With REQUIRE_PROVENANCE set, missing gh or token is an error.
 #
 #   scripts/rust-kernel.sh DIR [ASSET...]
 #
@@ -52,6 +53,10 @@ for name in "${assets[@]}"; do
         gh attestation verify "$out" --owner "${repo%%/*}" \
             --signer-workflow "$repo/.github/workflows/release.yml" >/dev/null
         echo "rust-kernel.sh: $name: digest pinned, provenance verified"
+    elif [ -n "${REQUIRE_PROVENANCE:-}" ]; then
+        # Set by the jobs whose runners have gh: there the check must not be skipped.
+        echo "rust-kernel.sh: $name: REQUIRE_PROVENANCE is set but gh or GH_TOKEN is missing" >&2
+        exit 1
     else
         echo "rust-kernel.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"
     fi

@@ -365,13 +365,13 @@ def build_stubborn():
 
 
 def main():
-    for required in (BIN / "jerboa", BIN / "jerboad", BIN / "tools/kernel.img", FC, GO):
+    for required in (BIN / "jerboa", BIN / "jerboad", BIN / "jkernel", FC, GO):
         if not required.exists():
             raise FileNotFoundError(required)
     print("Evidence:", WORK, "->", DEST, flush=True)
     RESULT["bundle_bin"] = str(BIN)
     RESULT["binary_sha256"] = {
-        name: sha256(BIN / name) for name in ("jerboa", "jerboad", "spark", "tools/kernel.img") if (BIN / name).exists()
+        name: sha256(BIN / name) for name in ("jerboa", "jerboad", "spark", "jkernel") if (BIN / name).exists()
     }
     snapshot, patched, unpatched = snapshot_fixture()
 
@@ -400,7 +400,7 @@ def main():
     daemon_log = (WORK / "daemon.log").open("w")
     daemon = subprocess.Popen(
         [str(arg) for arg in (
-            BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--tools-dir", BIN / "tools",
+            BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--jerboa-kernel", BIN / "jkernel", "--burrow", BIN / "burrow",
             "--spark-bin", FC,
         )],
         env=ENV, stdout=daemon_log, stderr=daemon_log,

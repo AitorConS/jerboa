@@ -33,7 +33,7 @@ import shutil
 import sys
 
 # Top-level entries of a checkout that an artifact may never be copied into.
-PROTECTED = {'.git', '.github', 'scripts', 'cmd', 'internal', 'kernel', 'distro', 'tests',
+PROTECTED = {'.git', '.github', 'scripts', 'cmd', 'internal', 'kernel', 'tests',
              'bin', 'go.mod', 'go.sum', 'Makefile'}
 PROTECTED_FOLDED = {p.casefold() for p in PROTECTED}
 

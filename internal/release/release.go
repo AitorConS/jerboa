@@ -1,5 +1,5 @@
 // Package release is the single, shared path for discovering and downloading
-// Jerboa's distributable components (kernel, daemon, CLI, distro, desktop).
+// Jerboa's distributable components (CLI, daemon, desktop and the pinned runtime).
 //
 // It replaces the four ad-hoc downloaders scattered across the tree with one
 // manifest-driven model: a minisign-signed channel manifest is the source of

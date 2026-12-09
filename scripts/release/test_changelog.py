@@ -134,7 +134,9 @@ class ChangelogTests(unittest.TestCase):
         text=(ROOT/'CHANGELOG.md').read_text(encoding='utf-8')
         self.assertEqual(c.check(text),[])
         released=[s for s in c.parse(text)[0] if s.label!=c.UNRELEASED]
-        self.assertTrue(released)
+        # The line restarted at 0.1.0 with a fresh file: until 0.1.0 is
+        # prepared, its entry is the Unreleased section, and it says something.
+        self.assertTrue(released or c.extract(text,c.UNRELEASED).strip())
         # Every released entry can be turned into release notes.
         for section in released:
             self.assertTrue(c.extract(text,section.label).strip(),section.label)

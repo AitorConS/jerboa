@@ -35,7 +35,7 @@ python3 scripts/test-spark-macos.py
 python3 scripts/test-spark-network.py
 JERBOA_TEST_GO="$(command -v go)" JERBOA_TEST_OUTPUT="$work/stats" python3 scripts/test-spark-stats.py
 python3 scripts/test-jerboa-snapshots.py --bin-dir "$res/bin" --spark-bin "$res/bin/spark" \
-  --tools-dir "$res/bin/tools" --go-bin "$(command -v go)" --output-dir "$work/snapshots"
+  --go-bin "$(command -v go)" --output-dir "$work/snapshots"
 # A suite that passes and leaves a VM of the candidate running did not clean up.
 # A process on its way out is given a moment before it counts as left behind.
 for _ in 1 2 3 4 5; do pgrep -f "$work/app/" >/dev/null || break; sleep 1; done

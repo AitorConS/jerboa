@@ -16,21 +16,9 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tarfile
 from urllib.parse import urlparse
 
 BASE = 'https://releases.jerboa.dev'
-
-# License texts the WSL rootfs must carry next to what it redistributes
-# (distro/build.sh, distro/Dockerfile): jerboa's own license and those of the
-# Go modules in jerboad, Firecracker's, and the Ubuntu packages' copyright
-# files, of which base-files stands for all of them since the same cleanup
-# step keeps or deletes every one.
-ROOTFS_LICENSES = ('usr/local/share/doc/jerboa/LICENSE', 'usr/local/share/doc/jerboa/NOTICE',
-                   'usr/local/share/doc/jerboa/THIRD_PARTY_LICENSES-go.txt',
-                   'usr/local/share/doc/firecracker/LICENSE', 'usr/local/share/doc/firecracker/NOTICE',
-                   'usr/local/share/doc/firecracker/THIRD-PARTY',
-                   'usr/share/doc/base-files/copyright')
 
 # jerboa's license, notice and the license texts of the Go modules linked
 # into jerboa and jerboad, published from the checkout at
@@ -54,7 +42,7 @@ STABLE_CHANNEL = 'stable'
 # promotion needs something older candidates do not have; test_candidate_assembly
 # pins the inventory's fields to this number and fails when one changes
 # without a bump.
-PIPELINE = 3
+PIPELINE = 4
 REBUILD = ('rebuild the candidate: dispatch "Build release candidate" again on main, '
            'repeat the native Mac validation on the new run and promote that run')
 
@@ -66,8 +54,38 @@ FLOOR_FLAG = '-X github.com/AitorConS/jerboa/internal/release.MinStableGenerated
 RUNTIME_REPOSITORY = 'JerboaVM/Spark'
 CHANGELOG_SCRIPT = Path(__file__).with_name('changelog.py')
 
+# The Spark VMM and the Rust kernel a release ships, pinned in the checkout
+# it is built from. lock() builds Spark for macOS at spark.lock's commit;
+# runtime() downloads every other pinned file and assemble() publishes them
+# beside the release, named in its signed manifest: Spark and burrow per
+# platform, the kernel per architecture.
+SPARK_LOCK = Path('spark.lock')
+KERNEL_LOCK = Path('rust-kernel.lock')
+RUNTIME_DIR = Path('runtime')
+RUNTIME = {
+    'spark': (SPARK_LOCK, 'platforms', {
+        'darwin-arm64': 'spark-aarch64-apple-darwin.tar.gz',
+        'linux-amd64': 'spark-x86_64-unknown-linux-musl.tar.gz',
+        'linux-arm64': 'spark-aarch64-unknown-linux-musl.tar.gz',
+        'windows-amd64': 'spark-x86_64-pc-windows-msvc.tar.gz'}),
+    'kernel': (KERNEL_LOCK, 'files', {
+        'aarch64': 'jerboa-kernel-{version}-aarch64.boot',
+        'x86_64': 'jerboa-kernel-{version}-x86_64.boot'}),
+    'burrow': (KERNEL_LOCK, 'platforms', {
+        'darwin-arm64': 'burrow-{version}-darwin-aarch64',
+        'linux-amd64': 'burrow-{version}-linux-x86_64',
+        'linux-arm64': 'burrow-{version}-linux-aarch64',
+        'windows-amd64': 'burrow-{version}-windows-x86_64.exe'}),
+}
+
+# The release line restarted at 0.1.0 (Spark and the Rust kernel only, no
+# upgrade from what came before). The last release of the old line is the one
+# stable manifest a lower version may replace: once a release of the new line
+# is live, promotion refuses any downgrade again.
+RESTARTED_AFTER = 'v0.64.0'
+
 REQUIRED = {'cli': {'windows-amd64', 'linux-amd64', 'linux-arm64', 'darwin-arm64'},
-            'daemon': {'linux-amd64', 'darwin-arm64'},
+            'daemon': {'windows-amd64', 'linux-amd64', 'darwin-arm64'},
             'desktop': {'windows-amd64', 'darwin-arm64'}}
 
 
@@ -228,13 +246,85 @@ def check_runtime(revision):
                          f'({", ".join(bad) or "no successful check run"}); wait for them, or choose a commit of main that passed')
 
 
+def read_lock(path):
+    """A lock file: its repository, version, commit and pinned assets."""
+    fields, assets = {}, {}
+    for line in Path(path).read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        if m := re.fullmatch(r'(repo|version|commit)=(\S+)', line):
+            if m[1] in fields:
+                raise ValueError(f'{path} names {m[1]} twice')
+            fields[m[1]] = m[2]
+        elif m := re.fullmatch(r'asset ([A-Za-z0-9._-]+) ([0-9a-f]{64})', line):
+            if m[1] in assets:
+                raise ValueError(f'{path} pins {m[1]} twice')
+            assets[m[1]] = m[2]
+        else:
+            raise ValueError(f'{path} has a line it cannot read: {line!r}')
+    if set(fields) != {'repo', 'version', 'commit'} or not re.fullmatch(r'[\w.-]+/[\w.-]+', fields['repo']) \
+            or not re.fullmatch(r'\d+\.\d+\.\d+', fields['version']):
+        raise ValueError(f'{path} must name a repo, a version like 0.1.0 and a commit')
+    sha(fields['commit'])
+    return {**fields, 'assets': assets}
+
+
+def runtime_files():
+    """Every runtime file a release ships: (component, key, kind, lock, name)."""
+    for component, (path, kind, names) in RUNTIME.items():
+        pinned = read_lock(path)
+        for key, name in names.items():
+            name = name.format(version=pinned['version'])
+            if name not in pinned['assets']:
+                raise ValueError(f'{path} pins no {name}, which a release ships as {component} {key}')
+            yield component, key, kind, pinned, name
+
+
+def runtime():
+    """Download the pinned runtime files into RUNTIME_DIR, refusing other bytes.
+
+    Each file must have the SHA-256 its lock pins, and an attestation that
+    the release workflow of its repository built it: assembly runs on a
+    GitHub-hosted runner, which has gh."""
+    RUNTIME_DIR.mkdir(exist_ok=True)
+    for _, _, _, pinned, name in runtime_files():
+        target = RUNTIME_DIR / name
+        download(f'https://github.com/{pinned["repo"]}/releases/download/v{pinned["version"]}/{name}', target)
+        try:
+            if digest(target)['sha256'] != pinned['assets'][name]:
+                raise ValueError(f'{name} is not the file the lock pins')
+            # Built by the release workflow at the pinned tag, not by a run of
+            # it on another ref.
+            run('gh', 'attestation', 'verify', target, '--owner', pinned['repo'].split('/')[0],
+                '--signer-workflow', f'{pinned["repo"]}/.github/workflows/release.yml',
+                '--source-ref', f'refs/tags/v{pinned["version"]}')
+        except BaseException:
+            # Nothing unverified stays where stage_runtime() would take it.
+            target.unlink(missing_ok=True)
+            raise
+
+
+def stage_runtime(stage):
+    """The manifest components of the runtime files, staged for publication."""
+    components = {}
+    for component, key, kind, pinned, name in runtime_files():
+        source = RUNTIME_DIR / name
+        if not source.is_file() or digest(source)['sha256'] != pinned['assets'][name]:
+            raise ValueError(f'{source} is missing or is not the file the lock pins; run candidate.py runtime')
+        entry = components.setdefault(component, {'version': 'v' + pinned['version'], kind: {}})
+        entry[kind][key] = stage(source, f'{component}/v{pinned["version"]}/{name}')
+    return components
+
+
 def lock():
     v = version(os.environ['VERSION'])
     if v != 'v' + Path('VERSION.md').read_text().strip():
         raise ValueError('Candidate version must match VERSION.md')
+    # macOS builds Spark from source at the commit of the release spark.lock
+    # pins, which every other platform downloads.
     value = {'version': v, 'engine_sha': sha(os.environ['GITHUB_SHA']),
              'desktop_sha': sha(os.environ['DESKTOP_SHA']),
-             'runtime_sha': sha(os.environ['RUNTIME_SHA']),
+             'runtime_sha': read_lock(SPARK_LOCK)['commit'],
              'run_id': os.environ['GITHUB_RUN_ID'], 'repository': os.environ['GITHUB_REPOSITORY'],
              'toolchains': {'go': '1.27.4', 'node': '22', 'rust': '1.97.0'}}
     release_notes(v)
@@ -243,7 +333,7 @@ def lock():
         stable = live_stable(tmp)
     value['min_stable_generated'] = stable_floor(stable)
     live = stable['components']['cli']['version']
-    if version_tuple(live) >= version_tuple(v):
+    if version_tuple(live) >= version_tuple(v) and live != RESTARTED_AFTER:
         print(f'::warning::{v} is not newer than the published {live}: this candidate cannot be promoted. '
               'Raise VERSION.md first if it is meant for users.')
     write_json('release-lock.json', value)
@@ -262,12 +352,20 @@ def cli(args):
 def assert_manifest(manifest, expected):
     version(expected)
     components = manifest['components']
-    for name in ['cli', 'daemon', 'desktop', 'distro']:
+    for name in ['cli', 'daemon', 'desktop']:
         if components[name]['version'] != expected:
             raise ValueError(f'Version mismatch: {name}')
     for name, platforms in REQUIRED.items():
         if not platforms <= set(components[name].get('platforms', {})):
             raise ValueError(f'Missing required platforms: {name}')
+    # The runtime a release ships, for every platform and architecture. Which
+    # version is checked against the locks at assembly.
+    for name, (_, kind, names) in RUNTIME.items():
+        component = components.get(name) or {}
+        if not re.fullmatch(r'v\d+\.\d+\.\d+', component.get('version', '')) or set(component.get(kind) or {}) != set(names):
+            raise ValueError(f'The manifest does not name the {name} the release ships for every platform')
+    if set(components) != {*REQUIRED, *RUNTIME}:
+        raise ValueError('Unexpected manifest components: ' + ', '.join(sorted(set(components) - {*REQUIRED, *RUNTIME})))
     for asset in assets(manifest):
         if not asset['url'].startswith(BASE + '/') or not re.fullmatch('[0-9a-f]{64}', asset['sha256']) or asset['size'] <= 0:
             raise ValueError('Malformed release asset')
@@ -322,7 +420,7 @@ def verify_floor_embedded(manifest, payload, floor):
 
 def verify_linux_versions(manifest, payload, expected):
     # This job runs on Linux amd64. Check actual release binary contents, not
-    # just filenames/metadata, including the daemon embedded in the WSL rootfs.
+    # just filenames/metadata.
     for name in ['cli', 'daemon']:
         asset = manifest['components'][name]['platforms']['linux-amd64']
         binary = payload / asset['url'][len(BASE)+1:]
@@ -330,22 +428,6 @@ def verify_linux_versions(manifest, payload, expected):
         output = run(binary.resolve(), '--version', text=True, env=built_binary_env())
         if expected not in output.split():
             raise ValueError('Binary version mismatch: ' + output)
-    distro = manifest['components']['distro']['url'][len(BASE)+1:]
-    with tarfile.open(payload/distro) as archive, tempfile.TemporaryDirectory() as tmp:
-        for path in ROOTFS_LICENSES:
-            licenses = [m for m in archive.getmembers() if m.name.removeprefix('./') == path]
-            if len(licenses) != 1 or not licenses[0].isfile() or licenses[0].size == 0:
-                raise ValueError('Distro license texts missing: ' + path)
-        members = [m for m in archive.getmembers() if m.name.lstrip('./') == 'usr/local/bin/jerboad']
-        if len(members) != 1 or not members[0].isfile():
-            raise ValueError('Distro daemon missing, duplicated or non-regular')
-        binary=Path(tmp)/'jerboad'
-        with archive.extractfile(members[0]) as source:
-            binary.write_bytes(source.read())
-        binary.chmod(0o755)
-        output=run(binary,'--version',text=True,env=built_binary_env())
-        if expected not in output.split():
-            raise ValueError('Distro binary version mismatch: ' + output)
 
 
 def assemble():
@@ -373,7 +455,7 @@ def assemble():
                 source = Path('dist') / name; key = f'{component}/{v}/{name}'
                 stage(zstd_variant(source, root / 'zst' / (name + '.zst')), key + ZSTD_SUFFIX)
             components[component]['platforms'][platform] = stage(source, key)
-    components['distro'] = {'version': v, **stage('distro-rootfs/jerboa-rootfs-amd64.tar.gz', f'distro/{v}/jerboa-rootfs-amd64.tar.gz')}
+    components.update(stage_runtime(stage))
     # Keep bootstrap bytes in the signed candidate inventory; promotion must
     # never read an installer from a newer checkout.
     stage(pin_installer(Path('scripts/install.sh'), root / 'install.sh', manifest['generated']), f'releases/{v}/install.sh')
@@ -547,6 +629,14 @@ def macos_evidence(inv, root='.'):
                              f'of another build or did not pass; {how}')
 
 
+def check_downgrade(old_v, v):
+    """Stable never moves to a lower version, except once: off the last
+    release of the line before the restart at 0.1.0, to a release of 0.1."""
+    restart = old_v == RESTARTED_AFTER and version_tuple(v)[:2] == (0, 1)
+    if version_tuple(old_v) > version_tuple(v) and not restart:
+        raise ValueError(f'Refusing an accidental downgrade from {old_v} to {v}')
+
+
 def promote():
     root = Path('candidate');inv, manifest = verify_candidate(root)
     authorized = json.loads(Path('authorized-run.json').read_text())
@@ -562,8 +652,7 @@ def promote():
     if previous:
         old = json.loads(previous.read_text())
         old_v = old['components']['cli']['version']
-        if version_tuple(old_v) > version_tuple(v):
-            raise ValueError('Refusing an accidental downgrade')
+        check_downgrade(old_v, v)
         if old_v == v and digest(previous) != digest(stable):
             raise ValueError('Version already published with another manifest; cut a new release')
         check_generation(old, manifest)
@@ -674,6 +763,6 @@ def summary():
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('command',choices=['lock','cli','assemble','authorize','promote','website','summary']);p.add_argument('--file');p.add_argument('--version');p.add_argument('--out');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('command',choices=['lock','cli','runtime','assemble','authorize','promote','website','summary']);p.add_argument('--file');p.add_argument('--version');p.add_argument('--out');a=p.parse_args()
     if a.command=='cli':cli(a)
     else:globals()[a.command]()

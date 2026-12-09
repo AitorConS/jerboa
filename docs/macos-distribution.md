@@ -58,8 +58,9 @@ rejects these releases. R2 receives:
 | `releases/vVERSION/manifest.json` and `.minisig` | Signed metadata for pinned installations |
 | `channels/stable.json` and `.minisig` | Signed current release metadata |
 
-The standalone CLI and daemon assets do not include Spark, its libraries
-or the kernel toolset; the DMG's app does. The Windows installer is mirrored
+The standalone CLI and daemon assets do not include Spark, its libraries,
+the Rust kernel or burrow; the DMG's app does, and the release manifest names
+the pinned `spark`, `kernel` and `burrow` as components of their own. The Windows installer is mirrored
 into the `desktop` component only when its channel already points at the
 release version. All versioned artifacts are uploaded before the stable channel
 is updated, and the post-publication check downloads and hashes every published
@@ -69,13 +70,17 @@ artifact. A successful PR check alone does not publish to R2.
 
 The packaging command stages bytes but never builds, signs, installs, submits or
 publishes them. It first verifies the Spark package's own checksums, writes
-a complete bundle checksum inventory and creates a deterministic `tar.gz`:
+a complete bundle checksum inventory and creates a deterministic `tar.gz`. The
+Rust kernel and burrow come from `scripts/rust-kernel.sh`, which fetches the
+files `rust-kernel.lock` pins and checks their digests:
 
 ```sh
 epoch=$(git show -s --format=%ct HEAD)
+scripts/rust-kernel.sh dist/rust-kernel
 python3 scripts/package-macos-distribution.py \
   --jerboa-dir dist/astra-pkg-arm64/review-fixes \
   --spark-package ../Spark/experiments/hvf/build/astra-shared-network/review-fixes/package \
+  --runtime-dir dist/rust-kernel \
   --output-dir dist/macos-distribution/v0.0.0-dev \
   --version 0.0.0-dev \
   --source-date-epoch "$epoch"

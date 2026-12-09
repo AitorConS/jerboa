@@ -63,8 +63,124 @@ class ProtocolTests(unittest.TestCase):
     def manifest(self):
         v='v1.0.0';asset={'url':c.BASE+'/cli/v1.0.0/a','sha256':'a'*64,'size':1}
         m={'components':{k:{'version':v,'platforms':{p:dict(asset) for p in platforms}} for k,platforms in c.REQUIRED.items()}}
-        m['components']['distro']={'version':v,**asset}
+        for name,(_,kind,names) in c.RUNTIME.items():
+            m['components'][name]={'version':'v0.2.0',kind:{k:dict(asset) for k in names}}
         return m
+
+    def test_runtime_components_are_required_in_full(self):
+        m=self.manifest();c.assert_manifest(m,'v1.0.0')
+        # The runtime's own version is not the release's.
+        self.assertEqual(m['components']['kernel']['version'],'v0.2.0')
+        for name,(_,kind,names) in c.RUNTIME.items():
+            for change in ['missing','partial','unversioned']:
+                m=self.manifest();component=m['components'][name]
+                if change=='missing':del m['components'][name]
+                elif change=='partial':del component[kind][sorted(names)[0]]
+                else:component['version']='latest'
+                with self.subTest(component=name,change=change),self.assertRaisesRegex(ValueError,'does not name the '+name):
+                    c.assert_manifest(m,'v1.0.0')
+        # The WSL distro of earlier releases is not part of a release any more.
+        m=self.manifest();m['components']['distro']={'version':'v1.0.0','url':c.BASE+'/distro/v1.0.0/a','sha256':'a'*64,'size':1}
+        with self.assertRaisesRegex(ValueError,'Unexpected manifest components: distro'):c.assert_manifest(m,'v1.0.0')
+
+    def test_lock_files_are_read_strictly(self):
+        good='# a comment\nrepo=JerboaVM/jerboa-kernel\nversion=0.2.0\ncommit='+'f'*40+'\nasset x.boot '+'a'*64+'\n'
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'lock'
+            path.write_text(good)
+            self.assertEqual(c.read_lock(path),{'repo':'JerboaVM/jerboa-kernel','version':'0.2.0','commit':'f'*40,'assets':{'x.boot':'a'*64}})
+            for bad,message in [(good.replace('version=0.2.0\n',''),'must name'),
+                                (good+'version=0.3.0\n','twice'),
+                                (good+'asset x.boot '+'b'*64+'\n','twice'),
+                                (good.replace('0.2.0','v0.2.0'),'must name'),
+                                (good.replace('JerboaVM/jerboa-kernel','JerboaVM'),'must name'),
+                                (good.replace('f'*40,'main'),'complete commit SHA'),
+                                (good+'asset x.boot '+'A'*64+'\n','cannot read'),
+                                (good+'asset ../x '+'a'*64+'\n','cannot read'),
+                                (good+'url=https://example.org\n','cannot read')]:
+                path.write_text(bad)
+                with self.subTest(message=message,bad=bad[-40:]),self.assertRaisesRegex(ValueError,message):c.read_lock(path)
+
+    def test_the_repository_locks_pin_every_runtime_file(self):
+        # The locks of this checkout name every file a release ships.
+        old=os.getcwd();os.chdir(Path(__file__).resolve().parents[2])
+        try:
+            files=list(c.runtime_files())
+        finally:os.chdir(old)
+        self.assertEqual({(f[0],f[1]) for f in files},{(n,k) for n,(_,_,names) in c.RUNTIME.items() for k in names})
+        self.assertIn(('kernel','x86_64','files'),{f[:3] for f in files})
+
+    def runtime_checkout(self,td):
+        """A checkout whose locks pin small runtime files, and those files' bytes."""
+        content={}
+        for path,(repo,version) in {'spark.lock':('JerboaVM/Spark','0.1.0'),'rust-kernel.lock':('JerboaVM/jerboa-kernel','0.2.0')}.items():
+            lines=[f'repo={repo}',f'version={version}','commit='+'e'*40]
+            for name,(lock,_,names) in c.RUNTIME.items():
+                if str(lock)!=path:continue
+                for file in names.values():
+                    file=file.format(version=version);content[file]=f'{name}:{file}'.encode()
+                    lines.append(f'asset {file} '+c.hashlib.sha256(content[file]).hexdigest())
+            (Path(td)/path).write_text('\n'.join(lines)+'\n')
+        return content
+
+    def test_runtime_is_downloaded_by_digest_with_provenance(self):
+        with tempfile.TemporaryDirectory() as td:
+            old=os.getcwd();os.chdir(td)
+            try:
+                content=self.runtime_checkout(td);urls=[];verified=[]
+                def download(url,target):
+                    urls.append(url);Path(target).write_bytes(content[url.rsplit('/',1)[1]])
+                def run(*args,**kwargs):verified.append(args)
+                with patch.object(c,'download',side_effect=download),patch.object(c,'run',side_effect=run):
+                    c.runtime()
+                self.assertIn('https://github.com/JerboaVM/jerboa-kernel/releases/download/v0.2.0/jerboa-kernel-0.2.0-x86_64.boot',urls)
+                self.assertIn('https://github.com/JerboaVM/Spark/releases/download/v0.1.0/spark-x86_64-pc-windows-msvc.tar.gz',urls)
+                self.assertEqual(len(verified),len(content))
+                for args in verified:
+                    self.assertEqual(args[:3],('gh','attestation','verify'))
+                    owner,workflow=args[args.index('--owner')+1],args[args.index('--signer-workflow')+1]
+                    self.assertEqual(owner,'JerboaVM')
+                    self.assertRegex(workflow,r'^JerboaVM/(Spark|jerboa-kernel)/\.github/workflows/release\.yml$')
+                    # At the pinned tag: a run of the workflow on another ref is refused.
+                    ref=args[args.index('--source-ref')+1]
+                    self.assertEqual(ref,'refs/tags/v0.1.0' if 'Spark' in workflow else 'refs/tags/v0.2.0')
+                staged={}
+                components=c.stage_runtime(lambda source,key:staged.setdefault(key,Path(source).read_bytes()) and {'url':c.BASE+'/'+key})
+                self.assertEqual(components['kernel']['version'],'v0.2.0')
+                self.assertEqual(components['spark']['version'],'v0.1.0')
+                self.assertEqual(set(components['kernel']['files']),{'aarch64','x86_64'})
+                self.assertEqual(set(components['burrow']['platforms']),set(c.RUNTIME['burrow'][2]))
+                self.assertEqual(staged['kernel/v0.2.0/jerboa-kernel-0.2.0-aarch64.boot'],content['jerboa-kernel-0.2.0-aarch64.boot'])
+                # Bytes changed after the download are not staged.
+                (c.RUNTIME_DIR/'burrow-0.2.0-linux-x86_64').write_bytes(b'other')
+                with self.assertRaisesRegex(ValueError,'not the file the lock pins'):c.stage_runtime(lambda s,k:{})
+            finally:os.chdir(old)
+
+    def test_runtime_leaves_nothing_it_could_not_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            old=os.getcwd();os.chdir(td)
+            try:
+                content=self.runtime_checkout(td)
+                def other(url,target):Path(target).write_bytes(b'not what the lock pins')
+                with patch.object(c,'download',side_effect=other),patch.object(c,'run') as run:
+                    with self.assertRaisesRegex(ValueError,'is not the file the lock pins'):c.runtime()
+                    run.assert_not_called()
+                self.assertEqual(list(c.RUNTIME_DIR.iterdir()),[])
+                def good(url,target):Path(target).write_bytes(content[url.rsplit('/',1)[1]])
+                with patch.object(c,'download',side_effect=good),patch.object(c,'run',side_effect=RuntimeError('no attestation')):
+                    with self.assertRaisesRegex(RuntimeError,'no attestation'):c.runtime()
+                self.assertEqual(list(c.RUNTIME_DIR.iterdir()),[])
+                with self.assertRaisesRegex(ValueError,'missing'):c.stage_runtime(lambda s,k:{})
+            finally:os.chdir(old)
+
+    def test_promotion_downgrades_only_off_the_restarted_line(self):
+        c.check_downgrade('v0.64.0','v0.1.0')
+        c.check_downgrade('v0.1.0','v0.1.0')
+        c.check_downgrade('v0.1.0','v0.1.1')
+        c.check_downgrade('v0.64.0','v0.1.3')
+        # Off the old line, only to the restarted one: not to an older 0.x.
+        for old,new in [('v0.1.1','v0.1.0'),('v0.63.0','v0.1.0'),('v0.65.0','v0.1.0'),('v0.64.0','v0.63.0'),('v0.64.0','v0.9.0'),('v0.64.0','v0.0.1')]:
+            with self.subTest(old=old),self.assertRaisesRegex(ValueError,'downgrade'):c.check_downgrade(old,new)
 
     def test_installer_is_pinned_to_its_release_manifest(self):
         with tempfile.TemporaryDirectory() as td:
@@ -198,8 +314,10 @@ class ProtocolTests(unittest.TestCase):
             os.chdir(td)
             try:
                 Path('VERSION.md').write_text('1.0.0\n')
+                # The Spark commit a release builds is the one its spark.lock pins.
+                Path('spark.lock').write_text(f'repo=JerboaVM/Spark\nversion=0.1.0\ncommit={"c"*40}\n')
                 values={'VERSION':'v1.0.0','GITHUB_SHA':'a'*40,'DESKTOP_SHA':'b'*40,
-                        'RUNTIME_SHA':'c'*40,'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'AitorConS/jerboa','GITHUB_OUTPUT':'out',**env}
+                        'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'AitorConS/jerboa','GITHUB_OUTPUT':'out',**env}
                 with patch.dict(os.environ,values),patch.object(c,'FLOOR_SOURCE',root/c.FLOOR_SOURCE),patch.object(c,'api',side_effect=api) as called,patch.object(c,'release_notes',side_effect=notes) as noted,\
                         patch.object(c,'download',side_effect=download),patch.object(c,'verify_signature') as verify:
                     c.lock()
@@ -217,6 +335,10 @@ class ProtocolTests(unittest.TestCase):
 
     def test_lock_records_the_floor(self):
         lock,out=self.lock(self.stable())
+        self.assertEqual(lock['runtime_sha'],'c'*40)
+        self.assertIn(f'runtime_sha={"c"*40}\n',out)
+        # A dispatch input cannot name another Spark commit.
+        self.assertEqual(self.lock(self.stable(),RUNTIME_SHA='d'*40)[0]['runtime_sha'],'c'*40)
         self.assertEqual(lock['min_stable_generated'],'2026-11-13T19:07:13Z')
         self.assertIn('min_stable_generated=2026-11-13T19:07:13Z\n',out)
         self.assertFalse([k for k in lock if 'kernel' in k])

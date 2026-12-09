@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Build a deterministic Jerboa + Spark macOS ARM64 bundle.
 
+The bundle carries the Rust kernel (bin/jkernel) and burrow (bin/burrow)
+beside jerboad, where the daemon finds them: --runtime-dir is the directory
+scripts/rust-kernel.sh filled from rust-kernel.lock.
+
 This command only stages already-built inputs. It never signs, installs, submits,
 or publishes anything. Run it after all release-candidate binaries are final.
 """
@@ -23,6 +27,7 @@ EXECUTABLES = {
     "bin/jerboa",
     "bin/jerboad",
     "bin/spark",
+    "bin/burrow",
 }
 
 
@@ -167,6 +172,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jerboa-dir", required=True, type=pathlib.Path)
     parser.add_argument("--spark-package", required=True, type=pathlib.Path)
+    parser.add_argument("--runtime-dir", required=True, type=pathlib.Path,
+                        help="directory holding jkernel-aarch64.boot and burrow, as scripts/rust-kernel.sh leaves them")
     parser.add_argument("--output-dir", required=True, type=pathlib.Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--source-date-epoch", required=True, type=int)
@@ -191,6 +198,14 @@ def main() -> None:
     for name in ("bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib", "manifest.json"):
         require_file(args.spark_package / name, f"Spark {name}")
     verify_upstream_checksums(args.spark_package)
+    # rust-kernel.sh names the files it checked against the lock and links the
+    # short names to them; the bundle takes the checked files themselves.
+    runtime = {name: (args.runtime_dir / link).resolve() for name, link in
+               (("jkernel", "jkernel-aarch64.boot"), ("burrow", "burrow"))}
+    for name, path in runtime.items():
+        if path.parent != args.runtime_dir.resolve():
+            raise SystemExit(f"{name} must be a file of the runtime directory: {path}")
+        require_file(path, f"runtime {name}")
     provenance = load_provenance(args.provenance_json) if args.provenance_json else None
     provenance_commit = args.jerboa_git_commit or command_output("git", "rev-parse", "HEAD")
     if len(provenance_commit) != 40 or any(c not in "0123456789abcdef" for c in provenance_commit):
@@ -202,6 +217,8 @@ def main() -> None:
     shutil.copy2(args.jerboa_dir / "jerboa", bundle / "bin/jerboa")
     shutil.copy2(args.jerboa_dir / "jerboad", bundle / "bin/jerboad")
     shutil.copy2(args.spark_package / "bin/spark", bundle / "bin/spark")
+    for name, path in runtime.items():
+        shutil.copyfile(path, bundle / "bin" / name)
     copy_tree(args.spark_package / "lib", bundle / "lib")
     metadata = bundle / "share/spark"
     metadata.mkdir(parents=True)
@@ -231,6 +248,8 @@ def main() -> None:
             "jerboad_sha256": digest(args.jerboa_dir / "jerboad"),
             "spark_manifest_sha256": digest(args.spark_package / "manifest.json"),
             "spark_sha256s_sha256": digest(args.spark_package / "SHA256SUMS"),
+            "jkernel_sha256": digest(runtime["jkernel"]),
+            "burrow_sha256": digest(runtime["burrow"]),
         },
         "reproducibility_scope": "deterministic staging/archive for identical input bytes; reused inputs are not rebuilt",
     }

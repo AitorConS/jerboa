@@ -41,12 +41,12 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ditto "$input" "$output"
 
 # Sign inside-out; all runtime libraries and executables use the same team.
-for relative in lib/libintl.8.dylib lib/libglib-2.0.0.dylib bin/tools/mkfs bin/tools/dump bin/jerboa bin/jerboad; do
+for relative in lib/libintl.8.dylib lib/libglib-2.0.0.dylib bin/burrow bin/jerboa bin/jerboad; do
   codesign --force --options runtime --timestamp --sign "$application_identity" "$output/$relative"
 done
 codesign --force --options runtime --timestamp --entitlements "$script_dir/macos-spark.entitlements" \
   --sign "$application_identity" "$output/bin/spark"
-for relative in lib/libintl.8.dylib lib/libglib-2.0.0.dylib bin/tools/mkfs bin/tools/dump bin/jerboa bin/jerboad bin/spark; do
+for relative in lib/libintl.8.dylib lib/libglib-2.0.0.dylib bin/burrow bin/jerboa bin/jerboad bin/spark; do
   codesign --verify --strict --verbose=2 "$output/$relative"
 done
 /usr/bin/python3 "$script_dir/update-macos-signing-metadata.py" "$output"

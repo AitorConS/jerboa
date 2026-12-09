@@ -15,7 +15,7 @@ def classify(paths):
     # pinned Rust kernel requires the expensive suite even on a PR; every main push validates fully.
     # The installer and what the upgrade test drives decide whether an
     # installed machine survives the next release.
-    full=any(p.startswith(('rust-kernel.lock','distro/','.github/','scripts/release/','tests/integration/','tests/e2e/','scripts/install.sh')+E2E_COVERED) for p in paths)
+    full=any(p.startswith(('rust-kernel.lock','spark.lock','.github/','scripts/release/','tests/integration/','tests/e2e/','scripts/install.sh')+E2E_COVERED) for p in paths)
     return enabled,full
 
 if __name__=='__main__':

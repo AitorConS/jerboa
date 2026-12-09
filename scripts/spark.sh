@@ -3,7 +3,7 @@
 # for this host and refuses an archive whose SHA-256 is not the pinned
 # one. With gh and a token it also checks the archive's build provenance:
 # built by Spark's release workflow at the pinned tag. With
-# SPARK_REQUIRE_PROVENANCE set, missing gh or token is an error.
+# REQUIRE_PROVENANCE set, missing gh or token is an error.
 #
 #   scripts/spark.sh DIR
 #
@@ -46,9 +46,9 @@ if command -v gh >/dev/null && [ -n "${GH_TOKEN:-}" ]; then
         --signer-workflow "$repo/.github/workflows/release.yml" \
         --source-ref "refs/tags/v$version" >/dev/null
     echo "spark.sh: $name: digest pinned, provenance verified"
-elif [ -n "${SPARK_REQUIRE_PROVENANCE:-}" ]; then
+elif [ -n "${REQUIRE_PROVENANCE:-}" ]; then
     # Set by the jobs whose runners have gh: there the check must not be skipped.
-    echo "spark.sh: $name: SPARK_REQUIRE_PROVENANCE is set but gh or GH_TOKEN is missing" >&2
+    echo "spark.sh: $name: REQUIRE_PROVENANCE is set but gh or GH_TOKEN is missing" >&2
     exit 1
 else
     echo "spark.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"

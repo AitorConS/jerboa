@@ -26,7 +26,8 @@ var (
 
 // newVersionCmd builds `jerboa version`: a read-only readout of the installed
 // CLI and daemon, alongside the latest published versions of every component
-// (CLI, daemon, distro, desktop) from the signed manifest. It never installs anything, and it never starts a daemon:
+// (CLI, daemon, desktop and the pinned Spark, kernel and burrow) from the signed
+// manifest. It never installs anything, and it never starts a daemon:
 // updates are delivered by the desktop app on Windows and macOS and by the OS
 // package/reinstall on Linux.
 func newVersionCmd(endpoint *string) *cobra.Command {
@@ -76,7 +77,8 @@ func newVersionCmd(endpoint *string) *cobra.Command {
 			fmt.Fprintf(out, "\nLatest release (channel %s):\n", m.Channel)
 			for _, name := range []string{
 				release.ComponentCLI, release.ComponentDaemon,
-				release.ComponentDistro, release.ComponentDesktop,
+				release.ComponentDesktop, release.ComponentSpark,
+				release.ComponentKernel, release.ComponentBurrow,
 			} {
 				if c, ok := m.Component(name); ok {
 					fmt.Fprintf(out, "  %-8s %s\n", name+":", c.Version)

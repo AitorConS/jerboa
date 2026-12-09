@@ -136,8 +136,6 @@ jobs:
       run: go test ./cmd/... ./internal/... ./tests/registry/... -race -shuffle=on -count=1 -coverprofile=coverage.out -covermode=atomic
     - name: Installer platform and verification regressions
       run: python3 scripts/test-install.py
-    - name: Windows installer smoke script regressions
-      run: bash scripts/windows-install-smoke-test.sh
     - name: Coverage summary
       run: go tool cover -func=coverage.out | tail -1
     - name: Enforce coverage threshold (60%)
@@ -193,7 +191,7 @@ jobs:
     - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
       env:
         GH_TOKEN: ${{ github.token }}
-        SPARK_REQUIRE_PROVENANCE: '1'
+        REQUIRE_PROVENANCE: '1'
       run: |
         scripts/spark.sh "$RUNNER_TEMP/spark"
         scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"

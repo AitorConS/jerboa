@@ -289,7 +289,7 @@ those outputs to the isolated test tree.
 Use `tests/guest/run.py` with explicit kernel, mkfs, Firecracker, program and
 fresh work paths. The exact truncation and network matrices are documented in
 [the guest README](../../tests/guest/README.md). Application runs use
-`scripts/benchmark-regressions.py --bin BIN --tools TOOLS --firecracker FC
+`scripts/benchmark-regressions.py --bin BIN --firecracker FC
 --packages PACKAGES --work NEW_DIRECTORY --cases network,disk
 --network-seconds 60 --udp-rates 100M,400M,1G --network-reverse`.
 Run Docker separately, if a Docker comparison is desired. The runner cleans up

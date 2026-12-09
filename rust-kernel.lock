@@ -1,19 +1,19 @@
 # The Rust kernel this version of Jerboa runs, from the releases of
-# AitorConS/jerboa-kernel (contract: docs/RELEASES.md there). Every asset
+# JerboaVM/jerboa-kernel (contract: docs/RELEASES.md there). Every asset
 # Jerboa takes is pinned by its SHA-256; scripts/rust-kernel.sh refuses
-# any other bytes. To move to a new release, copy the digests from its
-# release.json after checking its attestation, and run the CI.
-# repo is the name the release was signed under: 0.1.0 predates the
-# repository's move to JerboaVM/jerboa-kernel, whose releases are signed
-# as JerboaVM/jerboa-kernel. Downloads follow GitHub's redirect.
-repo=AitorConS/jerboa-kernel
-version=0.1.0
-commit=870cbde955b6aa2fbabaa5b8245ab9b6c0d2b260
-asset burrow-0.1.0-darwin-aarch64 95ecd769d478bed22741b6e367e350c25d4dc788778e186614585c04b4b61705
-asset burrow-0.1.0-linux-aarch64 b08449c8115370c2cb0cd76e4f031ed2dcdc682a3cf5a5e6742154dfbc6dce32
-asset burrow-0.1.0-linux-x86_64 229b135689f1c16180a71e86a7624529d35e571527e27796c81831654441c72e
-asset burrow-0.1.0-windows-x86_64.exe 8193f560b562da2af0f2c0719c76b7380ae438331d069fb7a08b531fcc7b885d
-asset jerboa-kernel-0.1.0-aarch64.boot 05a4281d388ef014885ed09daca16e87a087f1725300aaf1a6a547698003326c
-asset jerboa-kernel-0.1.0-programs-aarch64.tar.gz 77a6003020ec1cbb179bb07672901d6d8669b5d9c645c971f765074375b0ca56
-asset jerboa-kernel-0.1.0-programs-x86_64.tar.gz 18e523d01cd0445935f5cb17fe3420582e36cdbcc94a8daf16a40b8f26fcd2aa
-asset jerboa-kernel-0.1.0-x86_64.boot e0c352eb6bfc4ca71b0ff5b419af912caad25b9f7c02f3b93aa078ea98c31aa0
+# any other bytes and, with gh and a token, checks that the kernel
+# repository's release workflow built them. To move to a new release, copy
+# the digests from its release.json after checking its attestation, and
+# run the CI. A release names the kernel and burrow it ships in its signed
+# manifest, from this file.
+repo=JerboaVM/jerboa-kernel
+version=0.2.0
+commit=f3b1cc56617207c6d1ec784ec6ca8f8a906484cd
+asset burrow-0.2.0-darwin-aarch64 fdb94545b3f2a4845c027755d41fb4e6ce38a9b00e09275747a90c6db0226783
+asset burrow-0.2.0-linux-aarch64 e3f5c588cb73b474e5cfc66ed4151c7c264c33c1a8e43b6d31fc9dd84d6d872b
+asset burrow-0.2.0-linux-x86_64 fe89b9d310de0cd8bee8bddbd4c12d32396d2e142cceace738648f7ca3bb858d
+asset burrow-0.2.0-windows-x86_64.exe 2edb45f4edf651575f3452598b0ef739ce73486ce3fa129b96bc6e5e9fb05151
+asset jerboa-kernel-0.2.0-aarch64.boot 515af84c2af3ae8374d270f9e6177f8732d28ac664e463599d6ec9f45b2aac12
+asset jerboa-kernel-0.2.0-programs-aarch64.tar.gz 72f137821b7e6cf20bd617bf5c03534317a5442f9c72bf9cca4df5480f49192c
+asset jerboa-kernel-0.2.0-programs-x86_64.tar.gz 425326099593ce584705731cd4872a95a679d7db7b243acb1d05a8ef84a2ea84
+asset jerboa-kernel-0.2.0-x86_64.boot a4011943e2e37c4c9aee211a3deca1fa73ebcfed165aa05119f8f6f8c0260ef2

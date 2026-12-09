@@ -26,15 +26,7 @@ need their own transactional or protocol-level cleanup must handle `SIGTERM`
 and flush that state. A forced timeout is not a clean shutdown and must not be
 described as an fsync guarantee.
 
-The reproducible macOS acceptance is:
-
-```sh
-python3 scripts/test-spark-shutdown.py
-```
-
-Override `JERBOA_SHUTDOWN_SPARK` to select another compatible Spark binary.
-The test creates an isolated temporary HOME, daemon sockets, dynamic ports,
-volumes and VMs. It covers a normally terminating application, an application
-that ignores `SIGTERM` for the full Nanos grace period, persistence after a new
-boot, immediate force-stop, restart suppression after explicit stop, and a
-kernel without the power driver that exercises the 35-second fallback.
+Its macOS acceptance, `scripts/test-spark-shutdown.py`, compared two builds of
+the C kernel's toolset and was removed with that kernel. `jerboa stop` and
+`jerboa stop --force` against the Rust kernel are exercised by
+`scripts/test-spark-macos.py`.

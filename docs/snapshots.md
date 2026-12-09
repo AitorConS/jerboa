@@ -201,7 +201,7 @@ The daemon/CLI acceptance runs an isolated `jerboad` (its own `HOME`,
 export GO="$PWD/../Spark/experiments/hvf/build/guest-tools/go/bin/go"
 B=path/to/jerboa-bundle/bin
 python3 scripts/test-jerboa-snapshots.py --bin-dir path/to/jerboa-under-test \
-  --spark-bin "$B/spark" --tools-dir "$B/tools" \
+  --spark-bin "$B/spark" --jerboa-kernel "$B/jkernel" --burrow "$B/burrow" \
   --go-bin "$GO" --output-dir /absolute/output
 ```
 

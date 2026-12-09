@@ -54,7 +54,7 @@ sha256sum jerboa-linux-amd64        # the same digest (macOS: shasum -a 256)
 `release:vX.Y.Z` for the version you asked for, and the channel must be
 `stable`: release candidates are signed with the same key for the
 `candidate` channel and are not releases. Every other file (`daemon`,
-`desktop`, `distro`, `kernel`) is listed in the same manifest with its URL and
+`desktop`, and the pinned `spark`, `kernel` and `burrow`) is listed in the same manifest with its URL and
 SHA-256. `install.sh` and the `jerboa` CLI make these checks themselves when
 they download a release.
 
@@ -65,7 +65,8 @@ High-priority reports include:
 - daemon authentication bypass
 - unauthorized control over the VM lifecycle API
 - host/network privilege escalation paths
-- unsafe WSL/Windows trust-boundary issues
+- unsafe Windows trust-boundary issues (the native daemon, its endpoint and
+  token, and the Windows Hypervisor Platform)
 - signing/verification bypasses
 
 ## Current Reality

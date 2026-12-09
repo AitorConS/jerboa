@@ -15,8 +15,13 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('environment: release',(workflows/'promote.yml').read_text())
  def test_release_inputs_have_no_stale_defaults(self):
   text=(ROOT/'.github/workflows/release.yml').read_text()
-  # A release names the hypervisor commit it ships: a default goes stale.
-  self.assertNotIn('default:',text.split('      runtime_sha:',1)[1].split('\npermissions:',1)[0])
+  inputs=text.split('    inputs:\n',1)[1].split('\npermissions:',1)[0]
+  # The inputs a release is dispatched with have no default to go stale.
+  self.assertNotIn('default:',inputs)
+  # The runtime a release ships is the one its commit pins in spark.lock and
+  # rust-kernel.lock, not a dispatch input that could name another.
+  self.assertNotIn('runtime_sha:',inputs)
+  self.assertIn('runtime_sha: ${{ steps.lock.outputs.runtime_sha }}',text.split('  validate:\n',1)[0])
  def test_self_hosted_jobs_never_run_fork_code(self):
   workflows=ROOT/'.github/workflows'
   fork="github.event.pull_request.head.repo.full_name == github.repository"
@@ -52,7 +57,7 @@ class WorkflowContracts(unittest.TestCase):
   text=(ROOT/'.github/workflows/validate.yml').read_text()
   release=(ROOT/'.github/workflows/release.yml').read_text()
   self.assertIn('uses: ./.github/workflows/validate.yml\n    with:\n      full: true',release)
-  for name in ['build-release','build-distro','build-macos']:
+  for name in ['build-release','build-macos']:
    needs=release.split('  '+name+':\n',1)[1].split('    steps:',1)[0]
    self.assertIn('validate',needs)
   # The state-compatibility tests run with the unit tests.
@@ -202,7 +207,7 @@ class WorkflowContracts(unittest.TestCase):
   text=(ROOT/'.github/workflows/release.yml').read_text()
   self.assertIn('min_stable_generated: ${{ steps.lock.outputs.min_stable_generated }}',text.split('  validate:\n',1)[0])
   builds=0
-  for path in [ROOT/'.github/workflows/release.yml',ROOT/'scripts/build-macos.sh',ROOT/'distro/build.sh',ROOT/'scripts/build-macos-reproducible.py']:
+  for path in [ROOT/'.github/workflows/release.yml',ROOT/'scripts/build-macos.sh',ROOT/'scripts/build-macos-reproducible.py']:
    source=path.read_text()
    # A build command, with its continuation lines.
    for command in re.findall(r'(?m)^.*\bgo[", ]+build\b(?:.*\\\n)*.*$',source):
@@ -213,13 +218,11 @@ class WorkflowContracts(unittest.TestCase):
    if path.suffix!='.yml':
     self.assertIn(flag.split('=')[0]+'=',source)
     self.assertIn('JERBOA_MIN_STABLE_GENERATED',source)
-  self.assertEqual(builds,6)
+  self.assertEqual(builds,5)
   def job(name,next_job):return text.split('  '+name+':\n',1)[1].split('  '+next_job+':\n',1)[0]
-  self.assertIn('MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-release','build-distro'))
-  self.assertEqual(job('build-release','build-distro').count(flag+'${MIN_STABLE_GENERATED}'),2)
+  self.assertIn('MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-release','build-macos'))
+  self.assertEqual(job('build-release','build-macos').count(flag+'${MIN_STABLE_GENERATED}'),2)
   self.assertIn('JERBOA_MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-macos','windows'))
-  # The distro bakes the daemon build-release produced.
-  self.assertIn('JERBOA_DAEMON_BINARY: dist/jerboad-linux-amd64',job('build-distro','build-macos'))
  def test_security_policy_names_the_embedded_release_key(self):
   # SECURITY.md tells people how to check a download: the key it gives must
   # be the one the installer and the CLI trust.
@@ -306,14 +309,28 @@ class WorkflowContracts(unittest.TestCase):
   step=text.split('- name: Verify and promote existing bytes',1)[1].split('- name:',1)[0]
   self.assertIn('secrets.AWS_SECRET_ACCESS_KEY',step)
   self.assertIn('secrets.JERBOA_MINISIGN_SEED',step)
- def test_distro_inputs_are_pinned(self):
-  # The WSL rootfs is signed into releases: its base image and Firecracker
-  # are pinned and checked.
-  text=(ROOT/'distro/Dockerfile').read_text()
-  self.assertRegex(text,r'(?m)^FROM ubuntu:24\.04@sha256:[0-9a-f]{64}$')
-  self.assertRegex(text,r'ARG FIRECRACKER_SHA256=[0-9a-f]{64}')
-  self.assertIn('"${FIRECRACKER_SHA256}  /tmp/fc.tgz" | sha256sum -c -',text)
-  self.assertLess(text.index('sha256sum -c'),text.index('tar -xzf /tmp/fc.tgz'))
+ def test_release_runtime_is_pinned_and_attested(self):
+  # A release signs Spark, the Rust kernel and burrow into its manifest.
+  # Each is fetched from the lock files of the release's commit, by digest,
+  # and its build provenance is required, not best effort.
+  text=(ROOT/'.github/workflows/release.yml').read_text()
+  def job(name,next_job):return text.split('  '+name+':\n',1)[1].split('  '+next_job+':\n',1)[0]
+  macos=job('build-macos','windows')
+  fetch=macos.split('scripts/rust-kernel.sh',1)[0].rsplit('    - name:',1)[1]
+  self.assertIn("REQUIRE_PROVENANCE: '1'",fetch)
+  self.assertIn('--runtime-dir "$RUNNER_TEMP/rust-kernel"',macos)
+  assemble=text.split('  assemble:\n',1)[1]
+  self.assertIn('python3 scripts/release/candidate.py runtime',assemble)
+  self.assertLess(assemble.index('candidate.py runtime'),assemble.index('candidate.py assemble'))
+  for path in ['spark.lock','rust-kernel.lock']:
+   lock=(ROOT/path).read_text()
+   self.assertRegex(lock,r'(?m)^commit=[0-9a-f]{40}$',path)
+   self.assertRegex(lock,r'(?m)^asset \S+ [0-9a-f]{64}$',path)
+  for script in ['scripts/spark.sh','scripts/rust-kernel.sh']:
+   self.assertIn('REQUIRE_PROVENANCE',(ROOT/script).read_text(),script)
+  source=(ROOT/'scripts/release/candidate.py').read_text()
+  self.assertIn("'--signer-workflow'",source)
+  self.assertIn("'--source-ref'",source)
  def test_installer_pins_the_locked_spark_and_kernel(self):
   # The Linux installer downloads Spark, the Rust kernel and burrow by URL
   # and digest: they must be the Linux x86_64 assets of the lock files the
@@ -341,26 +358,12 @@ class WorkflowContracts(unittest.TestCase):
   self.assertIn('electron-builder --win',step)
   for command in ['npm ci','npm install','npm run','node ']:
    self.assertNotIn(command,step)
- def test_windows_smoke_gates_assembly_on_a_per_run_runner(self):
+ def test_release_reaches_no_cloud_runner(self):
+  # The per-run Windows runner (and its cloud role) left with WSL: no job of
+  # a release asks for an OIDC token or the environment that held the role.
   text=(ROOT/'.github/workflows/release.yml').read_text()
-  def job(name,next_job):return text.split('  '+name+':\n',1)[1].split('  '+next_job+':\n',1)[0]
-  up=job('windows-runner-up','windows-smoke')
-  smoke=job('windows-smoke','windows-runner-down')
-  down=job('windows-runner-down','assemble')
-  self.assertIn('    - windows-smoke\n',text.split('  assemble:\n',1)[1].split('    steps:',1)[0])
-  for part in (up,down):
-   self.assertIn('environment: windows-runner\n',part)
-   self.assertIn('id-token: write',part)
-  # The smoke runs only on this run's machine, with no secrets or cloud access.
-  self.assertIn('- ${{ needs.windows-runner-up.outputs.label }}',smoke)
-  self.assertNotIn('secrets.',smoke)
-  self.assertNotIn('id-token',smoke)
-  self.assertNotIn('environment:',smoke)
-  self.assertIn('scripts/windows-install-smoke.sh',smoke)
-  self.assertIn("if: always() && needs.windows-runner-up.outputs.instance_id != ''",down)
-  script=(ROOT/'scripts/release/windows-runner.sh').read_text()
-  self.assertIn('echo "::add-mask::$jit"',script)
-  self.assertNotIn('set -x',script)
+  self.assertNotIn('id-token: write',text)
+  self.assertNotIn('windows-runner',text)
  def test_artifacts_download_outside_the_checkout(self):
   # Any job of a run (the self-hosted KVM jobs included) can upload an
   # artifact of the run again. Downloaded over the checkout, it could replace
@@ -381,7 +384,7 @@ class WorkflowContracts(unittest.TestCase):
    for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
     dirs=re.findall(r'(?m)^        path: (\$\{\{ runner\.temp \}\}/artifacts/\S+)$',job)
     self.assertEqual(len(dirs),len(set(dirs)),job.split(':',1)[0])
-  self.assertGreaterEqual(found,15)
+  self.assertGreaterEqual(found,11)
   # The scripts never take an artifact from the checkout either.
   for name in ['release.yml','validate.yml','promote.yml']:
    text=(ROOT/'.github/workflows'/name).read_text()

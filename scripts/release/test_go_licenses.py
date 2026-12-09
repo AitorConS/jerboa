@@ -30,8 +30,6 @@ MPL = ('Mozilla Public License Version 2.0\n1.12. "Secondary License"\n    means
 # Every packager of jerboa or jerboad must copy the file next to them: the
 # copy itself, on an uncommented line of its own.
 PACKAGERS = {
-    'distro/build.sh': r'^cp "\$\{root\}/LICENSE" "\$\{root\}/NOTICE" "\$\{root\}/THIRD_PARTY_LICENSES-go\.txt" "\$\{ctx\}/"$',
-    'distro/Dockerfile': r'^COPY LICENSE NOTICE THIRD_PARTY_LICENSES-go\.txt /usr/local/share/doc/jerboa/$',
     'scripts/package-macos-distribution.py': r'^    for name in \("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES-go\.txt"\):$',
     '.github/workflows/release.yml':
         r'^ +node scripts/stage-candidate\.mjs \.\./cli/manifest\.json \.\./cli/jerboa-windows-amd64\.exe "\$VERSION" \.\.$',
@@ -147,13 +145,14 @@ class ShippedTests(unittest.TestCase):
         release = (ROOT / '.github/workflows/release.yml').read_text()
         matrix = set(re.findall(r'- goos: (\w+)\n {10}goarch: (\w+)', release))
         self.assertEqual(matrix, {('linux', 'amd64'), ('linux', 'arm64'), ('windows', 'amd64')})
-        self.assertIn("if: matrix.goos == 'linux'", release.split('- name: Build jerboad', 1)[1].split('\n', 2)[1])
+        # jerboad is built for every platform of the matrix, as jerboa is.
+        self.assertNotIn('if:', release.split('- name: Build jerboad', 1)[1].split('run:', 1)[0])
         self.assertIn('CGO_ENABLED: 0', release.split('- name: Build jerboa\n', 1)[1].split('run:', 1)[0])
         macos = (ROOT / 'scripts/build-macos.sh').read_text()
         for binary in ('jerboa', 'jerboad'):
             self.assertIn('CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build', macos)
             self.assertIn(f'./cmd/{binary}\n', macos)
-        expected = {(b, o, a, '0') for o, a in matrix for b in ('jerboa', 'jerboad') if o == 'linux' or b == 'jerboa'}
+        expected = {(b, o, a, '0') for o, a in matrix for b in ('jerboa', 'jerboad')}
         expected |= {('jerboa', 'darwin', 'arm64', '1'), ('jerboad', 'darwin', 'arm64', '1')}
         self.assertEqual(set(g.BUILDS), expected)
 
