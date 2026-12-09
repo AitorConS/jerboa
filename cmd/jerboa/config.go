@@ -31,8 +31,7 @@ type configKey struct {
 	launch bool
 }
 
-// configKeys are the settings `jerboa config` manages. [daemon] distro is
-// left out: nothing reads it, the daemon always runs in the jerboa distro.
+// configKeys are the settings `jerboa config` manages.
 var configKeys = []configKey{
 	{
 		name:  "daemon.endpoint",
@@ -54,23 +53,8 @@ var configKeys = []configKey{
 		launch: true,
 	},
 	{
-		name:  "daemon.backend",
-		help:  "Windows: where the daemon runs: native (default; jerboad.exe with VMs on Spark over the Windows Hypervisor Platform) or wsl (the dedicated WSL2 distro)",
-		field: func(c *config.Config) *string { return &c.Daemon.Backend },
-		parse: func(v string) (string, error) {
-			switch strings.ToLower(v) {
-			case config.BackendNative:
-				return "", nil // the default is stored as no choice
-			case config.BackendWSL:
-				return config.BackendWSL, nil
-			}
-			return "", fmt.Errorf("daemon.backend must be native or wsl, got %q", v)
-		},
-		launch: true,
-	},
-	{
 		name:  "daemon.jerboad_path",
-		help:  "macOS and native Windows: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
+		help:  "macOS and Windows: absolute path of the jerboad that `jerboa daemon start` runs (default: the one beside jerboa)",
 		field: func(c *config.Config) *string { return &c.Daemon.JerboadPath },
 		parse: func(v string) (string, error) {
 			if !filepath.IsAbs(v) {
@@ -136,13 +120,9 @@ func lookupConfigKey(name string) (configKey, error) {
 	return configKey{}, fmt.Errorf("unknown config key %q (jerboa config list shows them)", name)
 }
 
-// display is how a stored value is shown: secrets masked, and an unset
-// daemon backend as the native one it means.
+// display is how a stored value is shown: secrets masked.
 func (k configKey) display(v string) string {
-	switch {
-	case k.name == "daemon.backend" && v == "":
-		return config.BackendNative
-	case k.secret && v != "":
+	if k.secret && v != "" {
 		return maskSecret(v)
 	}
 	return v
@@ -228,7 +208,7 @@ process list and the shell history:
   printf '%s\n' "$TOKEN" | jerboa config set daemon.token -
 
 The settings of the [daemon] table other than endpoint reach a daemon that
-jerboa starts (macOS, and Windows inside the WSL2 distro) the next time it
+jerboa starts (macOS and Windows) the next time it
 starts it: jerboa daemon restart. A Linux daemon run by systemd has its own
 flags.`,
 		Args: cobra.RangeArgs(1, 2),

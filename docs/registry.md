@@ -162,7 +162,7 @@ When `JERBOA_REGISTRY_TOKEN` is not set and the job may request OIDC tokens, `je
 
 On the hub, the tag's page then shows the repository, commit, workflow and run it was pushed from, and the push is [signed](#signed-images). `jerboa registry pat` commands need a login: OIDC only pushes.
 
-`setup-jerboa` installs the given release with [`install.sh`](../scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. Use `hypervisor: qemu` on runners without `/dev/kvm`.
+`setup-jerboa` installs the given release with [`install.sh`](../scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. The runner needs `/dev/kvm`, because the daemon runs VMs on Spark over KVM; the action fails at once without it.
 
 ### Personal access tokens
 

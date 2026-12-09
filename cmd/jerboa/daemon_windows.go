@@ -20,15 +20,10 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 	"github.com/AitorConS/jerboa/internal/durable"
 	hypervisorpkg "github.com/AitorConS/jerboa/internal/hypervisor"
-	"github.com/AitorConS/jerboa/internal/wslboot"
 )
-
-// windowsNativeDaemon reports whether the daemon runs natively on this
-// Windows (jerboad.exe, VMs on Spark over the Windows Hypervisor Platform)
-// rather than in the WSL2 distro. Native is the default.
-func windowsNativeDaemon() bool { return !config.WindowsWSL() }
 
 // nativeStartTimeout bounds how long `daemon start` waits for a new daemon
 // to answer: it opens its stores and adopts the VMs that outlived the last
@@ -71,8 +66,8 @@ func nativeDaemonCommand(cmd *cobra.Command, action string, opts daemonOpts) err
 }
 
 // ensureNativeDaemon starts the native daemon for a command that needs one
-// when nothing answers on the default endpoint, the way the WSL2 backend
-// boots its distro. Progress goes to stderr, never into a command's output.
+// when nothing answers on the default endpoint. Progress goes to stderr,
+// never into a command's output.
 func ensureNativeDaemon(ctx context.Context, endpoint string) error {
 	if endpoint != config.DefaultEndpoint() {
 		return nil // a daemon someone else runs, or a test's
@@ -81,7 +76,7 @@ func ensureNativeDaemon(ctx context.Context, endpoint string) error {
 	if err != nil {
 		return err
 	}
-	if wslboot.Healthy(ctx, endpoint, token) {
+	if daemonfile.Healthy(ctx, endpoint, token) {
 		return nil
 	}
 	return startNativeDaemon(ctx, endpoint, token, daemonOpts{}, os.Stderr)
@@ -106,7 +101,7 @@ func nativeToken() (string, error) {
 	if token := config.ResolveToken(); token != "" {
 		return token, nil
 	}
-	token, err := wslboot.LoadOrCreateToken(daemonJSONPath())
+	token, err := daemonfile.LoadOrCreateToken(daemonJSONPath())
 	if err != nil {
 		return "", fmt.Errorf("daemon token: %w", err)
 	}
@@ -115,7 +110,7 @@ func nativeToken() (string, error) {
 }
 
 func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonOpts, out io.Writer) error {
-	if wslboot.Healthy(ctx, endpoint, token) {
+	if daemonfile.Healthy(ctx, endpoint, token) {
 		fmt.Fprintf(out, "daemon already running at %s\n", endpoint)
 		return nil
 	}
@@ -145,7 +140,7 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 		return err
 	}
 	defer unlock()
-	healthy := func() bool { return wslboot.Healthy(ctx, endpoint, token) }
+	healthy := func() bool { return daemonfile.Healthy(ctx, endpoint, token) }
 	if healthy() {
 		fmt.Fprintf(out, "daemon already running at %s\n", endpoint)
 		return nil
@@ -263,7 +258,7 @@ func startNativeDaemon(ctx context.Context, endpoint, token string, opts daemonO
 		}
 		return fmt.Errorf("native daemon did not answer within %s and was ended; see %s", nativeStartTimeout, logPath)
 	}
-	if err := wslboot.SaveDaemonFile(daemonJSONPath(), token, endpoint); err != nil {
+	if err := daemonfile.Save(daemonJSONPath(), token, endpoint); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "native daemon running at %s (log: %s)\n", endpoint, logPath)
@@ -319,7 +314,7 @@ func stopNativeDaemon(ctx context.Context, endpoint, token string) (bool, error)
 		awaitExit: func(ctx context.Context, pid int) (bool, error) {
 			return awaitDaemonExit(ctx, pid, nativeStopTimeout)
 		},
-		healthy: func(ctx context.Context) bool { return wslboot.Healthy(ctx, endpoint, token) },
+		healthy: func(ctx context.Context) bool { return daemonfile.Healthy(ctx, endpoint, token) },
 		// The API answers until the listener closes, which follows the process.
 		settle: nativeStopTimeout,
 		poll:   100 * time.Millisecond,

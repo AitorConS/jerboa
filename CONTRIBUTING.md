@@ -5,7 +5,7 @@ Thanks for contributing to Jerboa.
 This project spans:
 
 - Go CLI and daemon code
-- Linux/WSL integration
+- Linux, macOS and Windows host integration
 - VM lifecycle and networking
 - a Nanos-derived kernel/toolchain tree
 
@@ -58,7 +58,7 @@ Preferred contributions:
 Use more caution with:
 
 - networking semantics
-- Windows/WSL lifecycle changes
+- Windows daemon lifecycle changes
 - Firecracker behavior
 - kernel/toolchain changes
 - broad CLI behavior changes
@@ -100,7 +100,7 @@ If you change:
 - daemon behavior
 - networking behavior
 - build behavior
-- Windows/WSL workflows
+- Windows workflows
 
 then update the relevant docs in `docs/` and any root-level public docs affected by the change.
 

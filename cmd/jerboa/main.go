@@ -1,20 +1,17 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/AitorConS/jerboa/internal/childproc"
 	"github.com/AitorConS/jerboa/internal/config"
-	"github.com/AitorConS/jerboa/internal/wslboot"
-	"github.com/AitorConS/jerboa/internal/wsldistro"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 )
 
 var version = "dev"
@@ -67,26 +64,14 @@ func newRootCmd() *cobra.Command {
 				config.SetSessionToken(tok)
 			}
 			if nativeLifecycle() && config.ResolveToken() == "" && endpoint == config.DefaultEndpoint() {
-				if tok, _, err := wslboot.LoadDaemonFile(daemonJSONPath()); err == nil && tok != "" {
+				if tok, _, err := daemonfile.Load(daemonJSONPath()); err == nil && tok != "" {
 					config.SetSessionToken(tok)
 				}
 			}
-			// On Windows the daemon lives in the dedicated WSL2 distro: auto-start
-			// it for any daemon-backed command, like Docker Desktop, and dial the
-			// distro's VM IP (loopback does not reach a secondary distro).
-			if windowsNativeDaemon() && needsDaemon(cmd) {
-				// The native daemon starts on first use, as the WSL2 one does.
-				if err := ensureNativeDaemon(cmd.Context(), endpoint); err != nil {
-					return err
-				}
-				return nil
-			}
-			if runtime.GOOS == "windows" && strings.HasPrefix(endpoint, "tcp://") && needsDaemon(cmd) {
-				dial, err := ensureDaemon(cmd.Context(), override)
-				if err != nil {
-					return err
-				}
-				endpoint = dial
+			// On Windows the native daemon starts on first use of any
+			// daemon-backed command, like Docker Desktop's.
+			if runtime.GOOS == "windows" && needsDaemon(cmd) {
+				return ensureNativeDaemon(cmd.Context(), endpoint)
 			}
 			return nil
 		},
@@ -137,9 +122,9 @@ func newRootCmd() *cobra.Command {
 		newSystemCmd(&endpoint, &outputFmt),
 		newDoctorCmd(&endpoint, &outputFmt),
 	)
-	// The daemon command group manages the dedicated WSL2 distro that hosts
-	// jerboad on Windows (import/start/stop). On Linux jerboad runs natively
-	// (see scripts/install.sh), so the group has nothing to do and is hidden.
+	// The daemon command group manages the native daemon on macOS and
+	// Windows. On Linux jerboad is a service the installer sets up, so the
+	// group has nothing to do and is hidden.
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		root.AddCommand(newDaemonCmd())
 	}
@@ -149,12 +134,12 @@ func newRootCmd() *cobra.Command {
 
 // needsDaemon reports whether the command (or any ancestor) talks to the
 // daemon. Local-only command groups and the bare root are excluded so that
-// e.g. `jerboa config` or `jerboa kernel` never spin up WSL.
+// e.g. `jerboa config` or `jerboa kernel` never start the Windows daemon.
 func needsDaemon(cmd *cobra.Command) bool {
 	// `pkg load` downloads a package and then builds AND runs an image through
 	// the daemon (api.Dial → Image.Build/VM.Run), so despite living in the
-	// otherwise-local `pkg` group it must trigger the same Windows distro
-	// auto-boot and endpoint resolution — otherwise it dials the loopback
+	// otherwise-local `pkg` group it must trigger the same Windows daemon
+	// auto-start and token resolution — otherwise it dials the loopback
 	// default and fails with "connection refused" (E2E finding, same class as
 	// F-019 for sign/verify).
 	if cmd.Name() == "load" && cmd.Parent() != nil && cmd.Parent().Name() == "pkg" {
@@ -162,9 +147,9 @@ func needsDaemon(cmd *cobra.Command) bool {
 	}
 	// sign/verify are intentionally NOT excluded here: they resolve the image's
 	// disk digest through the daemon (api.Dial → Image.Get), so on Windows they
-	// must trigger the same distro auto-boot and endpoint/token resolution as any
-	// other daemon-backed command — otherwise they dial the loopback default
-	// (which never reaches the WSL distro) with no auth token and fail with
+	// must trigger the same daemon auto-start and token resolution as any
+	// other daemon-backed command — otherwise they dial a daemon that is not
+	// running, or dial without an auth token, and fail with
 	// "connection refused" / "authentication required" (E2E finding F-019).
 	// Every volume command uses the daemon-owned store, including create,
 	// list and migration. Keep the whole group on the remote-command path.
@@ -187,70 +172,6 @@ func needsDaemon(cmd *cobra.Command) bool {
 	return cmd.Name() != "jerboa"
 }
 
-// ensureDaemon makes sure the WSL2 daemon is running and returns the address the
-// client should dial. override, when non-empty, is an explicit --host that wins
-// over the distro's auto-discovered VM IP.
-func ensureDaemon(ctx context.Context, override string) (string, error) {
-	token := config.ResolveToken()
-	if token == "" {
-		t, err := wslboot.LoadOrCreateToken(daemonJSONPath())
-		if err != nil {
-			return "", fmt.Errorf("daemon token: %w", err)
-		}
-		token = t
-		config.SetSessionToken(token)
-	}
-	// The daemon lives in the dedicated jerboa distro; auto-boot requires it.
-	installed, err := wsldistro.Exists()
-	if err != nil {
-		return "", err
-	}
-	if !installed {
-		return "", fmt.Errorf("the %q WSL2 distro is not installed — run: jerboa daemon install", wsldistro.Name)
-	}
-
-	dial := override
-	if dial == "" {
-		d, derr := distroDialEndpoint()
-		if derr != nil {
-			return "", derr
-		}
-		dial = d
-	}
-
-	var obs wslboot.Observability
-	if cfg, cerr := config.Load(config.DefaultPath()); cerr == nil {
-		obs = observabilityFromConfig(cfg)
-	}
-	if err := wslboot.EnsureDaemon(ctx, wslboot.Config{
-		Endpoint:       dial,
-		ListenEndpoint: distroListenEndpoint(),
-		Distro:         wsldistro.Name,
-		User:           daemonLaunchUser,
-		Token:          token,
-		Observability:  obs,
-	}); err != nil {
-		return "", err
-	}
-	// Record the rendezvous so later runs and `jerboa daemon` reach the same
-	// daemon with the same secret.
-	_ = wslboot.SaveDaemonFile(daemonJSONPath(), token, dial)
-	return dial, nil
-}
-
-// observabilityFromConfig maps the persisted [daemon] observability settings to
-// the wslboot launch config, so every managed-daemon launch (auto-boot and
-// explicit `daemon start`) enables the same metrics/UI/tracing/log-format.
-func observabilityFromConfig(cfg *config.Config) wslboot.Observability {
-	return wslboot.Observability{
-		MetricsAddr: cfg.Daemon.MetricsAddr,
-		UIAddr:      cfg.Daemon.UIAddr,
-		TraceAddr:   cfg.Daemon.TraceAddr,
-		LogFormat:   cfg.Daemon.LogFormat,
-		Token:       cfg.Daemon.ObservabilityToken,
-	}
-}
-
 // ensureObservabilityToken generates and records a token for the managed
 // daemon's metrics and dashboard when either is enabled and none exists yet.
 // It reports whether cfg changed and needs saving.
@@ -271,7 +192,7 @@ func ensureObservabilityToken(cfg *config.Config) bool {
 //
 // It is config.DaemonFilePath, so without a home directory the file lives in
 // the same per-user fallback as the config (and is read and written through
-// its ownership checks by wslboot) rather than in ./.jerboa, which would put
+// its ownership checks by daemonfile) rather than in ./.jerboa, which would put
 // the daemon token wherever the command happened to run.
 func daemonJSONPath() string {
 	return config.DaemonFilePath()

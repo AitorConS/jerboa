@@ -17,7 +17,7 @@ import (
 type Config struct {
 	// Daemon is omitted when empty so writing an unrelated key does not
 	// materialize a [daemon] table full of
-	// empty endpoint/token/distro strings — which read as "explicitly set to
+	// empty endpoint/token strings — which read as "explicitly set to
 	// blank" and risked shadowing the real rendezvous in ~/.jerboa/daemon.json
 	//.
 	Daemon DaemonConfig `toml:"daemon,omitempty"`
@@ -30,26 +30,17 @@ type DaemonConfig struct {
 	// Endpoint is the daemon address (e.g. unix:///var/run/jerboad.sock or
 	// tcp://127.0.0.1:7890). Empty falls back to the per-platform default.
 	Endpoint string `toml:"endpoint,omitempty"`
-	// Distro is the WSL2 distribution to host the daemon on Windows. Empty uses
-	// the WSL default distro.
-	Distro string `toml:"distro,omitempty"`
-	// JerboadPath is the jerboad binary path inside the WSL distro. Empty resolves
-	// "jerboad" on the distro's PATH.
+	// JerboadPath is the jerboad that `jerboa daemon start` runs on macOS and
+	// Windows. Empty uses the one beside the jerboa executable.
 	JerboadPath string `toml:"jerboad_path,omitempty"`
 	// Token is the shared secret sent to the daemon via the Auth.Hello
 	// handshake. Overridden by the JERBOA_AUTH_TOKEN environment variable.
 	Token string `toml:"token,omitempty"`
-	// Backend is where the daemon runs on Windows: "native" (empty, the
-	// default) runs jerboad.exe as a process of the user, with VMs on Spark
-	// over the Windows Hypervisor Platform; "wsl" runs it inside the
-	// dedicated WSL2 distro. Other platforms ignore it.
-	Backend string `toml:"backend,omitempty"`
 
 	// Observability flags below are forwarded to the managed daemon at launch so
-	// metrics/UI/tracing/structured logs can be enabled through the CLI rather
-	// than by hand-launching jerboad inside the distro.
-	// Persisting them here means both `jerboa daemon start` and the auto-boot path
-	// honor them. Empty leaves the daemon's own default.
+	// metrics/UI/tracing/structured logs can be enabled through the CLI.
+	// Persisting them here means both `jerboa daemon start` and the auto-start
+	// path honor them. Empty leaves the daemon's own default.
 	MetricsAddr string `toml:"metrics_addr,omitempty"`
 	UIAddr      string `toml:"ui_addr,omitempty"`
 	TraceAddr   string `toml:"trace_addr,omitempty"`
@@ -61,35 +52,13 @@ type DaemonConfig struct {
 }
 
 // DefaultEndpoint returns the per-platform default daemon endpoint: a Unix
-// socket of the user's on macOS and on native Windows, the system socket on
-// Linux, and loopback TCP to the daemon inside WSL2 on Windows with the wsl
-// backend.
+// socket of the user's on macOS and Windows, the system socket on Linux.
 func DefaultEndpoint() string {
-	if runtime.GOOS == "windows" && WindowsWSL() {
-		return "tcp://127.0.0.1:7890"
-	}
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
 		return "unix://" + filepath.Join(home, ".jerboa", "jerboad.sock")
 	}
 	return "unix:///var/run/jerboad.sock"
-}
-
-// Windows daemon backends (DaemonConfig.Backend).
-const (
-	BackendNative = "native"
-	BackendWSL    = "wsl"
-)
-
-// WindowsWSL reports whether the Windows daemon runs in the WSL2 distro
-// rather than natively: JERBOA_DAEMON_BACKEND, else daemon.backend in the
-// config file. Native is the default.
-func WindowsWSL() bool {
-	if v := os.Getenv("JERBOA_DAEMON_BACKEND"); v != "" {
-		return strings.EqualFold(v, BackendWSL)
-	}
-	cfg, err := Load(DefaultPath())
-	return err == nil && strings.EqualFold(cfg.Daemon.Backend, BackendWSL)
 }
 
 // ResolveEndpoint determines the daemon endpoint using the precedence:

@@ -7,7 +7,7 @@ nav_order: 9
 
 # macOS Apple Silicon
 
-The native macOS port is a **development preview**. The CLI, daemon, Desktop and filesystem tools run as ARM64 processes on macOS. ARM64 unikernels run on [Spark]({% link macos-spark.md %}), Jerboa's own Firecracker-compatible VMM, on Apple's Hypervisor.framework (HVF). No Linux host VM, WSL or Rosetta is used, and there is no x86 emulation.
+The native macOS port is a **development preview**. The CLI, daemon, Desktop and filesystem tools run as ARM64 processes on macOS. ARM64 unikernels run on [Spark]({% link macos-spark.md %}), Jerboa's own Firecracker-compatible VMM, on Apple's Hypervisor.framework (HVF). No Linux host VM or Rosetta is used, and there is no x86 emulation.
 
 The port covers the VM, image, volume, shared-network, DNS, health-check, restart, Compose, snapshot and observability workflows. Linux-specific mechanisms have explicit native alternatives below; scheduler priority and a sampled memory watchdog are **not equivalent to cgroup isolation**. macOS is the only platform where Spark boots the C kernel as well as the Rust kernel.
 
@@ -68,9 +68,9 @@ pnpm install
 pnpm run dist:mac
 ```
 
-The ARM64 DMG is written to `dist/` and requires macOS 26+. Its app is self-contained: `Contents/Resources/bin` holds the CLI, daemon, kernel tools, Spark and `engine-version.txt`, and `Contents/Resources/lib` the libraries Spark loads, so nothing else needs installing. Finder launches use the same native launchd lifecycle as the CLI; the app refuses to start the engine outside Applications because launchd keeps the absolute daemon path. Once the engine runs it offers to install `/usr/local/bin/jerboa` and `jerboad` wrappers (administrator prompt) and leaves commands it did not create, such as the pkg installer's, untouched. The native engine updates with the app, rather than through WSL distro updates.
+The ARM64 DMG is written to `dist/` and requires macOS 26+. Its app is self-contained: `Contents/Resources/bin` holds the CLI, daemon, kernel tools, Spark and `engine-version.txt`, and `Contents/Resources/lib` the libraries Spark loads, so nothing else needs installing. Finder launches use the same native launchd lifecycle as the CLI; the app refuses to start the engine outside Applications because launchd keeps the absolute daemon path. Once the engine runs it offers to install `/usr/local/bin/jerboa` and `jerboad` wrappers (administrator prompt) and leaves commands it did not create, such as the pkg installer's, untouched. The native engine updates with the app.
 
-On a release, `build-macos` in the candidate workflow builds the runtime and this DMG on a GitHub-hosted macOS 26 runner and stages it as the `desktop` component's `darwin-arm64` asset. A separate promotion publishes it together with the Windows installer after candidate validation. Neither the runtime nor the DMG is Developer ID signed or notarized yet (binaries keep ad-hoc signatures), so macOS blocks the first launch of a downloaded copy until it is allowed in System Settings → Privacy & Security. See [distribution]({% link macos-distribution.md %}). Windows keeps its WSL lifecycle, but both installers share the same coordinated product release.
+On a release, `build-macos` in the candidate workflow builds the runtime and this DMG on a GitHub-hosted macOS 26 runner and stages it as the `desktop` component's `darwin-arm64` asset. A separate promotion publishes it together with the Windows installer after candidate validation. Neither the runtime nor the DMG is Developer ID signed or notarized yet (binaries keep ad-hoc signatures), so macOS blocks the first launch of a downloaded copy until it is allowed in System Settings → Privacy & Security. See [distribution]({% link macos-distribution.md %}). The Windows and macOS packages are part of the same coordinated product release.
 
 ## Capabilities and current limits
 

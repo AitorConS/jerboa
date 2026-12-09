@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -150,14 +149,27 @@ func TestHandlers_InvalidJSONBodyIs400(t *testing.T) {
 	}
 }
 
-func TestHandleDaemonStop_NotSupportedOffWindows(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("on Windows this would stop a real WSL daemon")
-	}
+// The agent does not manage the daemon's lifecycle: stop is refused, and
+// start or ensure succeed only when a daemon already answers, naming the
+// command that starts one otherwise.
+func TestHandleDaemonLifecycle_LeftToTheCLI(t *testing.T) {
 	s := newStubServer(t)
 	rr := doAgentRequest(t, s, http.MethodPost, "/v1/daemon/stop", "")
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 	require.Contains(t, rr.Body.String(), string(KindNotSupported))
+	require.Contains(t, rr.Body.String(), "jerboa daemon stop")
+	for _, path := range []string{"/v1/daemon/start", "/v1/daemon/ensure"} {
+		rr = doAgentRequest(t, s, http.MethodPost, path, "")
+		require.Equal(t, http.StatusOK, rr.Code, "path %s: the stub daemon answers", path)
+	}
+
+	down := NewServer(Config{Endpoint: "tcp://127.0.0.1:1", Token: "agent-token"})
+	for _, path := range []string{"/v1/daemon/start", "/v1/daemon/ensure"} {
+		rr = doAgentRequest(t, down, http.MethodPost, path, "")
+		require.Equal(t, http.StatusBadRequest, rr.Code, "path %s", path)
+		require.Contains(t, rr.Body.String(), string(KindNotSupported), "path %s", path)
+		require.Contains(t, rr.Body.String(), "jerboa daemon start", "path %s", path)
+	}
 }
 
 func TestHandleEvents_StreamsDaemonStatus(t *testing.T) {
@@ -200,35 +212,6 @@ func TestServe_ShutsDownOnContextCancel(t *testing.T) {
 	}
 }
 
-func TestDaemonPort(t *testing.T) {
-	cases := []struct {
-		endpoint, want string
-	}{
-		{"tcp://127.0.0.1:9999", "9999"},
-		{"tcp://[::1]:8080", "8080"},
-		{"tcp://hostonly", "7890"},
-		{"unix:///run/jerboad.sock", "7890"},
-		{"", "7890"},
-	}
-	for _, tc := range cases {
-		require.Equal(t, tc.want, daemonPort(tc.endpoint), "endpoint %q", tc.endpoint)
-	}
-}
-
 func TestResolveEndpoint_OverrideWinsEverywhere(t *testing.T) {
-	got, err := ResolveEndpoint("tcp://10.1.2.3:7890")
-	require.NoError(t, err)
-	require.Equal(t, "tcp://10.1.2.3:7890", got)
-}
-
-func TestWSLConfig_DerivesListenEndpoint(t *testing.T) {
-	s := NewServer(Config{Endpoint: "tcp://172.20.0.2:7891", Distro: "jerboa", User: "root"})
-	cfg := s.wslConfig("tok")
-	require.Equal(t, "tcp://0.0.0.0:7891", cfg.ListenEndpoint)
-	require.Equal(t, "tcp://172.20.0.2:7891", cfg.Endpoint)
-	require.Equal(t, "tok", cfg.Token)
-
-	// Unix-socket endpoints must not get a TCP listen override.
-	s = NewServer(Config{Endpoint: "unix:///run/jerboad.sock"})
-	require.Empty(t, s.wslConfig("tok").ListenEndpoint)
+	require.Equal(t, "tcp://10.1.2.3:7890", ResolveEndpoint("tcp://10.1.2.3:7890"))
 }

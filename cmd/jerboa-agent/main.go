@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -39,11 +38,7 @@ func newRootCmd() *cobra.Command {
 			}
 			cfg.Token = token
 			cfg.Version = version
-			endpoint, err := agent.ResolveEndpoint(cfg.Endpoint)
-			if err != nil {
-				return err
-			}
-			cfg.Endpoint = endpoint
+			cfg.Endpoint = agent.ResolveEndpoint(cfg.Endpoint)
 			if tok := config.ResolveToken(); tok != "" {
 				_ = os.Setenv("JERBOA_AUTH_TOKEN", tok)
 			}
@@ -52,14 +47,6 @@ func newRootCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&cfg.Listen, "listen", "127.0.0.1:0", "HTTP listen address")
 	cmd.Flags().StringVar(&cfg.Endpoint, "endpoint", "", "jerboad daemon endpoint (unix:///path or tcp://host:port)")
-	cmd.Flags().StringVar(&cfg.Distro, "distro", "", "WSL distro for daemon launch")
-	cmd.Flags().StringVar(&cfg.User, "user", "", "WSL user for daemon launch")
-	cmd.Flags().BoolVar(&cfg.Sudo, "sudo", false, "run jerboad through sudo inside WSL")
-	cmd.Flags().StringVar(&cfg.JerboadPath, "jerboad-path", "", "jerboad binary path inside WSL")
-	if runtime.GOOS == "windows" && cfg.User == "" {
-		cfg.Distro = agent.DefaultWindowsDistro()
-		cfg.User = "root"
-	}
 	return cmd
 }
 

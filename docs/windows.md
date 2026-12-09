@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Windows
-description: "Run jerboa natively on Windows: jerboad.exe as a process of yours, VMs on Spark over the Windows Hypervisor Platform, no WSL2."
+description: "Run jerboa natively on Windows: jerboad.exe as a process of yours, VMs on Spark over the Windows Hypervisor Platform."
 nav_order: 9
 ---
 
@@ -15,17 +15,14 @@ nav_order: 9
 
 On Windows, `jerboad.exe` runs as a process of the user who starts it, and
 each VM is a [Spark](https://github.com/AitorConS/spark) process on the
-**Windows Hypervisor Platform** (WHP). There is no WSL2 distribution, no
-Hyper-V virtual machine and no service in between. Nothing runs as an
+**Windows Hypervisor Platform** (WHP). There is no Linux virtual machine and
+no service in between. Nothing runs as an
 administrator; turning on the Windows feature once is the only step that
 needs one.
 
-This is the default backend on Windows. The WSL2 distro of earlier releases
-is still available as an alternative (see [The WSL2 backend](#the-wsl2-backend)).
-
 ## What runs natively
 
-| | Native Windows |
+| | Windows |
 |---|---|
 | Kernel | the Rust kernel (`jerboa build --kernel jerboa`) only |
 | Image architecture | x86_64 |
@@ -148,19 +145,6 @@ keep running, and the next daemon adopts them.
   the same NTFS update sequence number, which no process can set back (Linux
   and macOS use the file's change time). On a volume without a USN journal
   the image is hashed again every time a VM starts from it.
-
-## The WSL2 backend
-
-```powershell
-jerboa config set daemon.backend wsl
-jerboa daemon install
-jerboa daemon start
-```
-
-runs `jerboad` inside the dedicated `jerboa` WSL2 distro as earlier releases
-did, with the features of the Linux daemon (cgroup limits). `JERBOA_DAEMON_BACKEND=wsl|native` overrides the
-setting for one command. `jerboa config unset daemon.backend` goes back to the
-native daemon.
 
 ## Building the distribution
 

@@ -215,7 +215,7 @@ func TestLocalFault_VolumeMigrate(t *testing.T) {
 		storeFlag, disk := lfLegacyVolume(t, "data", data)
 		d := fdNew(t).
 			on("VM.List", fdOK([]api.VMInfo{{ID: "vm-1", State: "running"}})).
-			on("VM.Inspect", fdOK(api.VMDetail{ID: "vm-1", Volumes: []api.VolumeMountSpec{{Name: "data", DiskPath: hostPathForDaemon(disk)}}})).
+			on("VM.Inspect", fdOK(api.VMDetail{ID: "vm-1", Volumes: []api.VolumeMountSpec{{Name: "data", DiskPath: disk}}})).
 			on("Volume.Import", fdOK(map[string]string{"id": "data"}))
 		fdIsolate(t)
 		res := fdExec(t, "", "--host", d.endpoint, "--store", storeFlag, "volume", "migrate", "data")

@@ -116,7 +116,7 @@ type FirecrackerManager struct {
 	shutdownAPI       func(path string) error           // asks the guest to power down
 	shutdownPath      func(id string) string            // endpoint handed to shutdownAPI
 	vmmLogPath        func(id string) string            // path for Firecracker's --log-path arg
-	readVMMLog        func(path string) ([]byte, error) // reads VMM log (may use wsl on Windows)
+	readVMMLog        func(path string) ([]byte, error) // reads the VMM log
 	shutdownGrace     time.Duration                     // outer bound after requesting guest shutdown
 	metrics           MetricsSink
 	diskDir           string

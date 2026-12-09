@@ -25,7 +25,8 @@ Jerboa is a client/daemon system:
 - JSON-RPC connects the two
 
 On Linux, the default transport is a Unix socket.
-On Windows, the client boots and dials a daemon running inside a dedicated WSL2 distro.
+On macOS and Windows, the client starts the daemon as a process of the user and
+dials it on a Unix socket in `~/.jerboa` (`%USERPROFILE%\.jerboa` on Windows).
 
 ## Main Components
 
@@ -130,7 +131,8 @@ Paths:
 A loopback HTTP/SSE facade over the daemon's JSON-RPC API, used as the backend
 sidecar by the Jerboa Desktop app. Every request requires a bearer token
 (`JERBOA_AGENT_TOKEN`); REST endpoints cover VMs, images, networks, DNS
-and daemon lifecycle (start/stop/ensure via WSL on Windows), and SSE endpoints
+and daemon status (it reports whether a daemon answers; starting and stopping
+one is left to `jerboa daemon`), and SSE endpoints
 stream the serial console and a VM/daemon event feed. It holds no state of its
 own — it dials the same daemon endpoint and rendezvous file as the CLI.
 
@@ -163,9 +165,8 @@ Paths:
 - `internal/hypervisor/host_windows.go`
 - `internal/vm/*_spark.go`, `internal/vm/*_windows.go`
 - `internal/network/*_switch.go`
-- `internal/wslboot/`, `internal/wsldistro/` (the WSL2 backend)
 
-By default the daemon runs natively, on the model of macOS rather than Linux:
+The daemon runs natively, on the model of macOS rather than Linux:
 
 - `jerboad.exe` is a process of the user, started detached by the CLI, on a
   Unix socket in `%USERPROFILE%\.jerboa`; the CLI keeps the rendezvous token
@@ -185,9 +186,6 @@ By default the daemon runs natively, on the model of macOS rather than Linux:
   `_darwin` files; process identity, stats and termination have `_windows`
   counterparts (command line through `NtQueryInformationProcess`, Toolhelp,
   `TerminateProcess` where Unix sends SIGTERM to a supervisor).
-
-With `daemon.backend = wsl` the CLI provisions a dedicated WSL2 distro instead,
-runs the Linux daemon there, and dials it over loopback TCP.
 
 ## Config Resolution
 
@@ -227,7 +225,7 @@ Client-owned local state, under the user's `~/.jerboa` on the machine the CLI
 runs on (on Windows, the Windows side):
 
 - config file (`config.toml`)
-- WSL daemon rendezvous file (`daemon.json`)
+- daemon rendezvous file (`daemon.json`, macOS and Windows)
 - registry credentials (`credentials.json`)
 - package caches and the cached `jerboa` package index
 - compose state of earlier versions (`compose/`, or beside the compose file),
@@ -239,7 +237,7 @@ runs on (on Windows, the Windows side):
   a volume from it into the daemon's store
 
 Daemon-owned state, under the `~/.jerboa` of the user running `jerboad` (on
-Windows, inside the WSL distro):
+Windows, `%USERPROFILE%\.jerboa`):
 
 - image store and the content-addressed blob store beside it
 - VM registry

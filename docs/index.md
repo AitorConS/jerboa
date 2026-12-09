@@ -22,7 +22,7 @@ Jerboa is split into two parts:
 - `jerboa`: the CLI
 - `jerboad`: the daemon that owns builds, images, VM lifecycle, networks, and compose state
 
-Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link macos.md %}) is available from source. On Windows, the CLI runs on the host and boots the daemon inside a dedicated WSL2 distro managed by `jerboa daemon`.
+Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link macos.md %}) is available from source. On Windows, the CLI and the daemon run natively as a preview, with VMs on Spark over the Windows Hypervisor Platform; see [Windows]({% link windows.md %}).
 
 ## Current Capabilities
 
@@ -47,7 +47,7 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 
 ## Important Runtime Constraints
 
-- Native VM execution supports Linux and macOS Apple Silicon (preview).
+- Native VM execution supports Linux, and macOS Apple Silicon and Windows as previews.
 - On Linux the daemon runs unprivileged; it only needs access to `/dev/kvm`.
 - Published ports reach a VM through a managed network; without `--network`, Linux puts a VM that publishes ports on the `default` network.
 - The daemon publishes TCP and UDP ports with a userspace forwarder on every platform.
@@ -62,7 +62,6 @@ Stable daemon releases target Linux. The [native macOS ARM64 preview]({% link ma
 - `internal/image/` - image store and build pipeline
 - `internal/network/` - userspace switch, IPAM, port forwarder
 - `internal/compose/` - compose parser and ordering
-- `internal/wsldistro/` and `internal/wslboot/` - Windows/WSL integration
 - `tests/integration/` and `tests/e2e/` - higher-level verification
 - `kernel/` - Nanos-derived kernel tree and tooling
 

@@ -61,6 +61,7 @@ func TestConfigSetRefusesInvalidValues(t *testing.T) {
 		{"daemon.log_format", "xml"},
 		{"daemon.jerboad_path", "bin/jerboad"},
 		{"daemon.distro", "Ubuntu"},
+		{"daemon.backend", "wsl"},
 		{"daemon.endpoint"},
 	} {
 		t.Run(strings.Join(args, "="), func(t *testing.T) {

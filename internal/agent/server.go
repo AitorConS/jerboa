@@ -7,43 +7,28 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/config"
+	"github.com/AitorConS/jerboa/internal/daemonfile"
 	"github.com/AitorConS/jerboa/internal/preflight"
-	"github.com/AitorConS/jerboa/internal/wslboot"
-	"github.com/AitorConS/jerboa/internal/wsldistro"
 )
 
 type Config struct {
-	Listen      string
-	Endpoint    string
-	Token       string
-	Version     string
-	Distro      string
-	User        string
-	Sudo        bool
-	JerboadPath string
+	Listen   string
+	Endpoint string
+	Token    string
+	Version  string
 }
 
-func ResolveEndpoint(override string) (string, error) {
-	endpoint := config.ResolveEndpoint(override)
-	if runtime.GOOS != "windows" || override != "" || !strings.HasPrefix(endpoint, "tcp://") {
-		return endpoint, nil
-	}
-	ip, err := wsldistro.IP()
-	if err != nil {
-		return "", err
-	}
-	return "tcp://" + net.JoinHostPort(ip, daemonPort(endpoint)), nil
+// ResolveEndpoint is the daemon endpoint the agent dials: override, else the
+// one every jerboa client resolves.
+func ResolveEndpoint(override string) string {
+	return config.ResolveEndpoint(override)
 }
-
-func DefaultWindowsDistro() string { return wsldistro.Name }
 
 type Server struct {
 	cfg    Config
@@ -107,7 +92,7 @@ func (s *Server) daemonToken() string {
 	if tok := config.ResolveToken(); tok != "" {
 		return tok
 	}
-	token, _, err := wslboot.LoadDaemonFile(config.DaemonFilePath())
+	token, _, err := daemonfile.Load(config.DaemonFilePath())
 	if err == nil {
 		return token
 	}
@@ -198,16 +183,10 @@ func (s *Server) handleDaemonStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
+// handleDaemonStop refuses: the agent does not manage the daemon's
+// lifecycle, `jerboa daemon` does, and two managers would race each other.
 func (s *Server) handleDaemonStop(w http.ResponseWriter, _ *http.Request) {
-	if runtime.GOOS != "windows" {
-		WriteError(w, http.StatusBadRequest, KindNotSupported, "daemon stop is only supported on Windows")
-		return
-	}
-	if err := wslboot.Stop(s.cfg.Distro, s.cfg.User); err != nil && !errors.Is(err, wslboot.ErrNoDaemon) {
-		WriteMappedError(w, err)
-		return
-	}
-	writeJSON(w, map[string]string{"status": "ok"})
+	WriteMappedError(w, fmt.Errorf("the agent does not stop the daemon; run: jerboa daemon stop: %w", errNotSupported))
 }
 
 func (s *Server) handleDaemonStatus(w http.ResponseWriter, r *http.Request) {
@@ -226,95 +205,21 @@ func (s *Server) handleDaemonStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// ensureDaemon succeeds when a daemon answers. The agent does not start one:
+// `jerboa daemon start` does, or any jerboa command on Windows.
 func (s *Server) ensureDaemon(ctx context.Context) error {
 	if s.isReachable(ctx) {
 		return nil
 	}
-	if runtime.GOOS != "windows" {
-		return fmt.Errorf("daemon ensure is not supported on %s: %w", runtime.GOOS, errNotSupported)
-	}
-	cfg, token, err := s.launchConfig()
-	if err != nil {
-		return err
-	}
-	if err := wslboot.EnsureDaemon(ctx, cfg); err != nil {
-		return err
-	}
-	return wslboot.SaveDaemonFile(config.DaemonFilePath(), token, cfg.Endpoint)
+	return fmt.Errorf("the agent does not start the daemon; run: jerboa daemon start: %w", errNotSupported)
 }
 
-func (s *Server) startDaemon(ctx context.Context) error {
-	if s.isReachable(ctx) {
-		return nil
-	}
-	if runtime.GOOS != "windows" {
-		return fmt.Errorf("daemon start is not supported on %s: %w", runtime.GOOS, errNotSupported)
-	}
-	cfg, token, err := s.launchConfig()
-	if err != nil {
-		return err
-	}
-	if err := wslboot.Launch(cfg); err != nil {
-		return err
-	}
-	if err := wslboot.WaitHealthy(ctx, cfg); err != nil {
-		return err
-	}
-	return wslboot.SaveDaemonFile(config.DaemonFilePath(), token, cfg.Endpoint)
-}
+func (s *Server) startDaemon(ctx context.Context) error { return s.ensureDaemon(ctx) }
 
 var errNotSupported = errors.New("not supported")
 
 func (s *Server) isReachable(ctx context.Context) bool {
-	return wslboot.Healthy(ctx, s.cfg.Endpoint, s.daemonToken())
-}
-
-func (s *Server) launchConfig() (wslboot.Config, string, error) {
-	token := s.daemonToken()
-	if token == "" {
-		t, err := wslboot.LoadOrCreateToken(config.DaemonFilePath())
-		if err != nil {
-			return wslboot.Config{}, "", fmt.Errorf("daemon token: %w", err)
-		}
-		token = t
-		_ = os.Setenv("JERBOA_AUTH_TOKEN", token)
-	}
-	cfg := s.wslConfig(token)
-	return cfg, token, nil
-}
-
-func (s *Server) wslConfig(token string) wslboot.Config {
-	listenEndpoint := ""
-	if strings.HasPrefix(s.cfg.Endpoint, "tcp://") {
-		listenEndpoint = "tcp://0.0.0.0:" + daemonPort(s.cfg.Endpoint)
-	}
-	return wslboot.Config{
-		Endpoint:       s.cfg.Endpoint,
-		ListenEndpoint: listenEndpoint,
-		Distro:         s.cfg.Distro,
-		User:           s.cfg.User,
-		Token:          token,
-		JerboadPath:    s.cfg.JerboadPath,
-		Sudo:           s.cfg.Sudo,
-		// Cold WSL2 boots regularly exceed the 20s wslboot default; the
-		// desktop app shows progress, so waiting longer beats a false failure.
-		HealthTimeout: 60 * time.Second,
-	}
-}
-
-func daemonPort(endpoint string) string {
-	rest, ok := strings.CutPrefix(endpoint, "tcp://")
-	if !ok {
-		return "7890"
-	}
-	_, port, err := net.SplitHostPort(rest)
-	if err == nil && port != "" {
-		return port
-	}
-	if _, port, found := strings.Cut(rest, ":"); found && port != "" {
-		return port
-	}
-	return "7890"
+	return daemonfile.Healthy(ctx, s.cfg.Endpoint, s.daemonToken())
 }
 
 func (s *Server) handleVMList(w http.ResponseWriter, r *http.Request) {

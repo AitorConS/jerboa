@@ -788,8 +788,8 @@ func (s *Server) handleRun(ctx context.Context, params json.RawMessage) (result 
 		}
 	}
 	// A published port is forwarded to the guest's address on a network.
-	// Where a VM has no network of its own (Linux and WSL; on macOS every VM
-	// gets its own userspace network), one that publishes ports without
+	// Where a VM has no network of its own (Linux; on macOS and Windows every
+	// VM gets its own userspace network), one that publishes ports without
 	// naming a network joins the default network, created on first use.
 	// VMs that publish nothing stay without a network, as they always have:
 	// giving each of them outbound access and a neighbor on a shared bridge

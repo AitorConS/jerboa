@@ -21,14 +21,14 @@ nav_order: 2
 Jerboa currently runs in three ways:
 
 - **Linux host**: `jerboa` talks to a native `jerboad` process over a Unix socket.
-- **Windows host** (preview): `jerboa.exe` and `jerboad.exe` run natively, and VMs run on Spark over the Windows Hypervisor Platform. See [Windows]({% link windows.md %}). The dedicated WSL2 distro of earlier releases remains available with `jerboa config set daemon.backend wsl`.
+- **Windows host** (preview): `jerboa.exe` and `jerboad.exe` run natively, and VMs run on Spark over the Windows Hypervisor Platform. See [Windows]({% link windows.md %}).
 - **macOS on Apple Silicon** (development preview): `jerboa` and `jerboad` run natively on the Mac, and VMs use Apple's Hypervisor.framework. See [Using Jerboa on macOS]({% link macos-guide.md %}).
 
 Notes:
 
 - Every platform runs VMs on Spark, Jerboa's own Firecracker-compatible VMM: KVM on Linux, Hypervisor.framework on macOS (bundled), the Windows Hypervisor Platform on Windows.
 - Linux runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the C kernel boots on macOS only.
-- Native Windows runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there); the WSL2 backend runs both kernels.
+- Windows runs images of the Rust kernel only (`jerboa build --kernel jerboa`, the default there).
 
 ## Prerequisites
 
@@ -45,7 +45,7 @@ Required for native execution:
 
 ### Windows
 
-Required for the native daemon (the default):
+Required:
 
 - Windows 10 1809 or later, Windows 11 or Windows Server 2022/2025, x86_64
 - virtualization turned on in the firmware (nested virtualization in a VM)
@@ -53,8 +53,7 @@ Required for the native daemon (the default):
   `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All`,
   then a restart
 
-For the WSL2 backend instead: WSL2, with nested virtualization for
-KVM. See [Windows]({% link windows.md %}).
+See [Windows]({% link windows.md %}).
 
 ### macOS
 
@@ -93,22 +92,25 @@ jerboa status
 
 From a checkout, `sudo scripts/install.sh` is the same script. It takes
 `--version latest|X.Y.Z` (default `latest`) and needs Debian or Ubuntu with
-systemd on x86_64.
+systemd on x86_64, and `/dev/kvm`: without it the installer stops before
+changing anything, because Spark runs guests on KVM only.
 
 What it sets up:
 
 - `jerboa` and `jerboad`, checked against the release's signed manifest (which
-  must be signed for the stable channel, also with `--version X.Y.Z`), plus
-  QEMU and Firecracker
+  must be signed for the stable channel, also with `--version X.Y.Z`)
+- Spark, the Rust kernel (`jkernel`) and `burrow` in
+  `/usr/local/libexec/jerboa`, each refused unless its SHA-256 is the one the
+  installer pins for that release
 - jerboa's `LICENSE` and `NOTICE` and the license texts of the Go modules in
   `jerboa` and `jerboad` (`THIRD_PARTY_LICENSES-go.txt`), in
   `/usr/local/share/doc/jerboa`, checked against the release's signed
   inventory. The kernel's third-party license texts land as
   `THIRD_PARTY_LICENSES` next to the kernel files when Jerboa downloads them
-- a system user `jerboa` (home `/var/lib/jerboa`, in the `kvm` group when the
-  host has `/dev/kvm`) that the daemon runs as: it is not root, and it holds
-  only the network capabilities it needs (`CAP_NET_ADMIN`, `CAP_NET_RAW`,
-  `CAP_NET_BIND_SERVICE`)
+- a system user `jerboa` (home `/var/lib/jerboa`, in the `kvm` group) that
+  the daemon runs as. It is not root, and its only capability is
+  `CAP_NET_BIND_SERVICE`, so that a port below 1024 can be published: guest
+  networks run on a switch in user space and change nothing on the host
 - the service `jerboad.service`, listening on `tcp://127.0.0.1:7890`. Because
   every local process can reach loopback, the daemon requires a token, kept in
   `/etc/jerboa/daemon.env` (`0640`, `root:jerboa`)
@@ -121,13 +123,11 @@ Environment variables change the defaults:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HYPERVISOR` | `auto` | `auto` picks Firecracker where `/dev/kvm` exists and QEMU otherwise; `firecracker` fails without KVM; `qemu` |
 | `JERBOA_PORT` | `7890` | The daemon's loopback TCP port |
-| `FIRECRACKER_VERSION`, `FC_ARCH` | `v1.17.0`, `x86_64` | The Firecracker release to install. Anything other than the defaults also needs `FIRECRACKER_SHA256`, the SHA-256 of its archive |
 | `RELEASE_BASE` | `https://releases.jerboa.dev` | The release origin |
 
 ```bash
-curl -fsSL https://jerboa.dev/install.sh | sudo HYPERVISOR=qemu JERBOA_PORT=7900 bash
+curl -fsSL https://jerboa.dev/install.sh | sudo JERBOA_PORT=7900 bash
 ```
 
 Read the daemon's log with `journalctl -u jerboad`, and restart it with
@@ -143,9 +143,7 @@ make build
 
 Artifacts are written to `dist/`. `make build` builds both binaries; use
 `make build-cli` or `make build-daemon` for one side, or `make -j2 build` to
-build both in parallel. Source builds use `-trimpath`; `distro/build.sh` also
-builds `jerboad` with `-s -w`, making the WSL rootfs artifact about 9 MiB
-smaller.
+build both in parallel. Source builds use `-trimpath`.
 
 ### Windows
 
@@ -159,23 +157,8 @@ powershell -ExecutionPolicy Bypass -File .\jerboa\install.ps1
 jerboa doctor
 ```
 
-The **Jerboa Desktop app** also installs the CLI. To use the WSL2 backend,
-select it and import the dedicated distro that hosts the daemon:
-
-```powershell
-jerboa config set daemon.backend wsl
-```
-
-
-```powershell
-jerboa daemon install
-jerboa daemon start
-jerboa daemon status
-```
-
-The desktop app can also manage this runtime for you from its GUI.
-`jerboa daemon install --rootfs <tarball>` imports a locally built distro rootfs
-instead of downloading the release artifact from the signed manifest.
+See [Windows]({% link windows.md %}#install) for checking the distribution
+against a digest you trust.
 
 ---
 
@@ -226,9 +209,8 @@ jerboa daemon status
 jerboa daemon logs -f
 ```
 
-The Windows client starts the daemon for daemon-backed commands when needed,
-with either backend. With `daemon.backend = wsl` the same commands manage the
-daemon inside the WSL2 distro.
+The Windows client also starts the daemon for daemon-backed commands when
+nothing answers on the default endpoint.
 
 ### macOS daemon
 
@@ -414,18 +396,9 @@ Start the daemon with `--spark-security POLICY.json` to replace that default;
 the policy format is described in
 [Restricting or widening outbound access]({% link macos-guide.md %}#restricting-or-widening-outbound-access).
 
-**Windows / WSL2:** the daemon and the published port live inside the dedicated
-`jerboa` WSL2 distro. With WSL2's default NAT networking the port is **not**
-reachable at `localhost:<port>` on the Windows host — reach it at the distro IP
-instead (the host shown by `jerboa daemon status`, e.g.
-`http://<distro-ip>:8080`). To make `localhost` work like Docker Desktop, enable
-mirrored networking by adding the following to `%USERPROFILE%\.wslconfig` and
-running `wsl --shutdown`:
-
-```ini
-[wsl2]
-networkingMode=mirrored
-```
+**Windows:** published ports are served by Spark's user-mode network on the
+Windows host itself, on `0.0.0.0` unless a bind address is given, so
+`http://localhost:8080` reaches a VM run with `-p 8080:80`.
 
 ---
 
@@ -536,8 +509,8 @@ Before upgrading existing Compose stacks, follow the [stack migration instructio
 
 The CLI has no self-update command. How you update depends on the platform:
 
-- **Windows** — update through the **Jerboa Desktop app**, which bundles the CLI
-  (on your PATH) and reconciles the WSL2 daemon/distro runtime for you.
+- **Windows** — unpack the newer distribution and run its `install.ps1` again;
+  it stops the running daemon before it replaces the files.
 - **Linux** — reinstall `jerboa`/`jerboad` yourself (rerun `scripts/install.sh`
   or rebuild from source).
 - **macOS** — download the newer Jerboa Desktop DMG and replace the app in
@@ -560,9 +533,10 @@ jerboa kernel update    # install the latest kernel toolchain
 Uninstalling removes Jerboa and everything it stored: images, VMs, volumes,
 snapshots, registry credentials and settings. Back up what you need first.
 
-- **Windows** — uninstall **Jerboa Desktop** from Windows Settings. It removes
-  the app, the `jerboa` WSL distro, the `.jerboa` folder in your user profile
-  and the CLI from your PATH.
+- **Windows** — run `jerboa daemon stop`, then delete
+  `%LOCALAPPDATA%\Programs\Jerboa` and `%USERPROFILE%\.jerboa`, and remove
+  `%LOCALAPPDATA%\Programs\Jerboa` from your user `PATH`. `install.ps1` has no
+  uninstall mode.
 - **macOS** — in Jerboa Desktop, open **Settings → Uninstall**. Moving the app
   to the Trash instead leaves the engine's service, `~/.jerboa` and the
   commands in `/usr/local/bin` behind.
@@ -572,11 +546,11 @@ snapshots, registry credentials and settings. Back up what you need first.
   curl -fsSL https://jerboa.dev/install.sh | sudo bash -s -- --uninstall
   ```
 
-  It stops and removes the `jerboad` service, its `jerboa_guard` nftables
-  tables, the binaries, the `jerboa` system user, `/var/lib/jerboa`,
-  `/etc/jerboa` and your `~/.jerboa`. Add `--keep-data` to remove only the
-  programs, the service and the guard tables. Packages the installer added
-  with `apt` (QEMU, iptables, nftables…) are left in place.
+  It stops and removes the `jerboad` service, the binaries,
+  `/usr/local/libexec/jerboa` (Spark, the kernel and burrow), the `jerboa`
+  system user, `/var/lib/jerboa`, `/etc/jerboa` and your `~/.jerboa`. Add
+  `--keep-data` to remove only the programs and the service. Packages the
+  installer added with `apt` (curl, jq, minisign…) are left in place.
 
 ---
 
