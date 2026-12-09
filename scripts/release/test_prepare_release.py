@@ -4,7 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('prepare',HERE/'prepare-release.py')
 p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
-LINK='https://github.com/AitorConS/jerboa/tree/main/docs/releases/v'
+LINK='https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v'
 
 LOG=f'''# Changelog
 

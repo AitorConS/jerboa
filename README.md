@@ -189,9 +189,7 @@ Artifacts are written to `dist/`. Useful targets:
 | `make lint` | Run `golangci-lint` |
 | `make coverage` | Generate an HTML coverage report |
 
-Source builds use `-trimpath` and stripped linker flags. `distro/build.sh`
-additionally builds `jerboad` for the Windows WSL2 rootfs image — see
-[distro/README.md](distro/README.md).
+Source builds use `-trimpath` and stripped linker flags.
 
 ## Repository Layout
 
@@ -211,7 +209,6 @@ internal/registry/, internal/ociregistry/, internal/ociblob/   image registry cl
 internal/snapshot/, internal/volume/   snapshots and volumes
 internal/durable/   crash-safe state files
 internal/release/, internal/signing/   signed releases and updates
-distro/             Windows WSL2 distro rootfs build
 scripts/            installers, package build scripts and release tooling (scripts/release/)
 examples/           sample projects (Go, Node, Python, Ruby, databases, ...)
 docs/               documentation source consumed by Jerboa_Public_Docs

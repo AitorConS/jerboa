@@ -265,4 +265,4 @@ The repo currently contains:
 - integration tests in `tests/integration/`
 - e2e tests in `tests/e2e/`
 
-CI also builds release binaries, a WSL distro rootfs artifact, and a nightly `jerboa-bench` run comparing an unprivileged Spark daemon running the Rust kernel with Docker on the same host (see [Benchmarks]({% link benchmarks.md %})).
+CI also builds release binaries and a nightly `jerboa-bench` run comparing an unprivileged Spark daemon running the Rust kernel with Docker on the same host (see [Benchmarks]({% link benchmarks.md %})).

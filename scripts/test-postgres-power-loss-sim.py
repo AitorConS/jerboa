@@ -149,7 +149,7 @@ class Daemon:
     def start(self, label, **extra):
         self.log = (WORK / f"daemon-{label}.log").open("w")
         self.process = subprocess.Popen(
-            [str(a) for a in (BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--tools-dir", BIN / "tools",
+            [str(a) for a in (BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--jerboa-kernel", BIN / "jkernel", "--burrow", BIN / "burrow",
                               "--spark-bin", FC)],
             env=dict(ENV, HVF_CRASH_JOURNAL_DIR=str(JOURNAL), **extra), stdout=self.log, stderr=self.log,
         )
@@ -379,7 +379,7 @@ def retain():
 
 def main():
     stage = PREP / "stage"
-    inputs = [BIN / "jerboa", BIN / "jerboad", BIN / "tools/kernel.img", FC, REPLAY, FIXTURE / "client.go",
+    inputs = [BIN / "jerboa", BIN / "jerboad", BIN / "jkernel", FC, REPLAY, FIXTURE / "client.go",
               FIXTURE / "unikernel.toml", stage / "usr/local/pgsql/bin/postgres"]
     RESULT["inputs"] = {str(p): sha256(p) for p in inputs}
     print("Work:", WORK, "evidence:", DEST, "seed:", SEED, flush=True)

@@ -117,11 +117,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True, help='directory with the jerboa and jerboad under test')
     parser.add_argument('--spark-bin', type=Path, required=True)
-    parser.add_argument('--tools-dir', type=Path, required=True)
+    parser.add_argument('--jerboa-kernel', type=Path, help='Rust kernel to boot (default: BIN_DIR/jkernel)')
+    parser.add_argument('--burrow', type=Path, help='burrow tool (default: BIN_DIR/burrow)')
     parser.add_argument('--go-bin', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
-    bindir, spark, tools = args.bin_dir.resolve(), args.spark_bin.resolve(), args.tools_dir.resolve()
+    bindir, spark = args.bin_dir.resolve(), args.spark_bin.resolve()
+    kernel = (args.jerboa_kernel or bindir / 'jkernel').resolve()
+    burrow = (args.burrow or bindir / 'burrow').resolve()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     artifacts = Path(tempfile.mkdtemp(prefix='run-', dir=output))
@@ -139,7 +142,7 @@ def main():
     store = home / '.jerboa' / 'snapshots'
     log_path = work / 'daemon.log'
     log = log_path.open('a')
-    base_args = [str(bindir / 'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(tools),
+    base_args = [str(bindir / 'jerboad'), '--host', env['JERBOA_HOST'], '--jerboa-kernel', str(kernel), '--burrow', str(burrow),
                  '--spark-bin', str(spark), '--snapshot-max-count', '4']
     state = {'daemon': None}
 

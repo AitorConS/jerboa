@@ -23,7 +23,7 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("bin", "tools", "firecracker", "packages", "work"):
+    for name in ("bin", "firecracker", "packages", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cases", default="memory,network,disk")
     parser.add_argument("--redis-benchmark", default="redis-benchmark", help="host client executable for the optional redis case")
@@ -32,7 +32,7 @@ def main():
     parser.add_argument("--network-seconds", type=int, default=20)
     parser.add_argument("--udp-rates", default="1G", help="comma-separated iperf offered rates")
     parser.add_argument("--network-reverse", action="store_true", help="also measure reverse TCP/UDP")
-    parser.add_argument("--jerboa-kernel", type=Path, help="build the images for the Rust kernel and boot them on this kernel")
+    parser.add_argument("--jerboa-kernel", type=Path, help="Rust kernel to boot (default: BIN/jkernel)")
     parser.add_argument("--burrow", type=Path, help="burrow tool for the Rust kernel's images (default: BIN/burrow)")
     parser.add_argument("--fio-engine", default="libaio", choices=("libaio", "psync"),
                         help="fio I/O engine; psync for a kernel without Linux AIO, such as the Rust kernel")
@@ -45,18 +45,14 @@ def main():
     if a.startup_repetitions < 2:
         parser.error("startup repetitions must be at least two")
     burrow = a.burrow or a.bin / "burrow"
-    if a.jerboa_kernel and not (a.jerboa_kernel.is_file() and burrow.is_file()):
-        parser.error("the Rust kernel needs --jerboa-kernel and burrow: " + str(a.jerboa_kernel) + ", " + str(burrow))
+    a.jerboa_kernel = a.jerboa_kernel or a.bin / "jkernel"
+    if not (a.jerboa_kernel.is_file() and burrow.is_file()):
+        parser.error("the Rust kernel and burrow are needed: " + str(a.jerboa_kernel) + ", " + str(burrow))
     if a.docker_image:
         subprocess.run(["docker", "image", "inspect", a.docker_image], check=True, stdout=subprocess.DEVNULL)
-    required_tools = ["kernel.img", "mkfs", "boot.img"]
-    for name in required_tools:
-        if not (a.tools / name).is_file():
-            parser.error("incomplete local toolchain: " + str(a.tools / name))
     a.work = a.work.resolve()
     a.work.mkdir(parents=True, exist_ok=False)
-    kernel = a.work / "kernel.img"
-    shutil.copyfile(a.tools / "kernel.img", kernel)
+    kernel = a.jerboa_kernel
     home = a.work / "home"
     for name in ("sysbench", "iperf3", "fio-noshm") + (("redis",) if "redis" in cases else ()):
         shutil.copytree(a.packages / name, home / ".jerboa/packages" / name)
@@ -69,7 +65,6 @@ def main():
                            "kernel_sha256": hashlib.sha256(kernel.read_bytes()).hexdigest(),
                            "cases": cases, "docker_image": a.docker_image,
                            "firecracker_sha256": hashlib.sha256(a.firecracker.read_bytes()).hexdigest(),
-                           "jerboa_kernel_sha256": a.jerboa_kernel and hashlib.sha256(a.jerboa_kernel.read_bytes()).hexdigest(),
                            "fio_engine": a.fio_engine,
                            "network_seconds": a.network_seconds,
                            "udp_rates": a.udp_rates.split(",")}}
@@ -115,8 +110,7 @@ def main():
                   'disk_size="64M"\ndirs=["/data", "/tmp"]\n'
                   f'[program]\npath={json.dumps(program)}\nargs={json.dumps(args)}\n')
         (project / "unikernel.toml").write_text(config)
-        cli("build", str(project), "--platform", "linux/" + arch, "--name", name,
-            *(["--kernel", "jerboa"] if a.jerboa_kernel else []))
+        cli("build", str(project), "--platform", "linux/" + arch, "--name", name)
 
     def start(name, *flags):
         vm = cli("run", name + ":latest", *flags)
@@ -184,11 +178,9 @@ def main():
 
     daemon_log = (a.work / "daemon.log").open("w")
     daemon = subprocess.Popen([str(a.bin.resolve() / "jerboad"), "--host", endpoint,
-                               "--tools-dir", str(a.tools.resolve()),
                                # --firecracker names the VMM, which is Spark now.
                                "--spark-bin", str(a.firecracker.resolve()),
-                               *(["--jerboa-kernel", str(a.jerboa_kernel.resolve()), "--burrow", str(burrow.resolve())]
-                                 if a.jerboa_kernel else [])],
+                               "--jerboa-kernel", str(a.jerboa_kernel.resolve()), "--burrow", str(burrow.resolve())],
                               env=env, stdout=daemon_log, stderr=daemon_log)
     try:
         for _ in range(100):

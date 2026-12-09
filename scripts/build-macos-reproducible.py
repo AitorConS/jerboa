@@ -599,8 +599,12 @@ def cmd_build(args) -> None:
                   "spark_dirty": info["spark_dirty"], "toolchain_matches_lock": not drift}
     (root / "provenance.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
     dist = root / "out/distribution"
+    # The Rust kernel and burrow come from rust-kernel.lock of the snapshot,
+    # checked against its digests.
+    runtime = root / "out/runtime"
+    log.run(["bash", root / "src/jerboa/scripts/rust-kernel.sh", runtime], env)
     log.run([sys.executable, SCRIPT.with_name("package-macos-distribution.py"),
-             "--jerboa-dir", jerboa_dir, "--spark-package", fc_package,
+             "--jerboa-dir", jerboa_dir, "--spark-package", fc_package, "--runtime-dir", runtime,
              "--output-dir", dist, "--version", args.version, "--source-date-epoch", str(epoch),
              "--source-root", root / "src/jerboa", "--jerboa-git-commit", jerboa_head,
              "--provenance-json", root / "provenance.json"], env)

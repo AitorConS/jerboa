@@ -22,12 +22,12 @@ OUTPUT = 'THIRD_PARTY_LICENSES-go.txt'
 MAIN_MODULE = 'github.com/AitorConS/jerboa'
 
 # (binary, GOOS, GOARCH, CGO_ENABLED) for every Go binary a release ships:
-# build-release in release.yml (linux and windows, CGO off; jerboad is not
-# built for Windows) and scripts/build-macos.sh (darwin, CGO on).
+# build-release in release.yml (linux and windows, CGO off) and
+# scripts/build-macos.sh (darwin, CGO on).
 BUILDS = (
     ('jerboa', 'linux', 'amd64', '0'), ('jerboad', 'linux', 'amd64', '0'),
     ('jerboa', 'linux', 'arm64', '0'), ('jerboad', 'linux', 'arm64', '0'),
-    ('jerboa', 'windows', 'amd64', '0'),
+    ('jerboa', 'windows', 'amd64', '0'), ('jerboad', 'windows', 'amd64', '0'),
     ('jerboa', 'darwin', 'arm64', '1'), ('jerboad', 'darwin', 'arm64', '1'),
 )
 

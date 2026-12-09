@@ -57,7 +57,7 @@ def main():
                 raise RuntimeError(f'{args}: {r.stdout}\n{r.stderr}')
             return r.stdout.strip()
         with (work/'daemon.log').open('w') as log:
-            daemon = subprocess.Popen([str(BIN/'jerboad'), '--host', env['JERBOA_HOST'], '--tools-dir', str(BIN/'tools'), '--spark-bin', spark], env=env, stdout=log, stderr=log)
+            daemon = subprocess.Popen([str(BIN/'jerboad'), '--host', env['JERBOA_HOST'], '--jerboa-kernel', str(BIN/'jkernel'), '--burrow', str(BIN/'burrow'), '--spark-bin', spark], env=env, stdout=log, stderr=log)
             vm = None
             try:
                 for _ in range(100):
@@ -127,7 +127,7 @@ def main():
                 # Abrupt replacement preserves Spark; the next daemon restores links,
                 # forwarding and health checks to those same VM IDs.
                 daemon.kill();daemon.wait(10)
-                daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--tools-dir',str(BIN/'tools'),'--spark-bin',spark],env=env,stdout=log,stderr=log)
+                daemon=subprocess.Popen([str(BIN/'jerboad'),'--host',env['JERBOA_HOST'],'--jerboa-kernel',str(BIN/'jkernel'),'--burrow',str(BIN/'burrow'),'--spark-bin',spark],env=env,stdout=log,stderr=log)
                 wait_for(lambda:get(f'http://127.0.0.1:{port}/peer?target=peer'),'network recovery')
                 assert info('client')['id']==vm and info('peer')['id']==peer
                 wait_for(lambda:info('peer').get('health')=='healthy','recovered health checks')

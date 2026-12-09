@@ -34,22 +34,22 @@ Cambiar estos archivos no publica por si solo.
 
 Ejecuta:
   gh api repos/AitorConS/JerboaDesktop/commits/main --jq .sha
-  gh api repos/AitorConS/Spark/commits/main --jq .sha
 
-Copia los 40 caracteres de cada respuesta. Esos valores son desktop_sha y
-runtime_sha. Comprueba el CI del commit de Desktop, no solo el de una revision
-anterior. El de Spark lo comprueba el workflow: rechaza un runtime_sha que
-no este en main de Spark o cuyas comprobaciones no hayan pasado.
+Copia los 40 caracteres de la respuesta: es desktop_sha. Comprueba el CI del
+commit de Desktop, no solo el de una revision anterior.
 El workflow captura automaticamente el SHA de Jerboa seleccionado en main.
 
 Alternativa web: repositorio > main > Commits > abrir commit > copiar SHA completo.
 Si hubo squash merge, usa el commit resultante de main, no el SHA antiguo de la PR.
 
-3. EL KERNEL
+3. SPARK, EL KERNEL Y BURROW
 
-No hay que elegirlo. El kernel Rust de la version es el que fija
-rust-kernel.lock en la revision de Jerboa seleccionada. Para cambiarlo, cambia
-ese archivo en una PR antes de construir el candidato.
+No hay que elegirlos. La version lleva el Spark que fija spark.lock y el kernel
+Rust y burrow que fija rust-kernel.lock en la revision de Jerboa seleccionada.
+Para cambiarlos, cambia esos archivos en una PR antes de construir el
+candidato. El workflow rechaza un commit de Spark que no este en main de
+JerboaVM/Spark o cuyas comprobaciones no hayan pasado, y un archivo cuyo
+SHA-256 o cuya atestacion de procedencia no sean los esperados.
 
 4. CONSTRUIR EL CANDIDATO
 
@@ -59,18 +59,12 @@ Abre:
 Run workflow, rama main. Rellena:
   version: vMAJOR.MINOR.PATCH, coincidente con VERSION.md
   desktop_sha: SHA completo del paso 2
-  runtime_sha: SHA completo del paso 2
 
 Aprueba el entorno kvm tras revisar las revisiones seleccionadas. Puede haber
 mas de una solicitud. El runner KVM necesita acceso a /dev/kvm.
 
 Espera a que termine TODO el workflow correctamente. Compila y prueba el motor,
-prepara Linux/WSL, Mac y Windows, valida el instalador Windows y ensambla el
-candidato firmado. La prueba del instalador corre en una maquina Windows de EC2
-creada solo para esta ejecucion (windows-runner-up) y destruida al final
-(windows-runner-down); necesita el entorno windows-runner configurado por
-jerboa-infra. Si falla, vuelve a ejecutar windows-runner-up (no solo los trabajos
-fallidos).
+prepara Linux, Mac y Windows y ensambla el candidato firmado.
 La distribucion y las descargas usan los mismos archivos comprobados.
 Stable todavia no cambia.
 

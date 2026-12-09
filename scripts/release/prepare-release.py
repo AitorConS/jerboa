@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_LINK = 'https://github.com/AitorConS/jerboa/tree/main/docs/releases/v{version}'
+DEFAULT_LINK = 'https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v{version}'
 
 
 def load_changelog():

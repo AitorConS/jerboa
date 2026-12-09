@@ -1,10 +1,9 @@
 """Exercise candidate assembly, byte identity and promotion rejection without R2 writes."""
-import io
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -22,12 +21,13 @@ INVENTORY_FIELDS = {2: {
     'kernel_boot', 'date', 'assets', 'manifest', 'feed', 'native_macos_app', 'macos_x86_tools'},
     # The C kernel's toolset left the release.
     3: {'version', 'engine_sha', 'desktop_sha', 'runtime_sha', 'run_id', 'repository', 'toolchains',
+        'min_stable_generated', 'pipeline', 'date', 'assets', 'manifest', 'feed', 'native_macos_app'},
+    # The same fields; the manifest names the pinned runtime and no distro.
+    4: {'version', 'engine_sha', 'desktop_sha', 'runtime_sha', 'run_id', 'repository', 'toolchains',
         'min_stable_generated', 'pipeline', 'date', 'assets', 'manifest', 'feed', 'native_macos_app'}}
 
 
 class CandidateAssemblyTests(unittest.TestCase):
-    rootfs_missing = None
-
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -43,6 +43,19 @@ class CandidateAssemblyTests(unittest.TestCase):
         Path('scripts/install.sh').write_text('#!/bin/sh\n# tested bootstrap\nMIN_GENERATED=""\n')
         for name in c.RELEASE_LICENSES:
             Path(name).write_text(name + ' text\n')
+        # The locks of the checkout and the runtime files `candidate.py
+        # runtime` downloaded for them.
+        self.runtime = {}
+        for lock, (repo, version) in {'spark.lock': ('JerboaVM/Spark', '0.1.0'),
+                                      'rust-kernel.lock': ('JerboaVM/jerboa-kernel', '0.2.0')}.items():
+            lines = [f'repo={repo}', f'version={version}', 'commit=' + 'e' * 40]
+            for component, (path, _, names) in c.RUNTIME.items():
+                if str(path) != lock: continue
+                for name in names.values():
+                    name = name.format(version=version); data = f'{component} {name}'.encode()
+                    self.runtime[name] = data
+                    lines.append(f'asset {name} ' + hashlib.sha256(data).hexdigest())
+            Path(lock).write_text('\n'.join(lines) + '\n')
 
     def assemble(self):
         return self.assemble_only()
@@ -61,14 +74,9 @@ class CandidateAssemblyTests(unittest.TestCase):
         Path('desktop-windows/jerboa-desktop-setup-1.0.0.exe.blockmap').write_bytes(b'blockmap')
         Path('native-macos').mkdir()
         Path('native-macos/jerboa-desktop-1.0.0-macos-arm64.zip').write_bytes(b'app')
-        Path('distro-rootfs').mkdir()
-        with tarfile.open('distro-rootfs/jerboa-rootfs-amd64.tar.gz', 'w:gz') as archive:
-            data = b'daemon'; info = tarfile.TarInfo('usr/local/bin/jerboad'); info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-            for path in c.ROOTFS_LICENSES:
-                if path != self.rootfs_missing:
-                    data = b'license'; info = tarfile.TarInfo(path); info.size = len(data)
-                    archive.addfile(info, io.BytesIO(data))
+        c.RUNTIME_DIR.mkdir(exist_ok=True)
+        for name, data in self.runtime.items():
+            (c.RUNTIME_DIR / name).write_bytes(data)
         with patch.object(c, 'sign'), patch.object(c, 'run', return_value='jerboa v1.0.0\n'), patch.object(c, 'download') as download, \
                 patch.object(c, 'release_notes', return_value='### Fixed\n\n- A thing.\n') as notes:
             c.assemble()
@@ -114,7 +122,7 @@ class CandidateAssemblyTests(unittest.TestCase):
         for name in ['jerboa-windows-amd64.exe', 'jerboad-darwin-arm64']:
             with self.subTest(binary=name):
                 shutil.rmtree('candidate', ignore_errors=True)
-                for d in ['native-macos', 'distro-rootfs']: shutil.rmtree(d, ignore_errors=True)
+                for d in ['native-macos', c.RUNTIME_DIR]: shutil.rmtree(d, ignore_errors=True)
                 original = Path.write_bytes
                 def write(path, data, skip=name):
                     return original(path, skip.encode() if path.name == skip and path.parent.name == 'dist' else data)
@@ -129,10 +137,26 @@ class CandidateAssemblyTests(unittest.TestCase):
 
     def test_assembly_and_inventory_preserve_tested_bytes(self):
         inv, manifest = self.assemble()
-        # The C kernel's toolset is no longer part of a release.
-        self.assertEqual(set(manifest['components']), {'cli', 'daemon', 'desktop', 'distro'})
-        self.assertNotIn('kernel', manifest['components']['distro'])
-        self.assertFalse([key for key in inv['assets'] if key.startswith('kernel/')])
+        # Beside its own binaries, a release ships the runtime its locks pin:
+        # no WSL distro and no C kernel toolset.
+        self.assertEqual(set(manifest['components']), {'cli', 'daemon', 'desktop', 'spark', 'kernel', 'burrow'})
+        kernel = manifest['components']['kernel']
+        self.assertEqual(kernel['version'], 'v0.2.0')
+        self.assertEqual(set(kernel['files']), {'aarch64', 'x86_64'})
+        self.assertEqual(kernel['files']['x86_64']['url'], c.BASE + '/kernel/v0.2.0/jerboa-kernel-0.2.0-x86_64.boot')
+        self.assertEqual(manifest['components']['spark']['version'], 'v0.1.0')
+        self.assertEqual(set(manifest['components']['burrow']['platforms']), set(c.RUNTIME['burrow'][2]))
+        # Windows runs its own daemon, beside the Spark and burrow named for it.
+        daemon = manifest['components']['daemon']['platforms']['windows-amd64']
+        self.assertEqual(daemon['url'], c.BASE + '/daemon/v1.0.0/jerboad-windows-amd64.exe')
+        self.assertEqual(Path('candidate/payload/daemon/v1.0.0/jerboad-windows-amd64.exe').read_bytes(),
+                         Path('dist/jerboad-windows-amd64.exe').read_bytes())
+        # The runtime bytes are covered by the signed inventory, as published.
+        for name, data in self.runtime.items():
+            key = next(k for k in inv['assets'] if k.endswith('/' + name))
+            self.assertEqual(Path('candidate/payload', key).read_bytes(), data)
+            self.assertEqual(inv['assets'][key]['sha256'], hashlib.sha256(data).hexdigest())
+        self.assertFalse([key for key in inv['assets'] if key.endswith(('kernel.img', 'mkfs', '.tar.gz')) and not key.startswith('spark/')])
         # The released installer refuses stable manifests older than this one.
         installer = Path('candidate/payload/releases/v1.0.0/install.sh').read_text()
         self.assertIn(f'MIN_GENERATED="{manifest["generated"]}"\n', installer)
@@ -212,13 +236,20 @@ class CandidateAssemblyTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     self.assemble()
 
-    def test_rootfs_must_ship_license_texts(self):
-        for path in c.ROOTFS_LICENSES:
-            with self.subTest(path=path):
+    def test_assembly_refuses_runtime_files_the_locks_do_not_pin(self):
+        for change in ['changed', 'missing']:
+            with self.subTest(change=change):
                 self.doCleanups(); self.setUp()
-                self.rootfs_missing = path
-                with self.assertRaisesRegex(ValueError, 'Distro license texts missing: ' + path):
-                    self.assemble()
+                original = Path.write_bytes
+                def write(path, data):
+                    if path.name == 'jerboa-kernel-0.2.0-aarch64.boot':
+                        if change == 'missing': return 0
+                        data = b'another kernel'
+                    return original(path, data)
+                with patch.object(Path, 'write_bytes', write), \
+                        self.assertRaisesRegex(ValueError, 'jerboa-kernel-0.2.0-aarch64.boot is missing or is not the file the lock pins'):
+                    self.assemble_only()
+                self.assertFalse(Path('candidate/inventory.json').exists())
 
     def test_promotion_rejects_a_stale_floor_and_foreign_evidence_before_writing(self):
         inv, manifest = self.assemble()

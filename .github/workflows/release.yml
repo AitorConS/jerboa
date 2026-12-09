@@ -10,10 +10,6 @@ name: Build release candidate
         description: Exact 40-character JerboaDesktop commit SHA
         required: true
         type: string
-      runtime_sha:
-        description: Exact 40-character Spark commit SHA
-        required: true
-        type: string
 permissions:
   contents: read
 concurrency:
@@ -26,6 +22,7 @@ jobs:
     outputs:
       version: ${{ steps.lock.outputs.version }}
       desktop_sha: ${{ steps.lock.outputs.desktop_sha }}
+      # The Spark commit macOS builds: the one spark.lock pins.
       runtime_sha: ${{ steps.lock.outputs.runtime_sha }}
       # The generation time of the stable manifest that is live now: every
       # jerboa and jerboad of this candidate is built to refuse an older one.
@@ -47,7 +44,6 @@ jobs:
         # Reads the hypervisor repository's commit and check runs (public).
         GH_TOKEN: ${{ github.token }}
         DESKTOP_SHA: ${{ inputs.desktop_sha }}
-        RUNTIME_SHA: ${{ inputs.runtime_sha }}
         VERSION: ${{ inputs.version }}
     # Every artifact of this run lives in one namespace that the self-hosted
     # KVM jobs of the run can also write to. Producers record what they upload
@@ -115,8 +111,9 @@ jobs:
         go build -trimpath -ldflags="-s -w -X main.version=${CLI_VERSION} -X github.com/AitorConS/jerboa/internal/release.MinStableGenerated=${MIN_STABLE_GENERATED}" \
           -o dist/jerboa-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} \
           ./cmd/jerboa
+    # Every platform runs its own daemon: Linux under KVM, Windows on the
+    # Windows Hypervisor Platform (macOS builds it with the app below).
     - name: Build jerboad
-      if: matrix.goos == 'linux'
       env:
         GOOS: ${{ matrix.goos }}
         GOARCH: ${{ matrix.goarch }}
@@ -141,51 +138,6 @@ jobs:
       RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
       # Assembly refuses binaries that do not carry it.
       MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}
-  build-distro:
-    name: Build WSL2 Distro Rootfs
-    runs-on: ubuntu-latest
-    needs:
-    - inputs
-    - validate
-    - build-release
-    timeout-minutes: 25
-    outputs:
-      distro_rootfs_sha256: ${{ steps.digest.outputs.distro_rootfs_sha256 }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: binaries-linux-amd64
-        path: ${{ runner.temp }}/artifacts/binaries-linux-amd64
-    - name: Check downloads against their producing jobs
-      run: |-
-        set -euo pipefail
-        A="$RUNNER_TEMP/artifacts"
-        python3 scripts/release/artifact-digest.py verify "$BINARIES" "$A/binaries-linux-amd64"
-        python3 scripts/release/artifact-digest.py copy "$A/binaries-linux-amd64" dist \
-          jerboa-linux-amd64 jerboad-linux-amd64
-      env:
-        BINARIES: ${{ needs.build-release.outputs.binaries_linux_amd64 }}
-    - name: Build distro rootfs
-      run: bash distro/build.sh
-    - name: Record artifact digest
-      id: digest
-      run: python3 scripts/release/artifact-digest.py record distro_rootfs_sha256 jerboa-rootfs-amd64.tar.gz
-    - name: Upload rootfs artifact
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: distro-rootfs
-        path: jerboa-rootfs-amd64.tar.gz
-    env:
-      RELEASE_VERSION: ${{ needs.inputs.outputs.version }}
-      VERSION: ${{ needs.inputs.outputs.version }}
-      JERBOA_DAEMON_BINARY: dist/jerboad-linux-amd64
   build-macos:
     name: Native macOS runtime and Desktop DMG
     environment: release
@@ -247,6 +199,12 @@ jobs:
         # Offline license metadata needs workspace dependencies beyond the binary build.
         cargo +1.97.0 fetch --locked --target aarch64-apple-darwin
         python3 experiments/hvf/distribution/package.py "$RUNNER_TEMP/spark-package"
+    - name: Fetch the pinned Rust kernel and burrow, digests and provenance checked
+      working-directory: jerboa
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUIRE_PROVENANCE: '1'
+      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
     - name: Build and test native Jerboa
       working-directory: jerboa
       run: |
@@ -264,7 +222,7 @@ jobs:
         VERSION="${RELEASE_VERSION#v}"
         echo "VERSION=$VERSION" >> "$GITHUB_ENV"
         python3 scripts/package-macos-distribution.py --jerboa-dir dist/macos-arm64 \
-          --spark-package "$RUNNER_TEMP/spark-package" \
+          --spark-package "$RUNNER_TEMP/spark-package" --runtime-dir "$RUNNER_TEMP/rust-kernel" \
           --output-dir dist/macos-distribution --version "$VERSION" \
           --source-date-epoch "$(git show -s --format=%ct HEAD)"
         BUNDLE="$PWD/dist/macos-distribution/jerboa-$VERSION-macos-arm64"
@@ -405,191 +363,6 @@ jobs:
           desktop/dist/latest.yml
         if-no-files-found: error
         retention-days: 30
-  # The installer smoke needs a Windows machine with WSL2, which hosted runners
-  # do not offer. Each run starts its own EC2 instance (jerboa-infra prepares the
-  # image, launch template and role), registers it as a single-job runner with a
-  # label unique to this run, and terminates it afterwards.
-  windows-runner-up:
-    name: Start Windows smoke runner
-    environment: windows-runner
-    runs-on: ubuntu-latest
-    needs:
-    - windows
-    - build-distro
-    permissions:
-      contents: read
-      id-token: write
-    timeout-minutes: 30
-    outputs:
-      instance_id: ${{ steps.launch.outputs.instance_id }}
-      name: ${{ steps.names.outputs.name }}
-      label: ${{ steps.names.outputs.label }}
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Check the windows-runner environment
-      run: bash scripts/release/windows-runner.sh check
-      env:
-        WINDOWS_RUNNER_ROLE_ARN: ${{ vars.WINDOWS_RUNNER_ROLE_ARN }}
-        WINDOWS_RUNNER_REGION: ${{ vars.WINDOWS_RUNNER_REGION }}
-        WINDOWS_RUNNER_LAUNCH_TEMPLATE_ID: ${{ vars.WINDOWS_RUNNER_LAUNCH_TEMPLATE_ID }}
-        WINDOWS_RUNNER_APP_ID: ${{ vars.WINDOWS_RUNNER_APP_ID }}
-        HAS_APP_KEY: ${{ secrets.WINDOWS_RUNNER_APP_PRIVATE_KEY != '' }}
-    - name: Name this run's runner
-      id: names
-      run: |-
-        echo "name=jerboa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >>"$GITHUB_OUTPUT"
-        echo "label=jerboa-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >>"$GITHUB_OUTPUT"
-    - name: Mint a runner registration token
-      id: app-token
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-      with:
-        app-id: ${{ vars.WINDOWS_RUNNER_APP_ID }}
-        private-key: ${{ secrets.WINDOWS_RUNNER_APP_PRIVATE_KEY }}
-        owner: ${{ github.repository_owner }}
-        repositories: jerboa
-        permission-administration: write
-    - name: Launch the instance and wait for its runner
-      id: launch
-      run: bash scripts/release/windows-runner.sh launch
-      env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        ROLE_ARN: ${{ vars.WINDOWS_RUNNER_ROLE_ARN }}
-        AWS_REGION: ${{ vars.WINDOWS_RUNNER_REGION }}
-        LAUNCH_TEMPLATE_ID: ${{ vars.WINDOWS_RUNNER_LAUNCH_TEMPLATE_ID }}
-        JIT_RUNNER_NAME: ${{ steps.names.outputs.name }}
-        RUNNER_LABEL: ${{ steps.names.outputs.label }}
-  windows-smoke:
-    name: Validate Windows candidate
-    needs:
-    - windows
-    - build-distro
-    - windows-runner-up
-    runs-on:
-    - self-hosted
-    - windows
-    - x64
-    - ${{ needs.windows-runner-up.outputs.label }}
-    permissions:
-      contents: read
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-    - name: Put Git Bash ahead of WSL bash on PATH
-      shell: powershell
-      run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\bin'
-    - name: Checkout jerboa (examples + smoke script)
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    # The examples are built with the host's toolchains (Go for hello, pip
-    # for the Flask app's wheels); the runner image has neither.
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version: 1.27.4
-        cache: false
-    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-      with:
-        python-version: '3.12'
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: desktop-windows
-        path: ${{ runner.temp }}/artifacts/desktop-windows
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: distro-rootfs
-        path: ${{ runner.temp }}/artifacts/distro-rootfs
-    - name: Check downloads against their producing jobs
-      run: |-
-        set -euo pipefail
-        A="$RUNNER_TEMP/artifacts"
-        python scripts/release/artifact-digest.py verify "$DESKTOP_WINDOWS" "$A/desktop-windows"
-        python scripts/release/artifact-digest.py verify "$DISTRO_ROOTFS" "$A/distro-rootfs"
-        python scripts/release/artifact-digest.py copy "$A/desktop-windows" desktop/dist
-        python scripts/release/artifact-digest.py copy "$A/distro-rootfs" distro-rootfs jerboa-rootfs-amd64.tar.gz
-      env:
-        DESKTOP_WINDOWS: ${{ needs.windows.outputs.desktop_windows_sha256 }}
-        DISTRO_ROOTFS: ${{ needs.build-distro.outputs.distro_rootfs_sha256 }}
-    - name: Silent-install the desktop app
-      shell: powershell
-      run: |
-        $installer = Get-ChildItem desktop/dist/jerboa-desktop-setup-*.exe | Select-Object -First 1
-        if (-not $installer) { throw "installer .exe not found in desktop/dist" }
-        Write-Host "installing $($installer.FullName)"
-        # NSIS assisted installer: /S silent, /D sets the install dir (must be
-        # last, unquoted). Start-Process -Wait blocks until it finishes.
-        Start-Process -Wait -FilePath $installer.FullName -ArgumentList '/S','/D=C:\jerboa-desktop'
-        $cli = 'C:\jerboa-desktop\resources\bin\jerboa.exe'
-        if (-not (Test-Path $cli)) { throw "installer did not place jerboa.exe at $cli" }
-    - name: Run installer smoke (provision engine + boot 3 unikernels)
-      env:
-        JERBOA_BIN: /c/jerboa-desktop/resources/bin
-      run: |
-        set -euo pipefail
-        export JERBOA_ROOTFS="$(pwd)/distro-rootfs/jerboa-rootfs-amd64.tar.gz"
-        export JERBOA_EXAMPLES="$(pwd)/examples"
-        test -f "$JERBOA_ROOTFS" || { echo "rootfs not found at $JERBOA_ROOTFS"; exit 1; }
-        bash scripts/windows-install-smoke.sh
-    # The instance is discarded after the run; uninstalling still exercises the
-    # uninstaller and leaves nothing behind should the machine be kept for a look.
-    - name: "Cleanup \u2014 uninstall, unregister distro, wipe host state"
-      if: always()
-      shell: powershell
-      run: |
-        $uninst = 'C:\jerboa-desktop\Uninstall Jerboa Desktop.exe'
-        if (Test-Path $uninst) {
-          Start-Process -Wait -FilePath $uninst -ArgumentList '/S' -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3   # NSIS uninstaller relaunches from temp; let it finish
-        }
-        # Run through cmd with its own redirection so a wsl.exe error never
-        # becomes a PowerShell NativeCommandError that fails the step.
-        cmd /c "wsl.exe --unregister jerboa >nul 2>nul"
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
-          'C:\jerboa-desktop', "$env:USERPROFILE\.jerboa", "$env:LOCALAPPDATA\jerboa"
-        exit 0
-  windows-runner-down:
-    name: Stop Windows smoke runner
-    if: always() && needs.windows-runner-up.outputs.instance_id != ''
-    environment: windows-runner
-    runs-on: ubuntu-latest
-    needs:
-    - windows-runner-up
-    - windows-smoke
-    permissions:
-      contents: read
-      id-token: write
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Terminate the instance
-      run: bash scripts/release/windows-runner.sh terminate
-      env:
-        ROLE_ARN: ${{ vars.WINDOWS_RUNNER_ROLE_ARN }}
-        AWS_REGION: ${{ vars.WINDOWS_RUNNER_REGION }}
-        INSTANCE_ID: ${{ needs.windows-runner-up.outputs.instance_id }}
-    - name: Mint a runner management token
-      id: app-token
-      if: always()
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-      with:
-        app-id: ${{ vars.WINDOWS_RUNNER_APP_ID }}
-        private-key: ${{ secrets.WINDOWS_RUNNER_APP_PRIVATE_KEY }}
-        owner: ${{ github.repository_owner }}
-        repositories: jerboa
-        permission-administration: write
-    # The runner removes itself after its one job; a registration remains only
-    # if the machine never picked the job up.
-    - name: Remove the runner registration if it remains
-      if: always() && steps.app-token.outcome == 'success'
-      run: bash scripts/release/windows-runner.sh deregister
-      env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        JIT_RUNNER_NAME: ${{ needs.windows-runner-up.outputs.name }}
   assemble:
     name: Assemble verified candidate
     environment: release
@@ -598,10 +371,8 @@ jobs:
     - inputs
     - validate
     - build-release
-    - build-distro
     - build-macos
     - windows
-    - windows-smoke
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -638,10 +409,6 @@ jobs:
         path: ${{ runner.temp }}/artifacts/desktop-macos
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: distro-rootfs
-        path: ${{ runner.temp }}/artifacts/distro-rootfs
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
         name: release-lock
         path: ${{ runner.temp }}/artifacts/release-lock
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -664,16 +431,14 @@ jobs:
         check "$BINARIES_MACOS" binaries-macos
         check "$DESKTOP_WINDOWS" desktop-windows
         check "$DESKTOP_MACOS" desktop-macos
-        check "$DISTRO_ROOTFS" distro-rootfs
         check "$MACOS_APP" macos-app
         place release-lock . release-lock.json
         place binaries-linux-amd64 dist jerboa-linux-amd64 jerboad-linux-amd64
         place binaries-linux-arm64 dist jerboa-linux-arm64 jerboad-linux-arm64
-        place binaries-windows-amd64 dist jerboa-windows-amd64.exe manifest.json
+        place binaries-windows-amd64 dist jerboa-windows-amd64.exe jerboad-windows-amd64.exe manifest.json
         place binaries-macos dist jerboa-darwin-arm64 jerboad-darwin-arm64
         place desktop-windows desktop-windows
         place desktop-macos desktop-macos
-        place distro-rootfs distro-rootfs jerboa-rootfs-amd64.tar.gz
         place macos-app native-macos
       env:
         RELEASE_LOCK: ${{ needs.inputs.outputs.release_lock_sha256 }}
@@ -683,8 +448,14 @@ jobs:
         BINARIES_MACOS: ${{ needs.build-macos.outputs.binaries_macos_sha256 }}
         DESKTOP_WINDOWS: ${{ needs.windows.outputs.desktop_windows_sha256 }}
         DESKTOP_MACOS: ${{ needs.build-macos.outputs.desktop_macos_sha256 }}
-        DISTRO_ROOTFS: ${{ needs.build-distro.outputs.distro_rootfs_sha256 }}
         MACOS_APP: ${{ needs.build-macos.outputs.macos_app_sha256 }}
+    # Spark, the Rust kernel and burrow of the locks, published beside the
+    # release: refused unless each has its pinned digest and was built by the
+    # release workflow of its repository.
+    - name: Fetch the pinned runtime
+      run: python3 scripts/release/candidate.py runtime
+      env:
+        GH_TOKEN: ${{ github.token }}
     - name: Build release utilities
       run: |-
         go build -o bin/jerboa-manifest ./cmd/jerboa-manifest

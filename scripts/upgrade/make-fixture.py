@@ -484,8 +484,13 @@ def main():
             # The app's VMM is bin/spark; releases before the rename ship bin/firecracker.
             # Their daemons only know --fc-bin and the firecracker value, which later
             # daemons still accept.
-            vmm = bindir / 'spark' if (bindir / 'spark').exists() else bindir / 'firecracker'
-            daemon_args += ['--tools-dir', str(bindir / 'tools'), '--fc-bin', str(vmm)]
+            if (bindir / 'jkernel').exists():
+                # 0.1.0 and later: Spark and the Rust kernel, beside jerboad.
+                daemon_args = ['--spark-bin', str(bindir / 'spark'), '--jerboa-kernel', str(bindir / 'jkernel'),
+                               '--burrow', str(bindir / 'burrow')]
+            else:
+                vmm = bindir / 'spark' if (bindir / 'spark').exists() else bindir / 'firecracker'
+                daemon_args += ['--tools-dir', str(bindir / 'tools'), '--fc-bin', str(vmm)]
         for home in ('home', 'home-sqlite'):
             (ROOT / home).mkdir()
         main_daemon = Old(bindir, ROOT / 'home', PORT, daemon_args)

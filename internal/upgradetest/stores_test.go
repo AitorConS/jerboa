@@ -51,7 +51,11 @@ func TestFixturesCoverTheLatestRelease(t *testing.T) {
 	// VERSION.md already names the next release the newest fixture is one
 	// release behind: the same minor, or the minor before it.
 	behind := major == nMajor && (minor == nMinor && patch >= nPatch || minor == nMinor+1)
-	assert.True(t, behind,
+	// The version line restarted at 0.1.0 after v0.64.0, and nothing of the
+	// old line is upgraded in place: 0.1.0 has no release of its line before
+	// it to record. Once it is published, 0.1.1 asks for its fixture.
+	restarted := major == 0 && minor == 1 && patch == 0 && nMajor == 0 && nMinor > 1
+	assert.True(t, behind || restarted,
 		"VERSION.md is %s but the newest Linux upgrade fixture is %s: record the released version with "+
 			"scripts/upgrade/make-fixture-docker.sh <version> and commit internal/upgradetest/testdata", current, newest)
 }

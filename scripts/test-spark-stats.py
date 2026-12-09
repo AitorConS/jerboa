@@ -33,7 +33,7 @@ func main(){
 def main():
     if os.uname().sysname != "Darwin" or os.uname().machine != "arm64":
         raise SystemExit("requires macOS arm64")
-    required = [FC, GO, BIN / "jerboa", BIN / "jerboad", BIN / "tools/kernel.img"]
+    required = [FC, GO, BIN / "jerboa", BIN / "jerboad", BIN / "jkernel", BIN / "burrow"]
     if missing := [str(path) for path in required if not path.is_file()]:
         raise SystemExit("required test input missing: " + ", ".join(missing))
     OUT.mkdir(parents=True, exist_ok=True)
@@ -77,7 +77,7 @@ def main():
             raise RuntimeError("timeout: " + label)
 
         def start_daemon():
-            return subprocess.Popen([str(BIN / "jerboad"), "--host", env["JERBOA_HOST"], "--tools-dir", str(BIN / "tools"),
+            return subprocess.Popen([str(BIN / "jerboad"), "--host", env["JERBOA_HOST"], "--jerboa-kernel", str(BIN / "jkernel"), "--burrow", str(BIN / "burrow"),
                                      "--spark-bin", str(FC)], env=env, stdout=log, stderr=log)
 
         def host_tree(vm):

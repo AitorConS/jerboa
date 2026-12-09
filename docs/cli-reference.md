@@ -822,7 +822,7 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 ### `jerboa version`
 
-Read-only readout of the installed CLI and the running daemon, alongside the latest published version of every component (CLI, daemon, distro, desktop) taken from the signed release manifest. It never installs anything: on Windows Jerboa is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
+Read-only readout of the installed CLI and the running daemon, alongside the latest published version of every component (CLI, daemon, desktop, and the Spark, kernel and burrow the release ships) taken from the signed release manifest. It never installs anything: on Windows Jerboa is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
 
 A daemon from before the Rust kernel also names the C kernel it boots. When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 

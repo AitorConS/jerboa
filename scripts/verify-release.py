@@ -8,7 +8,6 @@ import json
 import pathlib
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 
@@ -28,14 +27,14 @@ with urlopen(base.rstrip("/") + "/channels/stable.json", timeout=60) as response
 manifest = json.loads(manifest_bytes)
 with tempfile.TemporaryDirectory(prefix="jerboa-release-check-") as temp:
     root = pathlib.Path(temp)
-    components = ["cli", "daemon", "distro", "kernel"]
-    if "desktop" in manifest["components"]:
-        components.append("desktop")
+    # Every component is downloaded and checked; spark, kernel and burrow
+    # carry their own versions (spark.lock, rust-kernel.lock).
+    components = ["cli", "daemon", "desktop", "spark", "kernel", "burrow"]
     for component_name in components:
         component = manifest["components"][component_name]
-        if component_name != "kernel" and component["version"] != expected:
+        if component_name in ("cli", "daemon", "desktop") and component["version"] != expected:
             raise SystemExit(f"Version mismatch: {component_name}")
-        assets = component.get("platforms") or component.get("files") or {"rootfs": component}
+        assets = component.get("platforms") or component.get("files")
         for platform, asset in assets.items():
             target = root / (component_name + "-" + platform)
             with urlopen(asset["url"], timeout=120) as response, target.open("wb") as output:
@@ -52,18 +51,6 @@ with tempfile.TemporaryDirectory(prefix="jerboa-release-check-") as temp:
                 output = subprocess.check_output([str(target), "--version"], text=True)
                 if expected not in output:
                     raise SystemExit(f"Binary version mismatch: {output}")
-            if component_name == "distro":
-                with tarfile.open(target) as archive:
-                    members = [m for m in archive if m.name.lstrip("./") == "usr/local/bin/jerboad"]
-                    if len(members) != 1:
-                        raise SystemExit("Distro daemon missing or duplicated")
-                    binary = root / "distro-jerboad"
-                    with archive.extractfile(members[0]) as source:
-                        binary.write_bytes(source.read())
-                    binary.chmod(0o755)
-                    output = subprocess.check_output([str(binary), "--version"], text=True)
-                    if expected not in output:
-                        raise SystemExit(f"Distro daemon version mismatch: {output}")
             print(json.dumps({"component": component_name, "artifact": platform,
                               "version": component["version"], "result": "PASS",
                               "assertion": "downloaded bytes match signed manifest"}))

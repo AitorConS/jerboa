@@ -125,11 +125,11 @@ class WorkflowBindsArtifacts(unittest.TestCase):
         # A pattern download would also take an artifact another job added.
         self.assertNotRegex(text,r'(?m)^\s+pattern:')
         j=jobs(text)
-        for name in ['build-distro','windows','windows-smoke','assemble']:
+        for name in ['windows','assemble']:
             with self.subTest(job=name):
                 job=j[name]
                 self.assertIn('artifact-digest.py verify',job)
-                uses=[i for i in [job.find(m) for m in ['candidate.py','stage-candidate.mjs','distro/build.sh','Silent-install','windows-install-smoke.sh']] if i>=0]
+                uses=[i for i in [job.find(m) for m in ['candidate.py','stage-candidate.mjs','Silent-install']] if i>=0]
                 self.assertLess(job.index('artifact-digest.py verify'),min(uses))
                 # Downloads are copied into the checkout only after the check.
                 self.assertLess(job.index('artifact-digest.py verify'),job.index('artifact-digest.py copy'))
@@ -137,7 +137,7 @@ class WorkflowBindsArtifacts(unittest.TestCase):
     def test_producers_export_the_digest_of_what_they_upload(self):
         text=(ROOT/'.github/workflows/release.yml').read_text()
         j=jobs(text)
-        for name in ['inputs','build-release','build-distro','build-macos','windows']:
+        for name in ['inputs','build-release','build-macos','windows']:
             with self.subTest(job=name):
                 self.assertIn('artifact-digest.py record',j[name])
                 self.assertRegex(j[name],r'\n    outputs:\n(      .*\n)*      \w+: \$\{\{ steps\.digest\.outputs\.')

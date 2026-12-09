@@ -11,8 +11,15 @@ import (
 const (
 	ComponentCLI     = "cli"
 	ComponentDaemon  = "daemon"
-	ComponentDistro  = "distro"
 	ComponentDesktop = "desktop"
+
+	// The runtime a release was built and tested against, pinned by
+	// spark.lock and rust-kernel.lock and re-hosted with the release: the
+	// Spark hypervisor (Platforms), the Rust kernel (Files, one boot image
+	// per architecture) and burrow, the host-side volume tool (Platforms).
+	ComponentSpark  = "spark"
+	ComponentKernel = "kernel"
+	ComponentBurrow = "burrow"
 )
 
 // Manifest is the signed source of truth for a release channel. It is fetched
@@ -35,9 +42,10 @@ type Asset struct {
 func (a Asset) valid() bool { return a.URL != "" && a.SHA256 != "" }
 
 // Component describes a release component and the compatibility bounds that keep
-// an update from breaking a working install. Single-platform components
-// (distro) carry the asset fields inline; per-platform components (cli, daemon)
-// populate Platforms keyed by "<goos>-<goarch>" (e.g. "windows-amd64").
+// an update from breaking a working install. Per-platform components (cli,
+// daemon, spark, burrow) populate Platforms keyed by "<goos>-<goarch>" (e.g.
+// "windows-amd64"); a single-platform component carries the asset fields
+// inline, as the WSL distro of earlier releases did.
 type Component struct {
 	Version string `json:"version"`
 
@@ -49,14 +57,15 @@ type Component struct {
 	// Per-platform assets for components that ship one binary per OS/arch.
 	Platforms map[string]Asset `json:"platforms,omitempty"`
 
-	// Files holds the named assets of a multi-file component. Manifests of
-	// releases before the Rust kernel carry one, the C kernel's toolset.
+	// Files holds the named assets of a multi-file component: the Rust
+	// kernel's boot image per architecture, or, in manifests of releases
+	// before 0.1.0, the C kernel's toolset.
 	Files map[string]Asset `json:"files,omitempty"`
 
 	// Compatibility (optional, component-specific).
 	MinCLI    string `json:"min_cli,omitempty"` // daemon: oldest CLI it speaks to
 	Proto     int    `json:"proto,omitempty"`   // daemon: wire protocol version
-	KernelVer string `json:"kernel,omitempty"`  // distro: the C kernel it carried, in earlier releases
+	KernelVer string `json:"kernel,omitempty"`  // distro of releases before 0.1.0: the C kernel it carried
 
 	// Release is the version of the release whose manifest named this
 	// component (its cli version), set by the caller that resolved it. It is

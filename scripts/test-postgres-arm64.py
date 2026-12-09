@@ -300,7 +300,7 @@ def abrupt_round(cluster, label, image, volume, strict, round_number):
 
 def main():
     global FIXTURE
-    for required in (BIN / "jerboa", BIN / "jerboad", BIN / "tools/kernel.img", FC, GO):
+    for required in (BIN / "jerboa", BIN / "jerboad", BIN / "jkernel", FC, GO):
         if not required.exists():
             raise FileNotFoundError(required)
     print("Evidence:", WORK, "->", DEST, flush=True)
@@ -370,7 +370,7 @@ def main():
     daemon_log = (WORK / "daemon.log").open("w")
     daemon = subprocess.Popen(
         [str(arg) for arg in (
-            BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--tools-dir", BIN / "tools",
+            BIN / "jerboad", "--host", ENV["JERBOA_HOST"], "--jerboa-kernel", BIN / "jkernel", "--burrow", BIN / "burrow",
             "--spark-bin", FC,
         )],
         env=ENV, stdout=daemon_log, stderr=daemon_log,
