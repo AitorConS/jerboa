@@ -4,12 +4,14 @@ package vm
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,20 +108,30 @@ func TestSnapshotRestoreRefusedOnAGICv2Host(t *testing.T) {
 }
 
 // Whether Spark captures a VM on this host is asked of the VM's running
-// supervisor: a build that does not offer it, or a supervisor that cannot
-// say, refuses the snapshot before anything is paused.
+// supervisor: a build that does not offer it, or one whose API predates the
+// question, refuses the snapshot before anything is paused; a supervisor that
+// cannot answer is an error that says so, within a bound.
 func TestRequireSnapshotsOffered(t *testing.T) {
+	saved := snapshotCapsTimeout
+	snapshotCapsTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { snapshotCapsTimeout = saved })
 	for name, tc := range map[string]struct {
 		status  int
 		body    string
+		hang    bool
 		refused bool
 		want    string
 	}{
-		"offered":     {http.StatusOK, `{"snapshots":true,"pause":true}`, false, ""},
-		"not offered": {http.StatusOK, `{"snapshots":false}`, true, "does not offer snapshots"},
-		"not said":    {http.StatusOK, `{"pause":true}`, true, "does not offer snapshots"},
-		"no such API": {http.StatusNotFound, `{}`, false, "HTTP 404"},
-		"garbage":     {http.StatusOK, `not json`, false, "decode"},
+		"offered":       {status: http.StatusOK, body: `{"snapshots":true,"pause":true}`},
+		"not offered":   {status: http.StatusOK, body: `{"snapshots":false}`, refused: true, want: "does not offer snapshots"},
+		"not said":      {status: http.StatusOK, body: `{"pause":true}`, refused: true, want: "does not offer snapshots"},
+		"not a bool":    {status: http.StatusOK, body: `{"snapshots":"true"}`, refused: true, want: "does not offer snapshots"},
+		"another case":  {status: http.StatusOK, body: `{"Snapshots":true}`, refused: true, want: "does not offer snapshots"},
+		"no such API":   {status: http.StatusNotFound, body: `{}`, refused: true, want: "has no /capabilities"},
+		"server error":  {status: http.StatusInternalServerError, body: `{}`, want: "HTTP 500"},
+		"garbage":       {status: http.StatusOK, body: `not json`, want: "decode the VMM's capabilities"},
+		"truncated":     {status: http.StatusOK, body: `{"snapshots":tr`, want: "decode the VMM's capabilities"},
+		"never answers": {hang: true, want: "ask the VMM for its capabilities"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "jsn")
@@ -128,7 +140,12 @@ func TestRequireSnapshotsOffered(t *testing.T) {
 			sock := filepath.Join(dir, "s.sock")
 			l, err := net.Listen("unix", sock)
 			require.NoError(t, err)
+			release := make(chan struct{})
 			srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.hang {
+					<-release
+					return
+				}
 				if r.URL.Path != "/capabilities" {
 					http.NotFound(w, r)
 					return
@@ -137,8 +154,9 @@ func TestRequireSnapshotsOffered(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			})}
 			go func() { _ = srv.Serve(l) }()
-			t.Cleanup(func() { _ = srv.Close() })
+			t.Cleanup(func() { close(release); _ = srv.Close() })
 
+			start := time.Now()
 			err = requireSnapshotsOffered(context.Background(), sock)
 			if tc.want == "" {
 				require.NoError(t, err)
@@ -147,7 +165,33 @@ func TestRequireSnapshotsOffered(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			if tc.refused {
 				require.ErrorIs(t, err, ErrSnapshotUnsupported)
+			} else {
+				require.NotErrorIs(t, err, ErrSnapshotUnsupported, "a VMM that cannot answer is not a refusal")
+			}
+			if tc.hang {
+				require.Less(t, time.Since(start), 10*snapshotCapsTimeout, "the question is not bounded")
 			}
 		})
 	}
+}
+
+// The answer to /capabilities is the VMM's: whatever it holds, parsing it
+// neither panics nor offers snapshots unless it says exactly true.
+func FuzzParseSnapshotsCapability(f *testing.F) {
+	for _, seed := range []string{`{"snapshots":true}`, `{"snapshots":false}`, `{}`, `{"snapshots":"true"}`,
+		`{"snapshots":tr`, `not json`, `{"snapshots":true,"snapshots":false}`, `[]`, `null`, ``} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		offered, err := parseSnapshotsCapability(body)
+		if err != nil {
+			require.False(t, offered)
+			return
+		}
+		if offered {
+			var v map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(body, &v))
+			require.Equal(t, "true", string(v["snapshots"]))
+		}
+	})
 }

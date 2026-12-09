@@ -106,10 +106,9 @@ volume's label; a volume that holds Burrow is mounted as it is. A volume
 of the C kernel's file system (TFS) is refused: Jerboa no longer reads it.
 An empty volume mounted `:ro` is refused.
 
-Not yet supported for these images, and refused with that reason:
-snapshots (`a VM of the jerboa kernel`). An older daemon that still
-builds for the C kernel is noticed by the CLI, which says to update
-`jerboad`.
+Snapshots work for these images on a named network without volumes; see
+[snapshots](snapshots.md). An older daemon that still builds for the C
+kernel is noticed by the CLI, which says to update `jerboad`.
 
 ## Supported behavior
 

@@ -61,6 +61,9 @@ func snapshotPlatformEligible(c Config, caps fcCapabilities) error {
 func requireSnapshotsOffered(ctx context.Context, socket string) error {
 	client, transport := nativeFCStateClient(socket)
 	defer transport.CloseIdleConnections()
+	// Its own bound, longer than the status client's: a supervisor busy for a
+	// moment (a loaded host, a guest just resumed) is not a refusal.
+	client.Timeout = snapshotCapsTimeout
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/capabilities", nil)
 	if err != nil {
 		return fmt.Errorf("build capabilities request: %w", err)
@@ -70,16 +73,21 @@ func requireSnapshotsOffered(ctx context.Context, socket string) error {
 		return fmt.Errorf("ask the VMM for its capabilities: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: this Spark build does not offer snapshots on this host (its API has no /capabilities)", ErrSnapshotUnsupported)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ask the VMM for its capabilities: HTTP %d", resp.StatusCode)
 	}
-	var caps struct {
-		Snapshots bool `json:"snapshots"`
+	body, err := io.ReadAll(io.LimitReader(resp.Body, snapshotCapsMaxBytes))
+	if err != nil {
+		return fmt.Errorf("read the VMM's capabilities: %w", err)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&caps); err != nil {
-		return fmt.Errorf("decode the VMM's capabilities: %w", err)
+	offered, err := parseSnapshotsCapability(body)
+	if err != nil {
+		return err
 	}
-	if !caps.Snapshots {
+	if !offered {
 		return fmt.Errorf("%w: this Spark build does not offer snapshots on this host", ErrSnapshotUnsupported)
 	}
 	return nil
@@ -93,6 +101,24 @@ func requireSnapshotsOffered(ctx context.Context, socket string) error {
 // Spark restores a drive as a private copy, so the guest's writes after a
 // restore would not reach the volume.
 var snapshotsQualifiedHere = runtime.GOOS != "windows"
+
+// snapshotCapsTimeout bounds the question; tests shorten it.
+var snapshotCapsTimeout = 5 * time.Second
+
+// snapshotCapsMaxBytes bounds the answer read from the VMM.
+const snapshotCapsMaxBytes = 1 << 20
+
+// parseSnapshotsCapability reads "snapshots" from a VMM's /capabilities. Only
+// the JSON value true under exactly that key offers them (a struct field
+// would also match "Snapshots" or "SNAPSHOTS"); a missing key or any other
+// value does not.
+func parseSnapshotsCapability(body []byte) (bool, error) {
+	var caps map[string]json.RawMessage
+	if err := json.Unmarshal(body, &caps); err != nil {
+		return false, fmt.Errorf("decode the VMM's capabilities: %w", err)
+	}
+	return string(caps["snapshots"]) == "true", nil
+}
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
 	mac := v.Cfg.nativeMAC
