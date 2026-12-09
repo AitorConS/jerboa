@@ -37,7 +37,11 @@ func TestSparkBootsTheRustKernel(t *testing.T) {
 	require.NoError(t, err)
 	var c nativeFCConfig
 	require.NoError(t, json.Unmarshal(data, &c))
-	require.Equal(t, kernel, c.BootSource.Kernel)
+	// The config names the kernel file itself: on macOS the temporary
+	// directory is under /var, a link to /private/var.
+	want, err := filepath.EvalSymlinks(kernel)
+	require.NoError(t, err)
+	require.Equal(t, want, c.BootSource.Kernel)
 	require.Equal(t, "v1", c.Profile)
 	require.True(t, c.Machine.MemoryReclaim, "the Rust kernel gives back the memory it frees")
 	env, err := os.ReadFile(c.Firmware["opt/uni/env"])
