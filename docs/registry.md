@@ -152,7 +152,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: AitorConS/jerboa/.github/actions/setup-jerboa@main
+      - uses: JerboaVM/jerboa/.github/actions/setup-jerboa@main
         with:
           version: 0.64.0
       - run: jerboa build -t aitorcons/web:${{ github.sha }} .

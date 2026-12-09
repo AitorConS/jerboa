@@ -14,7 +14,7 @@ nav_order: 9
 ---
 
 On Windows, `jerboad.exe` runs as a process of the user who starts it, and
-each VM is a [Spark](https://github.com/AitorConS/spark) process on the
+each VM is a [Spark](https://github.com/JerboaVM/Spark) process on the
 **Windows Hypervisor Platform** (WHP). There is no Linux virtual machine and
 no service in between. Nothing runs as an
 administrator; turning on the Windows feature once is the only step that

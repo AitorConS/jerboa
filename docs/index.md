@@ -11,7 +11,7 @@ Unikernel engine for building, running, and orchestrating VM-based application i
 {: .fs-6 .fw-300 }
 
 [Get Started]({% link getting-started.md %}){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
-[View on GitHub](https://github.com/AitorConS/jerboa){: .btn .fs-5 .mb-4 .mb-md-0 }
+[View on GitHub](https://github.com/JerboaVM/jerboa){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 ---
 
