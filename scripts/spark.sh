@@ -30,7 +30,10 @@ if [ -z "$expected" ]; then
     exit 1
 fi
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# From standard input: GNU sha256sum escapes a file name that holds a
+# backslash, as a Windows path does, and then puts a backslash before the
+# digest too.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi <"$1" | cut -d' ' -f1; }
 mkdir -p "$dir"
 archive=$dir/$name
 if [ ! -f "$archive" ] || [ "$(sha256 "$archive")" != "$expected" ]; then

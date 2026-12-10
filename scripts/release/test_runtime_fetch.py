@@ -4,7 +4,7 @@ Each script runs from a copy of itself beside a lock file of the test's own,
 with curl and uname replaced: curl serves the bytes the lock pins, and uname
 says which host it is.
 """
-import hashlib, io, os, shutil, subprocess, tarfile, tempfile, unittest
+import hashlib, io, os, shutil, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +40,14 @@ class Fetch:
         # curl -fsSL --retry 3 -o OUT URL: the file named by the URL's last part.
         (fake / 'curl').write_text(f'#!/bin/sh\nfor a; do url=$a; done\nwhile [ "$1" != -o ]; do shift; done\n'
                                    f'cp "{served}/${{url##*/}}" "$2"\n')
+        # GNU sha256sum: a file name with a backslash in it is printed escaped,
+        # and the line then starts with a backslash; standard input is "-".
+        (fake / 'sha256sum').write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" -c \'import hashlib, sys\n'
+            'if len(sys.argv) < 2:\n    print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + "  -")\n'
+            'else:\n    p = sys.argv[1]; h = hashlib.sha256(open(p, "rb").read()).hexdigest()\n'
+            '    print("\\\\" + h + "  " + p.replace("\\\\", "\\\\\\\\") if "\\\\" in p else h + "  " + p)\n'
+            '\' "$@"\n')
         for f in fake.iterdir():
             f.chmod(0o755)
         self.script = self.tmp / 'scripts' / script
@@ -83,6 +91,16 @@ class RustKernelFetch(unittest.TestCase):
                 self.assertEqual(os.readlink(out / 'jkernel-x86_64.boot'), 'jerboa-kernel-0.2.0-x86_64.boot')
                 self.assertFalse((out / 'burrow.exe').exists())
 
+    def test_a_directory_with_a_backslash_is_checked_by_digest(self):
+        # The runner's temporary directory on Windows is a path such as
+        # C:\\a\\_temp, which GNU sha256sum prints escaped.
+        f = Fetch('rust-kernel.sh', 'rust-kernel.lock', self.ASSETS, 'windows')
+        self.addCleanup(f.close)
+        out = f.tmp / 'run\\temp'
+        result = f.run(str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / 'burrow.exe').read_bytes(), b'MZ burrow')
+
     def test_bytes_the_lock_does_not_pin_are_refused(self):
         f = Fetch('rust-kernel.sh', 'rust-kernel.lock', self.ASSETS, 'windows')
         self.addCleanup(f.close)
@@ -107,6 +125,14 @@ class SparkFetch(unittest.TestCase):
         self.assertEqual((out / 'spark.exe').read_bytes(), b'spark binary for spark.exe')
         self.assertEqual((out / 'LICENSE').read_bytes(), b'Spark license\n')
         self.assertFalse((out / 'spark').exists())
+
+    def test_a_directory_with_a_backslash_is_checked_by_digest(self):
+        f = Fetch('spark.sh', 'spark.lock', {'spark-x86_64-pc-windows-msvc.tar.gz': spark_archive('spark.exe')}, 'windows')
+        self.addCleanup(f.close)
+        out = f.tmp / 'run\\temp'
+        result = f.run(str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / 'spark.exe').read_bytes(), b'spark binary for spark.exe')
 
     def test_unix_extracts_spark_and_its_license(self):
         out = self.fetch('linux', 'spark-x86_64-unknown-linux-musl.tar.gz', 'spark')
