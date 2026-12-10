@@ -189,6 +189,25 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if err := v.transition(StateStarting); err != nil {
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
 	}
+	// Recorded before the VMM is launched: a daemon that dies between the
+	// launch and the record of its pid below leaves a VM that is starting
+	// with no pid, whose VMM the next daemon looks for by its socket and
+	// ends. A VM still recorded as created would be left with a VMM nothing
+	// knows of.
+	if err := m.store.Save(v); err != nil {
+		_ = v.transition(StateStopped)
+		return fmt.Errorf(vmmName+" start %s: record start: %w", id, err)
+	}
+	// failStart records a start that failed before any VMM was launched as
+	// stopped, so the store does not keep the starting record written above.
+	// A save that fails here leaves that record; the next daemon finds no
+	// VMM for it and marks the VM stopped, so the error is only logged.
+	failStart := func() {
+		_ = v.transition(StateStopped)
+		if err := m.store.Save(v); err != nil {
+			slog.Warn("vm: record a start that failed before launch", "vm_id", id, "err", err)
+		}
+	}
 
 	// Boot off a private per-VM clone of the base image. Firecracker opens the
 	// root drive read-write with no copy-on-write, so pointing several VMs at the
@@ -197,13 +216,13 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// and persistent — only the rootfs is cloned.
 	rootfs := m.rootfsPath(id)
 	if err := prepareBootDisk(rootfs, v.Cfg.ImagePath, v.Cfg.ImageDigest, v.Cfg.MinDiskSize, m.trustedImage); err != nil {
-		_ = v.transition(StateStopped)
+		failStart()
 		return fmt.Errorf(vmmName+" start %s: copy rootfs: %w", id, err)
 	}
 
 	cleanup, err := m.prepareFCHost(v)
 	if err != nil {
-		_ = v.transition(StateStopped)
+		failStart()
 		_ = os.Remove(rootfs)
 		return fmt.Errorf(vmmName+" host network: %w", err)
 	}
@@ -220,7 +239,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	_ = os.Remove(sockPath)
 	cfgPath, err := m.writeNativeFCConfig(id, v.Cfg, rootfs)
 	if err != nil {
-		_ = v.transition(StateStopped)
+		failStart()
 		_ = os.Remove(rootfs)
 		return fmt.Errorf(vmmName+" start %s: write config: %w", id, err)
 	}
@@ -234,7 +253,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	// Spark writes its diagnostics to stderr, which joins the console below.
 	vmmLog := m.vmmLogPath(id)
 	if err := m.preflightFCConfig(ctx, v.Cfg, cfgPath); err != nil {
-		_ = v.transition(StateStopped)
+		failStart()
 		_ = os.Remove(rootfs)
 		_ = os.Remove(vmmLog)
 		return fmt.Errorf(vmmName+" start %s: %w", id, err)
@@ -258,7 +277,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	if limited {
 		started, err := m.prepareLimits(v, cmd)
 		if err != nil {
-			_ = v.transition(StateStopped)
+			failStart()
 			_ = os.Remove(rootfs)
 			return fmt.Errorf(vmmName+" start %s: %w", id, err)
 		}
@@ -268,7 +287,7 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 		if limited {
 			releaseLimits(v)
 		}
-		_ = v.transition(StateStopped)
+		failStart()
 		_ = os.Remove(cfgPath)
 		_ = os.Remove(rootfs)
 		return fmt.Errorf(vmmName+" start %s: launch: %w", id, err)

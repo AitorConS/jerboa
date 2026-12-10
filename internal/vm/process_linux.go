@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strconv"
 )
 
 // processOwnsVM reports whether the live process pid is the Spark supervisor
@@ -16,6 +17,26 @@ func processIsNativeFCSupervisor(pid int, vmID string) bool {
 		return false
 	}
 	return cmdlineOwnsVM(data, nativeFCSocketPath(vmID))
+}
+
+// findNativeFCSupervisor returns the pid of a live Spark supervisor of vmID,
+// or 0 when there is none. It is for a VMM whose pid was never recorded: the
+// API socket on its command line names the VM, as processOwnsVM checks.
+func findNativeFCSupervisor(vmID string) int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0
+	}
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		if processIsNativeFCSupervisor(pid, vmID) {
+			return pid
+		}
+	}
+	return 0
 }
 
 // cmdlineOwnsVM reports whether cmdline, the NUL-separated arguments of a

@@ -465,11 +465,19 @@ func (m *FirecrackerManager) RecoverSnapshotOperations(ctx context.Context) erro
 
 func (m *FirecrackerManager) recoverRestore(ctx context.Context, op snapshot.Operation) error {
 	socket := m.vmSockPath(op.VMID)
-	owned := op.PID > 0 && processAlive(op.PID) && snapshotSupervisorOwned(op.PID, op.VMID)
+	pid := op.PID
+	owned := pid > 0 && processAlive(pid) && snapshotSupervisorOwned(pid, op.VMID)
+	if pid <= 0 {
+		// The supervisor is launched after the journal names no pid and
+		// before it names one: a daemon that died in between left one that
+		// only its socket identifies.
+		pid = findNativeFCSupervisor(op.VMID)
+		owned = pid > 0
+	}
 	v, err := m.store.Get(op.VMID)
 	if err != nil {
 		if owned {
-			m.terminateSnapshotSupervisor(op.PID, socket)
+			m.terminateSnapshotSupervisor(pid, socket)
 		}
 		return nil
 	}
@@ -481,11 +489,11 @@ func (m *FirecrackerManager) recoverRestore(ctx context.Context, op snapshot.Ope
 	case StateRestoring:
 		if owned {
 			if m.snapshotGuestRunning(ctx, socket) {
-				p, _ := os.FindProcess(op.PID)
+				p, _ := os.FindProcess(pid)
 				now := time.Now()
 				v.mu.Lock()
 				v.State = StateRunning
-				v.pid = op.PID
+				v.pid = pid
 				v.proc = &osProcess{p}
 				if v.StartedAt == nil {
 					v.StartedAt = &now
@@ -495,15 +503,15 @@ func (m *FirecrackerManager) recoverRestore(ctx context.Context, op snapshot.Ope
 					return err
 				}
 				go adoptMonitor(m.store, v)
-				slog.Info("snapshot recovery: adopted restored guest", "vm_id", v.ID, "pid", op.PID)
+				slog.Info("snapshot recovery: adopted restored guest", "vm_id", v.ID, "pid", pid)
 				return nil
 			}
-			m.terminateSnapshotSupervisor(op.PID, socket)
+			m.terminateSnapshotSupervisor(pid, socket)
 		}
 		return m.abandonRestore(v)
 	default:
 		if owned {
-			m.terminateSnapshotSupervisor(op.PID, socket)
+			m.terminateSnapshotSupervisor(pid, socket)
 		}
 	}
 	return m.store.Save(v)
