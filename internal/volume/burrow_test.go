@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -64,7 +65,10 @@ func TestFormatBurrow_NewVolume(t *testing.T) {
 	require.Equal(t, Burrow, held)
 	info, err := os.Stat(p)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the disk keeps its mode")
+	// Windows has no file modes; the data directory's ACL guards the disk.
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the disk keeps its mode")
+	}
 	entries, err := os.ReadDir(filepath.Dir(p))
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "no temporary file is left")
@@ -162,7 +166,9 @@ func TestSeedBurrow(t *testing.T) {
 		require.Equal(t, Burrow, held)
 		info, err := os.Stat(p)
 		require.NoError(t, err)
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		if runtime.GOOS != "windows" {
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
 		entries, err := os.ReadDir(filepath.Dir(p))
 		require.NoError(t, err)
 		require.Len(t, entries, 1)
