@@ -786,8 +786,6 @@ The message names the reason, the first that applies:
 
 - `require a VM attached to a named Jerboa network`: run the VM with
   `--network NAME`.
-- `not yet qualified on Windows`: snapshots work on macOS and Linux only for
-  now.
 - `this host gives VMs a GICv2 interrupt controller`: a Raspberry Pi 4 or 5;
   Spark snapshots only a GICv3.
 - `this Spark build does not offer snapshots on this host`: the Spark that

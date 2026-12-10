@@ -57,20 +57,6 @@ func TestSnapshotEligibleRustKernel(t *testing.T) {
 	require.NoError(t, snapshotEligible(rust, fcCapabilities{}))
 }
 
-// Where the qualification has not run (Windows), a snapshot is refused with
-// that reason, after the reasons that hold on every host.
-func TestSnapshotEligibleNotQualifiedHere(t *testing.T) {
-	// Not parallel: snapshotsQualifiedHere is shared by the package.
-	saved := snapshotsQualifiedHere
-	snapshotsQualifiedHere = false
-	t.Cleanup(func() { snapshotsQualifiedHere = saved })
-	rust := Config{NetworkName: "n", ImageKernel: imageKernelJerboa}
-	err := snapshotEligible(rust, fcCapabilities{})
-	require.ErrorIs(t, err, ErrSnapshotUnsupported)
-	assert.Contains(t, err.Error(), "not yet qualified on Windows")
-	assert.Contains(t, snapshotEligible(Config{ImageKernel: imageKernelJerboa}, fcCapabilities{}).Error(), "named Jerboa network")
-}
-
 // Spark says in --capabilities which interrupt controller VMs get, and
 // refuses a snapshot on a GICv2 host (a Raspberry Pi 4 or 5, under Linux):
 // the daemon refuses it first, naming the host, even for a VM it would

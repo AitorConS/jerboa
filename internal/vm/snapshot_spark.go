@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,9 +49,6 @@ func snapshotPlatformEligible(c Config, caps fcCapabilities) error {
 	// the reason before the VM is paused.
 	if caps.GIC == "v2" {
 		return fmt.Errorf("%w: this host gives VMs a GICv2 interrupt controller, and Spark snapshots only a GICv3", ErrSnapshotUnsupported)
-	}
-	if !snapshotsQualifiedHere {
-		return fmt.Errorf("%w: snapshots of a VM of the jerboa kernel are not yet qualified on Windows", ErrSnapshotUnsupported)
 	}
 	return nil
 }
@@ -118,13 +114,6 @@ func askVMMCapability(ctx context.Context, socket, key string) (bool, error) {
 	}
 	return parseVMMCapability(body, key)
 }
-
-// snapshotsQualifiedHere is whether Spark's snapshot of a v1 guest of the
-// Rust kernel, with its control channel, network and volumes, has been
-// qualified on this platform: it has on macOS (HVF) and Linux (KVM). On
-// Windows (WHP) the qualification has not run yet, so snapshots are refused
-// there with that reason.
-var snapshotsQualifiedHere = runtime.GOOS != "windows"
 
 // snapshotCapsTimeout bounds the question; tests shorten it.
 var snapshotCapsTimeout = 5 * time.Second

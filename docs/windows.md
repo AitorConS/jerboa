@@ -33,7 +33,7 @@ needs one.
 | Outbound traffic | public addresses, through Spark's user-mode network and the daemon's resolver |
 | The program's exit code | in `jerboa logs` (`jk: exit N`), and followed by `--restart on-failure` with a Spark that reports it (`program_exit_code` in its capabilities) |
 | `network create`, `--network`, VM-to-VM traffic | yes: through Spark's relay to the daemon's switch (`spark netrelay`); VMs reach each other by address and by name, and reach public addresses |
-| Snapshots | no: Spark does not snapshot VMs of the Rust kernel yet |
+| Snapshots | yes, as on macOS and Linux: see [snapshots](snapshots.md) |
 | `--emulate-x86` | no |
 | Host CPU and memory limits | no |
 
