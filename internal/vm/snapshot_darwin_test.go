@@ -133,7 +133,7 @@ func TestSnapshotRestoreDoesNotCommitWhenRunningSaveFails(t *testing.T) {
 			}
 			// Trigger the persistent failure only when Running is first saved.
 			m.store = &runningSaveFailureStore{Store: s, failAllAfter: failRollback}
-			err := m.SnapshotRestore(context.Background(), v.ID, "snap")
+			err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 			require.ErrorContains(t, err, "persist running state: injected disk failure")
 			require.Equal(t, StateStopped, v.GetState())
 			require.NotNil(t, process.ProcessState, "launched supervisor was reaped")
@@ -281,11 +281,11 @@ func TestSnapshotRestoreRejectsForeignSnapshots(t *testing.T) {
 	publishVMSnapshot(t, snaps, v, "other-vm", "ffffffffffff", nativeGuestMAC(v.ID))
 	publishVMSnapshot(t, snaps, v, "wrong-mac", v.ID, "02:00:00:00:00:fe")
 
-	err := m.SnapshotRestore(context.Background(), v.ID, "other-vm")
+	err := m.SnapshotRestore(context.Background(), v.ID, "other-vm", RestoreOptions{})
 	require.ErrorContains(t, err, "belongs to VM ffffffffffff")
-	err = m.SnapshotRestore(context.Background(), v.ID, "wrong-mac")
+	err = m.SnapshotRestore(context.Background(), v.ID, "wrong-mac", RestoreOptions{})
 	require.ErrorContains(t, err, "MAC")
-	err = m.SnapshotRestore(context.Background(), v.ID, "missing")
+	err = m.SnapshotRestore(context.Background(), v.ID, "missing", RestoreOptions{})
 	require.ErrorIs(t, err, snapshot.ErrNotFound)
 	require.Equal(t, StateStopped, v.GetState())
 	requireNoJournal(t, snaps)
@@ -296,7 +296,7 @@ func TestSnapshotRestoreRejectsChangedConfig(t *testing.T) {
 	v := stoppedSharedVM(t, m)
 	publishVMSnapshot(t, snaps, v, "snap", v.ID, nativeGuestMAC(v.ID))
 	v.Cfg.NetworkAliases = []string{"new-alias"}
-	require.ErrorContains(t, m.SnapshotRestore(context.Background(), v.ID, "snap"), "configuration differs")
+	require.ErrorContains(t, m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{}), "configuration differs")
 	requireNoJournal(t, snaps)
 }
 
@@ -305,7 +305,7 @@ func TestSnapshotRestoreRollsBackLaunchFailure(t *testing.T) {
 	v := stoppedSharedVM(t, m)
 	publishVMSnapshot(t, snaps, v, "snap", v.ID, nativeGuestMAC(v.ID))
 
-	err := m.SnapshotRestore(context.Background(), v.ID, "snap")
+	err := m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{})
 	require.ErrorContains(t, err, "launch supervisor")
 	require.Equal(t, StateStopped, v.GetState())
 	<-v.Done()
@@ -318,7 +318,7 @@ func TestSnapshotRestoreRollsBackLaunchFailure(t *testing.T) {
 	require.NoError(t, snaps.Remove("snap"), "snapshot no longer in use")
 
 	v.State = StateRunning
-	require.ErrorContains(t, m.SnapshotRestore(context.Background(), v.ID, "missing"), "running")
+	require.ErrorContains(t, m.SnapshotRestore(context.Background(), v.ID, "missing", RestoreOptions{}), "running")
 }
 
 func TestSnapshotRestoreRefusesPendingRestart(t *testing.T) {
@@ -326,7 +326,7 @@ func TestSnapshotRestoreRefusesPendingRestart(t *testing.T) {
 	v := stoppedSharedVM(t, m)
 	publishVMSnapshot(t, snaps, v, "snap", v.ID, nativeGuestMAC(v.ID))
 	m.claims.setRestartPending(v.ID, true)
-	require.ErrorIs(t, m.SnapshotRestore(context.Background(), v.ID, "snap"), ErrVMBusy)
+	require.ErrorIs(t, m.SnapshotRestore(context.Background(), v.ID, "snap", RestoreOptions{}), ErrVMBusy)
 }
 
 func TestSnapshotCreateRequiresRunningSharedVM(t *testing.T) {
@@ -344,7 +344,7 @@ func TestSnapshotUnsupportedWithoutStore(t *testing.T) {
 	m := NewFirecrackerManager("firecracker", "kernel")
 	_, err := m.SnapshotCreate(context.Background(), "x", "snap")
 	require.ErrorIs(t, err, ErrSnapshotUnsupported)
-	require.ErrorIs(t, m.SnapshotRestore(context.Background(), "x", "snap"), ErrSnapshotUnsupported)
+	require.ErrorIs(t, m.SnapshotRestore(context.Background(), "x", "snap", RestoreOptions{}), ErrSnapshotUnsupported)
 	require.NoError(t, m.RecoverSnapshotOperations(context.Background()))
 }
 

@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -19,6 +22,7 @@ import (
 
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/snapshot"
+	"github.com/AitorConS/jerboa/internal/volume"
 )
 
 // snapshotBackend is recorded in every Spark snapshot; restore requires it.
@@ -56,34 +60,9 @@ func snapshotPlatformEligible(c Config, caps fcCapabilities) error {
 // requireSnapshotsOffered asks the running supervisor of a VM whether it
 // captures one on this host: Spark says so in its API's /capabilities, not
 // in --capabilities. A GICv2 host still says yes and refuses the capture, so
-// snapshotPlatformEligible checks the GIC as well. Restore has no running
-// supervisor to ask; Spark refuses the load itself where it cannot.
+// snapshotPlatformEligible checks the GIC as well.
 func requireSnapshotsOffered(ctx context.Context, socket string) error {
-	client, transport := nativeFCStateClient(socket)
-	defer transport.CloseIdleConnections()
-	// Its own bound, longer than the status client's: a supervisor busy for a
-	// moment (a loaded host, a guest just resumed) is not a refusal.
-	client.Timeout = snapshotCapsTimeout
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/capabilities", nil)
-	if err != nil {
-		return fmt.Errorf("build capabilities request: %w", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("ask the VMM for its capabilities: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%w: this Spark build does not offer snapshots on this host (its API has no /capabilities)", ErrSnapshotUnsupported)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("ask the VMM for its capabilities: HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, snapshotCapsMaxBytes))
-	if err != nil {
-		return fmt.Errorf("read the VMM's capabilities: %w", err)
-	}
-	offered, err := parseSnapshotsCapability(body)
+	offered, err := askVMMCapability(ctx, socket, "snapshots")
 	if err != nil {
 		return err
 	}
@@ -93,13 +72,58 @@ func requireSnapshotsOffered(ctx context.Context, socket string) error {
 	return nil
 }
 
+// requireDriveOverridesOffered asks a restore's supervisor whether its
+// snapshot load opens a drive in place (drive_overrides, Spark 0.2.0). One
+// that does not would run each volume on a private copy and drop every write
+// the restored guest makes to it, so a VM with volumes is not restored there.
+func requireDriveOverridesOffered(ctx context.Context, socket string) error {
+	offered, err := askVMMCapability(ctx, socket, "snapshot_drive_overrides")
+	if err != nil {
+		return err
+	}
+	if !offered {
+		return fmt.Errorf("%w: this Spark build cannot restore a VM's volumes in place (it does not offer snapshot_drive_overrides); update Spark to 0.2.0 or later", ErrSnapshotUnsupported)
+	}
+	return nil
+}
+
+// askVMMCapability asks a running supervisor's /capabilities whether it
+// offers key. An API without /capabilities offers nothing, which is a
+// refusal (ErrSnapshotUnsupported); a supervisor that cannot answer is an
+// error that is not.
+func askVMMCapability(ctx context.Context, socket, key string) (bool, error) {
+	client, transport := nativeFCStateClient(socket)
+	defer transport.CloseIdleConnections()
+	// Its own bound, longer than the status client's: a supervisor busy for a
+	// moment (a loaded host, a guest just resumed) is not a refusal.
+	client.Timeout = snapshotCapsTimeout
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/capabilities", nil)
+	if err != nil {
+		return false, fmt.Errorf("build capabilities request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("ask the VMM for its capabilities: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return false, fmt.Errorf("%w: this Spark build does not offer %s on this host (its API has no /capabilities)", ErrSnapshotUnsupported, key)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("ask the VMM for its capabilities: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, snapshotCapsMaxBytes))
+	if err != nil {
+		return false, fmt.Errorf("read the VMM's capabilities: %w", err)
+	}
+	return parseVMMCapability(body, key)
+}
+
 // snapshotsQualifiedHere is whether Spark's snapshot of a v1 guest of the
-// Rust kernel, with its control channel and network, has been qualified on
-// this platform: it has on macOS (HVF) and Linux (KVM). On Windows (WHP) the
-// qualification has not run yet, so snapshots are refused there with that
-// reason. VMs with volumes are refused on every platform (snapshotEligible):
-// Spark restores a drive as a private copy, so the guest's writes after a
-// restore would not reach the volume.
+// Rust kernel, with its control channel, network and volumes, has been
+// qualified on this platform: it has on macOS (HVF) and Linux (KVM). On
+// Windows (WHP) the qualification has not run yet, so snapshots are refused
+// there with that reason.
 var snapshotsQualifiedHere = runtime.GOOS != "windows"
 
 // snapshotCapsTimeout bounds the question; tests shorten it.
@@ -108,16 +132,21 @@ var snapshotCapsTimeout = 5 * time.Second
 // snapshotCapsMaxBytes bounds the answer read from the VMM.
 const snapshotCapsMaxBytes = 1 << 20
 
-// parseSnapshotsCapability reads "snapshots" from a VMM's /capabilities. Only
-// the JSON value true under exactly that key offers them (a struct field
-// would also match "Snapshots" or "SNAPSHOTS"); a missing key or any other
-// value does not.
+// parseSnapshotsCapability reads "snapshots" from a VMM's /capabilities.
 func parseSnapshotsCapability(body []byte) (bool, error) {
+	return parseVMMCapability(body, "snapshots")
+}
+
+// parseVMMCapability reads key from a VMM's /capabilities. Only the JSON
+// value true under exactly that key offers it (a struct field would also
+// match "Snapshots" or "SNAPSHOTS"); a missing key or any other value does
+// not.
+func parseVMMCapability(body []byte, key string) (bool, error) {
 	var caps map[string]json.RawMessage
 	if err := json.Unmarshal(body, &caps); err != nil {
 		return false, fmt.Errorf("decode the VMM's capabilities: %w", err)
 	}
-	return string(caps["snapshots"]) == "true", nil
+	return string(caps[key]) == "true", nil
 }
 
 func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, socket string) (snapshotCapture, error) {
@@ -140,9 +169,14 @@ func (m *FirecrackerManager) prepareSnapshotCapture(ctx context.Context, v *VM, 
 		return snapshotCapture{}, err
 	}
 	cfg := v.Cfg
+	// Spark copies every drive into the snapshot, the volumes too.
+	estimate := int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.kernelImage) + 1<<20
+	for _, vol := range cfg.Volumes {
+		estimate += fileSize(vol.DiskPath)
+	}
 	return snapshotCapture{
 		mac:      mac,
-		estimate: int64(mem)<<20 + fileSize(m.rootfsPath(v.ID)) + fileSize(m.kernelImage) + 1<<20,
+		estimate: estimate,
 		capture: func(ctx context.Context, dst string) error {
 			op, err := nativeFCAccepted(ctx, socket, "/snapshot/create", map[string]string{"snapshot_path": dst})
 			if err != nil {
@@ -268,18 +302,214 @@ func (m *FirecrackerManager) configureRestoreSupervisor(ctx context.Context, v *
 	return nativeFCConfigure(ctx, socket, "/security", security)
 }
 
-func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, _ *VM, socket, artifactPath string, _ snapshot.Artifact) error {
-	op, err := nativeFCAccepted(ctx, socket, "/snapshot/load", map[string]string{"snapshot_path": artifactPath})
+// snapshotLoad is the body of PUT /snapshot/load.
+type snapshotLoad struct {
+	SnapshotPath   string          `json:"snapshot_path"`
+	DriveOverrides []driveOverride `json:"drive_overrides,omitempty"`
+}
+
+// driveOverride opens one drive of a snapshot in place on a host file.
+type driveOverride struct {
+	DriveID    string `json:"drive_id"`
+	PathOnHost string `json:"path_on_host"`
+}
+
+// restoreLoadRequest is the load of a VM's snapshot: every volume is opened
+// in place, so what the restored guest writes reaches the volume. The root
+// disk is left on Spark's private copy of the snapshot's: it is per run and
+// removed when the VM stops.
+func restoreLoadRequest(c Config, artifactPath string) (snapshotLoad, error) {
+	req := snapshotLoad{SnapshotPath: artifactPath}
+	for i, vol := range c.Volumes {
+		p, err := filepath.Abs(vol.DiskPath)
+		if err != nil {
+			return req, fmt.Errorf("resolve volume path %s: %w", vol.DiskPath, err)
+		}
+		req.DriveOverrides = append(req.DriveOverrides, driveOverride{DriveID: volumeDriveID(i), PathOnHost: p})
+	}
+	return req, nil
+}
+
+// snapshotLoadTimeoutFor bounds a load. Spark reads every volume opened in
+// place whole, to compare it with the snapshot's copy, before the VM is
+// Paused: the bound grows with them, as if read at snapshotHashRate.
+func snapshotLoadTimeoutFor(c Config) time.Duration {
+	var size int64
+	for _, vol := range c.Volumes {
+		size += fileSize(vol.DiskPath)
+	}
+	return snapshotLoadTimeout + time.Duration(size/snapshotHashRate)*time.Second
+}
+
+// snapshotHashRate is the slowest rate, in bytes per second, at which a
+// load is expected to read a volume.
+const snapshotHashRate = 32 << 20
+
+func (m *FirecrackerManager) loadRestoreSnapshot(ctx context.Context, v *VM, socket, artifactPath string, a snapshot.Artifact, opts RestoreOptions) error {
+	req, err := restoreLoadRequest(v.Cfg, artifactPath)
 	if err != nil {
 		return err
 	}
-	if err := waitNativeFCOperation(ctx, socket, op, snapshotLoadTimeout); err != nil {
-		return fmt.Errorf("load: %w", err)
+	if len(req.DriveOverrides) > 0 {
+		if err := requireDriveOverridesOffered(ctx, socket); err != nil {
+			return err
+		}
+	}
+	// Last, after every check that can refuse the restore: nothing is
+	// overwritten for a restore that would be refused anyway.
+	if opts.DiscardVolumeChanges {
+		if err := discardVolumeChanges(ctx, v.Cfg, artifactPath, a); err != nil {
+			return err
+		}
+	}
+	op, err := nativeFCAccepted(ctx, socket, "/snapshot/load", req)
+	if err != nil {
+		return err
+	}
+	if err := waitNativeFCOperation(ctx, socket, op, snapshotLoadTimeoutFor(v.Cfg)); err != nil {
+		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg, opts.DiscardVolumeChanges))
 	}
 	if err := waitNativeFCState(ctx, socket, snapshotStateTimeout, "Paused"); err != nil {
-		return fmt.Errorf("load: %w", err)
+		return fmt.Errorf("load: %w", volumeChanged(err, v.Cfg, opts.DiscardVolumeChanges))
 	}
 	return nil
+}
+
+// snapshotVolumeComponent is the file of a Spark snapshot that holds the
+// copy of the i-th volume: Spark copies the drives as disk-N.bin, the root
+// disk first, then the others in their order.
+func snapshotVolumeComponent(i int) string { return "disk-" + strconv.Itoa(i+1) + ".bin" }
+
+// discardVolumeChanges puts back in every writable volume the copy the
+// snapshot holds of it, so the load finds each one as the snapshot left it.
+// Every copy is staged beside its volume and checked against the manifest
+// before any volume is replaced: a failure while staging leaves them all as
+// they were. A read-only volume is never overwritten; Spark still checks it,
+// and the restore is refused if it changed.
+func discardVolumeChanges(ctx context.Context, c Config, artifactPath string, a snapshot.Artifact) (err error) {
+	var staged []*volume.StagedDisk
+	var names []string
+	defer func() {
+		for _, s := range staged {
+			s.Abort()
+		}
+	}()
+	// A read-only volume is never overwritten, so one that changed refuses
+	// the restore here, before any writable volume is, rather than in the
+	// load after they all were.
+	for i, vol := range c.Volumes {
+		if !vol.ReadOnly {
+			continue
+		}
+		name := snapshotVolumeComponent(i)
+		comp, ok := a.Manifest.Components[name]
+		if !ok {
+			return fmt.Errorf("discard changes to volume %q: the snapshot holds no %s", vol.Name(), name)
+		}
+		if err := volume.DiskMatches(ctx, vol.DiskPath, comp.Size, comp.SHA256); err != nil {
+			if errors.Is(err, volume.ErrDiskDiffers) {
+				return readOnlyVolumeChanged(vol, "no volume was modified")
+			}
+			return fmt.Errorf("discard changes to volume %q: %w", vol.Name(), err)
+		}
+	}
+	for i, vol := range c.Volumes {
+		if vol.ReadOnly {
+			continue
+		}
+		name := snapshotVolumeComponent(i)
+		comp, ok := a.Manifest.Components[name]
+		if !ok {
+			return fmt.Errorf("discard changes to volume %q: the snapshot holds no %s", vol.Name(), name)
+		}
+		s, err := volume.StageDisk(ctx, vol.DiskPath, filepath.Join(artifactPath, name), comp.Size, comp.SHA256)
+		if err != nil {
+			return fmt.Errorf("discard changes to volume %q: %w", vol.Name(), err)
+		}
+		staged = append(staged, s)
+		names = append(names, vol.Name())
+	}
+	err = commitStagedVolumes(staged, names)
+	staged = nil
+	if err != nil {
+		return err
+	}
+	for _, vol := range c.Volumes {
+		if !vol.ReadOnly {
+			slog.Warn("snapshot restore: volume changes discarded", "volume", vol.Name())
+		}
+	}
+	return nil
+}
+
+// commitStagedVolumes renames each staged copy over its volume, in order.
+// Each rename is atomic, but the set is not: a failure (or a crash) after the
+// first leaves some volumes back at the snapshot's content and the rest as
+// they were. The error names the volumes already replaced; running the
+// restore again with --discard-volume-changes stages and replaces them all
+// again, which completes the discard. The copies not committed are removed.
+func commitStagedVolumes(staged []*volume.StagedDisk, names []string) error {
+	for i, s := range staged {
+		if err := s.Commit(); err != nil {
+			for _, rest := range staged[i+1:] {
+				rest.Abort()
+			}
+			if i == 0 {
+				return fmt.Errorf("discard changes to volume %q: %w; no volume was replaced", names[i], err)
+			}
+			return fmt.Errorf("discard changes to volume %q: %w; volumes %s were already put back to the snapshot's content and the others were not: run the restore again with --discard-volume-changes to put back all of them", names[i], err, quoteNames(names[:i]))
+		}
+	}
+	return nil
+}
+
+func quoteNames(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = strconv.Quote(n)
+	}
+	return strings.Join(q, ", ")
+}
+
+// sparkDriveChanged is how Spark says a drive opened in place no longer
+// holds what the snapshot copied.
+var sparkDriveChanged = regexp.MustCompile(`drive "([^"]*)" changed since the snapshot`)
+
+// volumeChanged names the volume when err is Spark refusing a drive that
+// changed since the snapshot; any other error is returned as it is.
+// discarded says the writable volumes were put back to the snapshot's
+// content before the load, so the message does not claim nothing changed.
+func volumeChanged(err error, c Config, discarded bool) error {
+	match := sparkDriveChanged.FindStringSubmatch(err.Error())
+	if match == nil {
+		return err
+	}
+	modified := "the volume was not modified"
+	if discarded {
+		modified = "the VM's writable volumes were already put back to the snapshot's content (--discard-volume-changes)"
+	}
+	for i, vol := range c.Volumes {
+		if volumeDriveID(i) != match[1] {
+			continue
+		}
+		if vol.ReadOnly {
+			return readOnlyVolumeChanged(vol, modified)
+		}
+		what := volumeChangedWhat(vol, modified)
+		if discarded {
+			return fmt.Errorf("%w: %s. It changed again after it was put back: make sure no other process writes to it, and run the restore again", ErrSnapshotVolumeChanged, what)
+		}
+		return fmt.Errorf("%w: %s. To restore anyway, run the restore again with --discard-volume-changes: it puts the snapshot's copy back in the volume and discards everything written to the volume since the snapshot", ErrSnapshotVolumeChanged, what)
+	}
+	return err
+}
+
+func volumeChangedWhat(vol VolumeMount, modified string) string {
+	return fmt.Sprintf("volume %q (mounted at %s) was written after the snapshot was taken (a graceful stop writes to it too, as the guest unmounts it), so the snapshot no longer matches it; the VM stays stopped and %s", vol.Name(), vol.GuestPath, modified)
+}
+
+func readOnlyVolumeChanged(vol VolumeMount, modified string) error {
+	return fmt.Errorf("%w: %s. The VM mounts it read-only, and a read-only volume is never overwritten, not even with --discard-volume-changes", ErrSnapshotVolumeChanged, volumeChangedWhat(vol, modified))
 }
 
 // commitRestoreHost has nothing to add on macOS: the link and publications
@@ -297,14 +527,15 @@ func (m *FirecrackerManager) abandonRestoreHost(v *VM) {
 }
 
 // checkSnapshotManifest ties the fork artifact to the VM: one unix-stream eth0
-// with the exact MAC, only the root disk, and the VM's CPU/memory shape.
+// with the exact MAC, the root disk followed by the VM's volumes in their
+// order and modes, and the VM's CPU/memory shape.
 func checkSnapshotManifest(a snapshot.Artifact, c Config, mac string) error {
 	nets := a.Config.Networks
 	if len(nets) != 1 || nets[0].Backend != "unix-stream" || nets[0].IfaceID != "eth0" || !strings.EqualFold(nets[0].GuestMAC, mac) {
 		return fmt.Errorf("snapshot network device is not the VM's unix-stream eth0 with MAC %s", mac)
 	}
-	if len(a.Config.Drives) != 1 {
-		return fmt.Errorf("%w: v1 snapshots contain only the ephemeral root disk", ErrSnapshotUnsupported)
+	if err := checkSnapshotDrives(a.Config.Drives, c.Volumes); err != nil {
+		return err
 	}
 	mem, err := parseMiB(c.Memory)
 	if err != nil {
@@ -312,6 +543,32 @@ func checkSnapshotManifest(a snapshot.Artifact, c Config, mac string) error {
 	}
 	if a.Config.Machine.CPUs != max(c.CPUs, 1) || a.Config.Machine.Memory != mem {
 		return fmt.Errorf("snapshot CPU/memory shape does not match the VM")
+	}
+	return nil
+}
+
+// checkSnapshotDrives requires the drives a restore names in drive_overrides
+// to be the VM's volumes: the root disk first, then each volume under its
+// id and in its mode.
+func checkSnapshotDrives(raw []json.RawMessage, vols []VolumeMount) error {
+	if len(raw) != 1+len(vols) {
+		return fmt.Errorf("snapshot holds %d drives; the VM has a root disk and %d volumes", len(raw), len(vols))
+	}
+	for i, data := range raw {
+		var d struct {
+			ID       string `json:"drive_id"`
+			ReadOnly bool   `json:"is_read_only"`
+		}
+		if err := json.Unmarshal(data, &d); err != nil {
+			return fmt.Errorf("snapshot drive %d: %w", i, err)
+		}
+		want, readOnly := rootDriveID, false
+		if i > 0 {
+			want, readOnly = volumeDriveID(i-1), vols[i-1].ReadOnly
+		}
+		if d.ID != want || d.ReadOnly != readOnly {
+			return fmt.Errorf("snapshot drive %d is %q (read-only %t), not the VM's %q (read-only %t)", i, d.ID, d.ReadOnly, want, readOnly)
+		}
 	}
 	return nil
 }

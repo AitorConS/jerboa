@@ -409,6 +409,11 @@ type ImageManifestResult struct {
 type SnapshotParams struct {
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name"`
+	// DiscardVolumeChanges, for restore, puts the snapshot's copy of each
+	// writable volume back in the volume first, discarding what was written
+	// to it since the snapshot. Absent is false: a volume that changed is
+	// refused.
+	DiscardVolumeChanges bool `json:"discard_volume_changes,omitempty"`
 }
 
 // SnapshotInfo is the wire representation of a store entry. It never carries

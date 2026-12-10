@@ -67,10 +67,18 @@ func newSnapshotCreateCmd(socketPath *string, outputFmt *string) *cobra.Command 
 }
 
 func newSnapshotRestoreCmd(socketPath *string, outputFmt *string) *cobra.Command {
-	return &cobra.Command{
+	var discard bool
+	cmd := &cobra.Command{
 		Use:   "restore <vm> <name>",
 		Short: "Restore a stopped VM in place from one of its snapshots",
-		Args:  cobra.ExactArgs(2),
+		Long: `Restore a stopped VM in place from one of its snapshots.
+
+A VM with volumes is restored only onto volumes that hold what the snapshot
+copied of them. --discard-volume-changes puts the snapshot's copy back in each
+writable volume first: everything written to those volumes since the
+snapshot, by this VM or any other, is lost. Read-only volumes are never
+overwritten.`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := dialSnapshot(socketPath, "restore")
 			if err != nil {
@@ -78,7 +86,7 @@ func newSnapshotRestoreCmd(socketPath *string, outputFmt *string) *cobra.Command
 			}
 			defer client.Close()
 			fmt.Fprintf(cmd.ErrOrStderr(), "Restoring VM %s from snapshot %s...\n", args[0], args[1])
-			info, err := client.SnapshotRestore(context.Background(), args[0], args[1])
+			info, err := client.SnapshotRestore(context.Background(), args[0], args[1], discard)
 			if err != nil {
 				return fmt.Errorf("snapshot restore: %w", err)
 			}
@@ -89,6 +97,8 @@ func newSnapshotRestoreCmd(socketPath *string, outputFmt *string) *cobra.Command
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&discard, "discard-volume-changes", false, "replace each writable volume with the snapshot's copy of it, discarding everything written to it since the snapshot")
+	return cmd
 }
 
 func newSnapshotListCmd(socketPath *string, outputFmt *string) *cobra.Command {
