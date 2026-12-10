@@ -333,6 +333,29 @@ class WorkflowContracts(unittest.TestCase):
   source=(ROOT/'scripts/release/candidate.py').read_text()
   self.assertIn("'--signer-workflow'",source)
   self.assertIn("'--source-ref'",source)
+ def test_desktop_windows_ships_the_locked_engine(self):
+  # The Windows installer runs the engine natively. jerboad.exe comes from
+  # the digest-checked build artifact with its own candidate manifest; Spark,
+  # the kernel and burrow come from the locks with provenance required; and
+  # the packaged installer is checked for every piece before it is recorded.
+  text=(ROOT/'.github/workflows/release.yml').read_text()
+  win=text.split('  windows:\n',1)[1].split('  assemble:\n',1)[0]
+  build=text.split('  build-release:\n',1)[1].split('  build-macos:\n',1)[0]
+  self.assertIn('candidate.py cli --file dist/jerboad-windows-amd64.exe --version "$CLI_VERSION" --out dist/daemon-manifest.json',build)
+  verify=win.index('artifact-digest.py verify "$BINARIES" "$A/binaries-windows-amd64"')
+  copy=win.index('jerboa-windows-amd64.exe manifest.json jerboad-windows-amd64.exe daemon-manifest.json')
+  self.assertLess(verify,copy)
+  fetch=win.split('scripts/rust-kernel.sh',1)[0].rsplit('    - name:',1)[1]
+  self.assertIn("REQUIRE_PROVENANCE: '1'",fetch)
+  self.assertIn('scripts/spark.sh "$RUNNER_TEMP/spark"',fetch)
+  stage=win.index('node scripts/stage-candidate.mjs')
+  self.assertLess(win.index('scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"'),stage)
+  self.assertIn('../cli/daemon-manifest.json ../cli/jerboad-windows-amd64.exe "$RUNNER_TEMP/spark" "$RUNNER_TEMP/rust-kernel"',win)
+  check=win.split('- name: Check the engine the installer carries',1)[1].split('    - name:',1)[0]
+  for f in ['jerboa.exe','jerboad.exe','spark.exe','burrow.exe','jkernel','engine-version.txt','LICENSE-spark.txt']:
+   self.assertIn(f,check,f)
+  self.assertIn('test "$(cat engine-version.txt)" = "$VERSION"',check)
+  self.assertLess(win.index('Check the engine the installer carries'),win.index('record desktop_windows_sha256'))
  def test_installer_pins_the_locked_spark_and_kernel(self):
   # The Linux installer downloads Spark, the Rust kernel and burrow by URL
   # and digest: they must be the Linux x86_64 assets of the lock files the

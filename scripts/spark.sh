@@ -7,7 +7,8 @@
 #
 #   scripts/spark.sh DIR
 #
-# DIR/spark is the executable afterwards.
+# DIR/spark is the executable afterwards (DIR/spark.exe on Windows), and
+# DIR/LICENSE its license, which travels with every copy of it.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lock=$root/spark.lock
@@ -16,10 +17,11 @@ repo=$(sed -n 's/^repo=//p' "$lock")
 version=$(sed -n 's/^version=//p' "$lock")
 [ -n "$repo" ] && [ -n "$version" ] || { echo "spark.sh: $lock names no repo or version" >&2; exit 1; }
 case $(uname -m) in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) arch=$(uname -m) ;; esac
+exe=
 case $(uname -s) in
 Linux) name=spark-$arch-unknown-linux-musl.tar.gz ;;
 Darwin) name=spark-$arch-apple-darwin.tar.gz ;;
-*) name=spark-$arch-pc-windows-msvc.tar.gz ;;
+*) name=spark-$arch-pc-windows-msvc.tar.gz exe=.exe ;;
 esac
 expected=$(awk -v n="$name" '$1 == "asset" && $2 == n { print $3 }' "$lock")
 if [ -z "$expected" ]; then
@@ -53,5 +55,10 @@ elif [ -n "${REQUIRE_PROVENANCE:-}" ]; then
 else
     echo "spark.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"
 fi
-tar -xzf "$archive" -C "$dir" ./spark
-chmod +x "$dir/spark"
+# From inside DIR: GNU tar takes the colon of a Windows path (D:\a\...) for
+# a remote host. ./LICENSE is required on every host on purpose: every Spark
+# release archive carries it (each asset of v0.1.0 and v0.2.0 lists exactly
+# ./LICENSE and the binary), the installers ship it beside Spark, and an
+# archive without it should fail here, in validate, before any release.
+(cd "$dir" && tar -xzf "$name" "./spark$exe" ./LICENSE)
+chmod +x "$dir/spark$exe"

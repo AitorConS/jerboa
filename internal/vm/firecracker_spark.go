@@ -546,7 +546,10 @@ func (m *FirecrackerManager) writeNativeFCConfig(id string, cfg Config, rootfs s
 	if err != nil {
 		return "", fmt.Errorf("resolve kernel path: %w", err)
 	}
-	c.BootSource.Kernel = resolveKernelLink(c.BootSource.Kernel)
+	c.BootSource.Kernel, err = kernelForSpark(resolveKernelLink(c.BootSource.Kernel), dir)
+	if err != nil {
+		return "", err
+	}
 	c.BootSource.Protocol = "elf"
 	c.Machine.CPUs = cfg.CPUs
 	if c.Machine.CPUs == 0 {

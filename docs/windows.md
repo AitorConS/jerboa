@@ -59,6 +59,17 @@ needs one.
 
 ## Install
 
+Jerboa Desktop's Windows installer carries the whole engine (the files
+below, in `C:\Program Files\Jerboa Desktop\resources\bin`, which it puts on
+the `PATH`) and turns on the Windows Hypervisor Platform itself, asking to
+restart Windows when that needs it. The app starts and stops the daemon
+with `jerboa daemon start|stop|restart` like the CLI, and reaches its socket
+through `jerboa daemon dial-stdio`, since its Node runtime cannot open a Unix
+socket on Windows. Updating or uninstalling the app stops the daemon and its
+VMs first.
+
+Without Desktop:
+
 The distribution is one zip holding `jerboa.exe`, `jerboad.exe`, `spark.exe`,
 `burrow.exe` (makes images and volumes for the Rust kernel), `jkernel` (the
 Rust kernel) and `install.ps1`. Unpack it and run, as yourself:

@@ -77,6 +77,21 @@ upgraded in place: their history is in the git history of this file.
   `VM.SnapshotRestore`; read-only volumes are never overwritten). Restoring a VM
   with volumes needs Spark 0.2.0, which this release ships; creating and
   restoring take longer, and snapshots take more space, with large volumes.
+- **Jerboa Desktop on Windows runs the engine natively.** The installer
+  carries `jerboad.exe`, Spark, `burrow.exe` and the x86_64 Rust kernel
+  beside `jerboa.exe`, turns on the Windows Hypervisor Platform, and the app
+  starts and stops the daemon with `jerboa daemon start|stop|restart`, as the
+  CLI does. No WSL is involved. The macOS app now carries the arm64 Rust
+  kernel and burrow beside `jerboad` too.
+- `jerboa daemon dial-stdio` (hidden) relays its standard input and output to
+  the daemon's socket, for clients that cannot open a Unix socket on Windows,
+  such as Jerboa Desktop. It never starts the daemon.
+- On Windows each VM boots a copy of the kernel in its own temporary
+  directory, not the installed file. Spark gives a VM access to the kernel
+  by changing the file's access list, which a standard user cannot do to a
+  kernel installed under Program Files, so the VMs of a standard user failed
+  to boot with `jkernel: access list: Access is denied`. The installed
+  kernel is no longer changed.
 
 - **Images of the Rust kernel.** `jerboa build` makes them with `burrow
   mkfs` (manifest `schemaVersion` 2, `"kernel": "jerboa"`) and warns of the
@@ -137,6 +152,13 @@ upgraded in place: their history is in the git history of this file.
   is still accepted, and ignored.
 
 ### Fixed
+
+- `scripts/rust-kernel.sh` fetches burrow on Windows: the release names it
+  `burrow-VERSION-windows-x86_64.exe`, and the script asked for the name
+  without `.exe`. On Windows it copies the files to their short names
+  (`jkernel-x86_64.boot`, `burrow.exe`) instead of linking them.
+  `scripts/spark.sh` takes `spark.exe` from the Windows archive, and Spark's
+  `LICENSE` on every host.
 
 - **A VM on a Jerboa network on macOS can resolve names.** Spark tells the
   kernel to ask the network's gateway for names, and the daemon answered

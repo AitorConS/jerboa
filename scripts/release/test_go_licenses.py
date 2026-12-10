@@ -32,7 +32,7 @@ MPL = ('Mozilla Public License Version 2.0\n1.12. "Secondary License"\n    means
 PACKAGERS = {
     'scripts/package-macos-distribution.py': r'^    for name in \("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES-go\.txt"\):$',
     '.github/workflows/release.yml':
-        r'^ +node scripts/stage-candidate\.mjs \.\./cli/manifest\.json \.\./cli/jerboa-windows-amd64\.exe "\$VERSION" \.\.$',
+        r'^ +node scripts/stage-candidate\.mjs \.\./cli/manifest\.json \.\./cli/jerboa-windows-amd64\.exe "\$VERSION" \.\. \\$',
     '.github/workflows/validate.yml': r'^ +run: python3 scripts/release/go-licenses\.py check$',
 }
 
