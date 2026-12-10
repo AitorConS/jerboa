@@ -3,7 +3,10 @@
 
 The bundle carries the Rust kernel (bin/jkernel) and burrow (bin/burrow)
 beside jerboad, where the daemon finds them: --runtime-dir is the directory
-scripts/rust-kernel.sh filled from rust-kernel.lock.
+scripts/rust-kernel.sh filled from rust-kernel.lock. Spark is the release
+binary spark.lock pins, as scripts/spark.sh leaves it in --spark-dir: one
+self-contained, ad-hoc signed executable with the Hypervisor entitlement and
+its LICENSE, which travels as share/spark/LICENSE.
 
 This command only stages already-built inputs. It never signs, installs, submits,
 or publishes anything. Run it after all release-candidate binaries are final.
@@ -70,32 +73,6 @@ def command_output(*argv: str) -> str:
     return subprocess.check_output(argv, text=True).strip()
 
 
-def verify_upstream_checksums(package: pathlib.Path) -> None:
-    sums = package / "SHA256SUMS"
-    require_file(sums, "Spark SHA256SUMS")
-    for number, raw in enumerate(sums.read_text().splitlines(), 1):
-        if not raw.strip():
-            continue
-        try:
-            expected, relative = raw.split(None, 1)
-        except ValueError as error:
-            raise SystemExit(f"invalid Spark SHA256SUMS line {number}") from error
-        relative = relative.lstrip("* ")
-        relative_path = pathlib.PurePosixPath(relative)
-        if (relative_path.is_absolute() or not relative_path.parts or ".." in relative_path.parts
-                or relative_path.as_posix() != relative or len(expected) != 64
-                or any(character not in "0123456789abcdefABCDEF" for character in expected)):
-            raise SystemExit(f"unsafe/invalid Spark SHA256SUMS line {number}")
-        candidate = package / relative
-        require_file(candidate, f"Spark checksum member {relative}")
-        try:
-            candidate.resolve().relative_to(package.resolve())
-        except ValueError as error:
-            raise SystemExit(f"Spark checksum member escapes package: {relative}") from error
-        if digest(candidate) != expected.lower():
-            raise SystemExit(f"Spark checksum mismatch: {relative}")
-
-
 def load_provenance(path: pathlib.Path) -> dict:
     """Load build provenance, rejecting host paths that would make bundles build-root dependent."""
     require_file(path, "provenance JSON")
@@ -107,10 +84,6 @@ def load_provenance(path: pathlib.Path) -> dict:
         if marker in text:
             raise SystemExit(f"provenance JSON contains a host path ({marker}); it must be build-root independent")
     return value
-
-
-def copy_tree(source: pathlib.Path, target: pathlib.Path) -> None:
-    shutil.copytree(source, target, symlinks=True)
 
 
 def files_under(root: pathlib.Path):
@@ -171,7 +144,8 @@ def create_archive(bundle: pathlib.Path, archive: pathlib.Path, epoch: int) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jerboa-dir", required=True, type=pathlib.Path)
-    parser.add_argument("--spark-package", required=True, type=pathlib.Path)
+    parser.add_argument("--spark-dir", required=True, type=pathlib.Path,
+                        help="directory scripts/spark.sh filled from spark.lock: spark and its LICENSE")
     parser.add_argument("--runtime-dir", required=True, type=pathlib.Path,
                         help="directory holding jkernel-aarch64.boot and burrow, as scripts/rust-kernel.sh leaves them")
     parser.add_argument("--output-dir", required=True, type=pathlib.Path)
@@ -192,12 +166,11 @@ def main() -> None:
         raise SystemExit(f"output already exists (refusing to overwrite): {args.output_dir}")
 
     validate_input_tree(args.jerboa_dir, "Jerboa input")
-    validate_input_tree(args.spark_package, "Spark input")
+    validate_input_tree(args.spark_dir, "Spark input")
     for name in ("jerboa", "jerboad"):
         require_file(args.jerboa_dir / name, name)
-    for name in ("bin/spark", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib", "manifest.json"):
-        require_file(args.spark_package / name, f"Spark {name}")
-    verify_upstream_checksums(args.spark_package)
+    for name in ("spark", "LICENSE"):
+        require_file(args.spark_dir / name, f"Spark {name}")
     # rust-kernel.sh names the files it checked against the lock and links the
     # short names to them; the bundle takes the checked files themselves.
     runtime = {name: (args.runtime_dir / link).resolve() for name, link in
@@ -216,17 +189,11 @@ def main() -> None:
     (bundle / "bin").mkdir(parents=True)
     shutil.copy2(args.jerboa_dir / "jerboa", bundle / "bin/jerboa")
     shutil.copy2(args.jerboa_dir / "jerboad", bundle / "bin/jerboad")
-    shutil.copy2(args.spark_package / "bin/spark", bundle / "bin/spark")
+    shutil.copy2(args.spark_dir / "spark", bundle / "bin/spark")
     for name, path in runtime.items():
         shutil.copyfile(path, bundle / "bin" / name)
-    copy_tree(args.spark_package / "lib", bundle / "lib")
-    metadata = bundle / "share/spark"
-    metadata.mkdir(parents=True)
-    for entry in sorted(args.spark_package.iterdir(), key=lambda path: path.name):
-        if entry.name in ("bin", "lib"):
-            continue
-        target = metadata / entry.name
-        copy_tree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
+    (bundle / "share/spark").mkdir(parents=True)
+    shutil.copy2(args.spark_dir / "LICENSE", bundle / "share/spark/LICENSE")
     # jerboa and jerboad link Go modules whose license texts must travel with
     # them (scripts/release/go-licenses.py).
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES-go.txt"):
@@ -246,8 +213,8 @@ def main() -> None:
         "inputs": {
             "jerboa_sha256": digest(args.jerboa_dir / "jerboa"),
             "jerboad_sha256": digest(args.jerboa_dir / "jerboad"),
-            "spark_manifest_sha256": digest(args.spark_package / "manifest.json"),
-            "spark_sha256s_sha256": digest(args.spark_package / "SHA256SUMS"),
+            "spark_sha256": digest(args.spark_dir / "spark"),
+            "spark_license_sha256": digest(args.spark_dir / "LICENSE"),
             "jkernel_sha256": digest(runtime["jkernel"]),
             "burrow_sha256": digest(runtime["burrow"]),
         },
