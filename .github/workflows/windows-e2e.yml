@@ -1,0 +1,117 @@
+# The end-to-end suite on Windows, on the Windows Hypervisor Platform. The
+# machine is one self-hosted runner of the JerboaVM organisation (labels
+# self-hosted, Windows, X64, whp), shared with Spark's hardware workflow. It
+# runs only code that is already on main, or that a maintainer dispatches,
+# and every job waits for approval in the whp environment: a pull request,
+# from a fork or not, never reaches it.
+name: Windows E2E
+'on':
+  push:
+    branches:
+    - main
+  schedule:
+  - cron: 30 3 * * *
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Only the tests whose names match this regular expression (go test -run); empty runs them all
+        type: string
+        default: ''
+permissions:
+  contents: read
+# One job at a time on the one machine: a later push waits, it does not
+# cancel a run that may be halfway through starting VMs.
+concurrency:
+  group: windows-whp-runner
+  cancel-in-progress: false
+jobs:
+  e2e-tests:
+    name: E2E Tests (Windows, WHP)
+    environment: whp
+    runs-on:
+    - self-hosted
+    - Windows
+    - X64
+    - whp
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    # Everything the job writes lives under its temporary directory: the Go
+    # toolchain's caches, the tests' homes (each daemon has its own, never
+    # the runner user's ~/.jerboa) and what the guests leave. The runner
+    # empties it when the job ends; the last step ends what could keep files
+    # open there.
+    - name: Keep the job's files in its temporary directory
+      shell: pwsh
+      run: |
+        $root = Join-Path $env:RUNNER_TEMP 'e2e'
+        $tmp = Join-Path $root 'tmp'
+        New-Item -ItemType Directory -Force $tmp | Out-Null
+        @(
+          "TEMP=$tmp", "TMP=$tmp",
+          "GOCACHE=$(Join-Path $root 'gocache')",
+          "GOMODCACHE=$(Join-Path $root 'gomod')",
+          "GOPATH=$(Join-Path $root 'gopath')"
+        ) | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.27.4
+        cache: false
+    - name: The Windows Hypervisor Platform is on
+      shell: pwsh
+      run: |
+        $state = (Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='HypervisorPlatform'").InstallState
+        if ($state -ne 1) { throw "the Windows Hypervisor Platform is not on (InstallState $state)" }
+    - name: The pinned Spark, Rust kernel and burrow, digests and provenance checked
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+        {
+          echo "JERBOA_E2E_SPARK=$RUNNER_TEMP/spark/spark.exe"
+          echo "JERBOA_E2E_KERNEL=$RUNNER_TEMP/rust-kernel/jkernel-x86_64.boot"
+          echo "JERBOA_E2E_BURROW=$RUNNER_TEMP/rust-kernel/burrow.exe"
+        } >> "$GITHUB_ENV"
+    - name: Build jerboa, jerboad and the suite
+      shell: pwsh
+      run: |
+        $dist = Join-Path $env:RUNNER_TEMP 'e2e\bin'
+        go build -o (Join-Path $dist 'jerboa.exe') ./cmd/jerboa
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        go build -o (Join-Path $dist 'jerboad.exe') ./cmd/jerboad
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        go test -c -tags e2e -o (Join-Path $dist 'e2e.test.exe') ./tests/e2e
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "JERBOA_E2E_BIN=$dist" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    # The fast set, as on Linux; the scenarios that do not apply to Windows
+    # skip themselves and say why.
+    - name: Run E2E tests
+      shell: pwsh
+      working-directory: tests/e2e
+      env:
+        RUN: ${{ inputs.run }}
+      run: |
+        $testArgs = @('-test.count=1', '-test.v', '-test.timeout=55m')
+        if ($env:RUN) { $testArgs += "-test.run=$env:RUN" }
+        & (Join-Path $env:JERBOA_E2E_BIN 'e2e.test.exe') @testArgs
+        exit $LASTEXITCODE
+    # A cancelled job leaves its processes running, and they hold files the
+    # runner then cannot remove. Only processes of this job's files: the
+    # runner also runs Spark's own jobs.
+    - name: End what the tests left running
+      if: always()
+      shell: pwsh
+      run: |
+        $roots = @($env:RUNNER_TEMP, $env:GITHUB_WORKSPACE) | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' }
+        Get-CimInstance Win32_Process | Where-Object {
+          $p = $_.ExecutablePath
+          $p -and ($roots | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+        } | ForEach-Object {
+          "ending $($_.ProcessId) $($_.ExecutablePath)"
+          Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'e2e') -ErrorAction SilentlyContinue

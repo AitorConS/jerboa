@@ -8,7 +8,6 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -103,20 +102,22 @@ func waitReaped(e *env, vmID string) {
 // without a reader must not hold the VM.
 func TestAttachedVMIsReapedWhenNobodyReads(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		sig  syscall.Signal
+		name   string
+		frozen bool
 	}{
-		{"reader killed", syscall.SIGKILL},
-		{"reader frozen", syscall.SIGSTOP},
+		{"reader killed", false},
+		{"reader frozen", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.buildProbe()
 			pid, wait, vmID, _ := attachedFlood(t, e)
 
-			require.NoError(t, syscall.Kill(pid, tc.sig))
-			if tc.sig == syscall.SIGSTOP {
-				t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			if tc.frozen {
+				require.NoError(t, freezePID(pid))
+				t.Cleanup(func() { _ = killPID(pid) })
+			} else {
+				require.NoError(t, killPID(pid))
 			}
 			// The guest goes on writing with nobody taking its output:
 			// far more than any buffer between the VMM and the reader
@@ -127,8 +128,8 @@ func TestAttachedVMIsReapedWhenNobodyReads(t *testing.T) {
 			res := e.runFor(60*time.Second, "stop", vmID)
 			require.Zerof(t, res.code, "stop of a VM whose console nobody reads:\n%s", res.all())
 			waitReaped(e, vmID)
-			if tc.sig == syscall.SIGSTOP {
-				require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+			if tc.frozen {
+				require.NoError(t, killPID(pid))
 			}
 			wait()
 
@@ -147,14 +148,14 @@ func TestAttachedGuestThatExitsWhileFlooding(t *testing.T) {
 	e := newEnv(t)
 	e.buildProbe()
 	pid, wait, vmID, _ := attachedFlood(t, e)
-	require.NoError(t, syscall.Kill(pid, syscall.SIGSTOP))
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	require.NoError(t, freezePID(pid))
+	t.Cleanup(func() { _ = killPID(pid) })
 	time.Sleep(2 * time.Second)
 
 	// The VMM dies under the guest, as on a crash.
-	require.NoError(t, syscall.Kill(e.vmmPID(vmID), syscall.SIGKILL))
+	require.NoError(t, killPID(e.vmmPID(vmID)))
 	waitReaped(e, vmID)
-	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	require.NoError(t, killPID(pid))
 	wait()
 	require.Empty(t, e.ps(), "the VM must be gone")
 }

@@ -37,6 +37,32 @@ class WorkflowContracts(unittest.TestCase):
      if 'pull_request' in triggers or 'workflow_call' in triggers:
       self.assertIn('environment: kvm',job)
       self.assertIn(fork,job)
+ def test_windows_runner_runs_only_reviewed_code(self):
+  # The WHP machine is a self-hosted runner of the organisation, shared with
+  # Spark. Only jobs of the Windows E2E workflow reach it, that workflow runs
+  # on main, on a schedule or when dispatched (never for a pull request,
+  # whatever repository its branch is in), and each of its jobs waits for
+  # approval in the whp environment.
+  workflows=ROOT/'.github/workflows'
+  users=[]
+  for path in sorted(workflows.glob('*.yml')):
+   text=path.read_text()
+   for job in re.split(r'\n  (?=[\w-]+:\n)',text.split('\njobs:\n',1)[1]):
+    if re.search(r'\n    - whp\n|, whp\]',job):
+     users.append(path.name)
+     self.assertIn('environment: whp\n',job)
+  self.assertEqual(set(users),{'windows-e2e.yml'})
+  text=(workflows/'windows-e2e.yml').read_text()
+  triggers=text.split('\njobs:\n',1)[0]
+  for trigger in ['pull_request','workflow_call','workflow_run','issue_comment']:
+   self.assertNotIn(trigger,triggers)
+  self.assertIn("'on':\n  push:\n    branches:\n    - main\n  schedule:\n",triggers)
+  self.assertIn('cancel-in-progress: false',triggers)
+  # The dispatch input reaches the script through the environment only.
+  self.assertEqual(text.count('${{ inputs.'),1)
+  self.assertIn('        RUN: ${{ inputs.run }}\n',text)
+  # What a cancelled job left running is ended whatever happened before.
+  self.assertIn("- name: End what the tests left running\n      if: always()\n",text)
  def test_scope_handles_docs_and_the_kernel_pin(self):
   spec=importlib.util.spec_from_file_location('scope',Path(__file__).with_name('ci-select.py'))
   scope=importlib.util.module_from_spec(spec);spec.loader.exec_module(scope)
