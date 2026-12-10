@@ -86,6 +86,12 @@ upgraded in place: their history is in the git history of this file.
 - `jerboa daemon dial-stdio` (hidden) relays its standard input and output to
   the daemon's socket, for clients that cannot open a Unix socket on Windows,
   such as Jerboa Desktop. It never starts the daemon.
+- On Windows each VM boots a copy of the kernel in its own temporary
+  directory, not the installed file. Spark gives a VM access to the kernel
+  by changing the file's access list, which a standard user cannot do to a
+  kernel installed under Program Files, so the VMs of a standard user failed
+  to boot with `jkernel: access list: Access is denied`. The installed
+  kernel is no longer changed.
 
 - **Images of the Rust kernel.** `jerboa build` makes them with `burrow
   mkfs` (manifest `schemaVersion` 2, `"kernel": "jerboa"`) and warns of the
