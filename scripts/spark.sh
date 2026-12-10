@@ -56,6 +56,9 @@ else
     echo "spark.sh: $name: digest pinned (provenance not checked: no gh or GH_TOKEN)"
 fi
 # From inside DIR: GNU tar takes the colon of a Windows path (D:\a\...) for
-# a remote host.
+# a remote host. ./LICENSE is required on every host on purpose: every Spark
+# release archive carries it (each asset of v0.1.0 and v0.2.0 lists exactly
+# ./LICENSE and the binary), the installers ship it beside Spark, and an
+# archive without it should fail here, in validate, before any release.
 (cd "$dir" && tar -xzf "$name" "./spark$exe" ./LICENSE)
 chmod +x "$dir/spark$exe"
