@@ -19,6 +19,8 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-10
+
 ### Changed
 
 - **Jerboa starts again at 0.1.0, on Spark and the Rust kernel only.** Every
@@ -197,3 +199,4 @@ upgraded in place: their history is in the git history of this file.
   it answers is still not limited.
 
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main
+[0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0
