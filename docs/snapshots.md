@@ -193,6 +193,13 @@ a snapshot takes more space, with large volumes: the store's quota counts
 each volume's full size, and the daemon waits for a load for ten minutes plus
 one second per 32 MiB of volume.
 
+While a restore runs, the daemon does not start, run or remove other VMs or
+build images: the restore holds the lock that keeps two of them from claiming
+the same address, name or volume, from its checks to the guest's resume. With
+small volumes that is seconds; with volumes of several GiB, and more with
+`--discard-volume-changes`, which copies each one first, those operations
+wait for the restore to end.
+
 ## Lifecycle coordination
 
 Create pauses the guest through the VMM API, captures it, publishes the entry

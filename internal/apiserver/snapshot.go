@@ -67,7 +67,11 @@ func (s *Server) handleSnapshotCreate(ctx context.Context, params json.RawMessag
 
 // handleSnapshotRestore serializes with VM.Run/VM.Start through resourceMu so
 // the network registry checks below and the in-place restore cannot interleave
-// with another VM claiming the same IP, name or alias.
+// with another VM claiming the same IP, name or alias. The lock is held for
+// the whole restore, volume copies and Spark's hash of each volume included,
+// so other runs, starts and removals wait for it; docs/snapshots.md says so.
+// Releasing it once the VM is claimed as restoring needs the claim split out
+// of SnapshotRestore, which is not done yet.
 func (s *Server) handleSnapshotRestore(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
 	sm, rerr := s.snapshots()
 	if rerr != nil {
