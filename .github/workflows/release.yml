@@ -162,12 +162,6 @@ jobs:
       with:
         persist-credentials: false
         path: jerboa
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: JerboaVM/Spark
-        ref: ${{ needs.inputs.outputs.runtime_sha }}
-        persist-credentials: false
-        path: Spark
     - name: Checkout JerboaDesktop
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -192,21 +186,17 @@ jobs:
         for tool in cargo codesign; do
           command -v "$tool"
         done
-    - name: Build pinned Spark and relocatable dependencies
-      working-directory: Spark
-      run: |
-        set -euo pipefail
-        python3 experiments/hvf/distribution/build-native-deps.py
-        GLIB_PREFIX="$PWD/experiments/hvf/build/distribution/native" sh experiments/hvf/build-native.sh
-        # Offline license metadata needs workspace dependencies beyond the binary build.
-        cargo +1.97.0 fetch --locked --target aarch64-apple-darwin
-        python3 experiments/hvf/distribution/package.py "$RUNNER_TEMP/spark-package"
-    - name: Fetch the pinned Rust kernel and burrow, digests and provenance checked
+    # Spark is the release binary spark.lock pins, the same bytes the Linux
+    # and Windows installers ship: self-contained, ad-hoc signed with the
+    # Hypervisor entitlement by Spark's release workflow.
+    - name: Fetch the pinned Spark, Rust kernel and burrow, digests and provenance checked
       working-directory: jerboa
       env:
         GH_TOKEN: ${{ github.token }}
         REQUIRE_PROVENANCE: '1'
-      run: scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
+      run: |-
+        scripts/spark.sh "$RUNNER_TEMP/spark"
+        scripts/rust-kernel.sh "$RUNNER_TEMP/rust-kernel"
     - name: Build and test native Jerboa
       working-directory: jerboa
       run: |
@@ -224,7 +214,7 @@ jobs:
         VERSION="${RELEASE_VERSION#v}"
         echo "VERSION=$VERSION" >> "$GITHUB_ENV"
         python3 scripts/package-macos-distribution.py --jerboa-dir dist/macos-arm64 \
-          --spark-package "$RUNNER_TEMP/spark-package" --runtime-dir "$RUNNER_TEMP/rust-kernel" \
+          --spark-dir "$RUNNER_TEMP/spark" --runtime-dir "$RUNNER_TEMP/rust-kernel" \
           --output-dir dist/macos-distribution --version "$VERSION" \
           --source-date-epoch "$(git show -s --format=%ct HEAD)"
         BUNDLE="$PWD/dist/macos-distribution/jerboa-$VERSION-macos-arm64"
@@ -234,10 +224,10 @@ jobs:
         mkdir -p dist/macos-release
         cp "$BUNDLE/bin/jerboa" dist/macos-release/jerboa-darwin-arm64
         cp "$BUNDLE/bin/jerboad" dist/macos-release/jerboad-darwin-arm64
-        # Desktop stages the same verified inputs: CLI and daemon into
-        # Resources/bin, Spark's dylibs into Resources/lib.
+        # Desktop stages the same verified inputs into Resources/bin: CLI,
+        # daemon, Spark, the Rust kernel and burrow.
         JERBOA_VERSION_FILE="$PWD/VERSION.md" sh ../desktop/scripts/stage-macos.sh \
-          "$PWD/dist/macos-arm64" "$RUNNER_TEMP/spark-package"
+          "$PWD/dist/macos-arm64" "$RUNNER_TEMP/spark" "$RUNNER_TEMP/rust-kernel"
         test "$(cat ../desktop/vendor/native/engine-version.txt)" = "v$VERSION"
     - name: Build Desktop DMG
       working-directory: desktop
@@ -250,7 +240,7 @@ jobs:
         node --input-type=module -e "import { desktopVersion, syncDesktopVersion } from './scripts/desktop-version.mjs'; syncDesktopVersion('.', desktopVersion(process.env.VERSION))"
         npm run build
         # Ad-hoc app signature: Apple Silicon needs a valid seal to launch it.
-        # signIgnore (electron-builder.yml) keeps Spark and its dylibs as built.
+        # signIgnore (electron-builder.yml) keeps Spark as its release built it.
         npx electron-builder --mac --arm64 --publish never -c.mac.identity=-
     - name: Verify the app, bundled engine and DMG
       working-directory: desktop
