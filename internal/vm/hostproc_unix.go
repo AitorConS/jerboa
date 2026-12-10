@@ -49,3 +49,7 @@ func runtimeDirOwner(fi os.FileInfo) (uid uint32, foreign bool) {
 	}
 	return 0, false
 }
+
+// ended returns the error of ending p: Unix reports a process that is gone
+// as os.ErrProcessDone already.
+func ended(_ *os.Process, err error) error { return err }

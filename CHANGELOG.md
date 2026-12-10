@@ -19,6 +19,12 @@ upgraded in place: their history is in the git history of this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, stopping or removing a VM whose guest had already exited after
+  the daemon restarted no longer fails with "TerminateProcess: Access is
+  denied"; the VM is stopped as on Linux and macOS.
+
 ## [0.1.0] - 2026-12-10
 
 ### Changed
