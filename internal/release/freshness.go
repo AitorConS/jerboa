@@ -27,11 +27,13 @@ const stateFile = "release-state.json"
 // compiles; assembly refuses a binary without it and promotion refuses a
 // candidate whose value a later release has overtaken (see
 // docs/release-process.md). The value below is what a build from source
-// gets: the commit time of the engine of v0.59.0, before which no stable
-// manifest of that release or a later one can have been generated. It may be
-// raised to the engine commit time of a newer promoted release, never beyond
-// the live manifest's generation time (the candidate workflow refuses that).
-var MinStableGenerated = "2026-11-13T18:27:12Z"
+// gets, and what the first release of the line restarted at 0.1.0 is built
+// with, since no stable manifest is live then: a time after every manifest the
+// line before it (up to v0.64.0) signed, so none of those can be replayed to
+// a client of the new line. It may be raised to the engine commit time of a
+// newer promoted release, never beyond the live manifest's generation time
+// (the candidate workflow refuses that).
+var MinStableGenerated = "2026-12-10T00:00:00Z"
 
 // InstallerStateFile is where scripts/install.sh records the stable manifest
 // it installed from, in the same format as stateFile. Default reads it as a

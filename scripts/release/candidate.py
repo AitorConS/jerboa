@@ -188,8 +188,27 @@ def timestamp(value):
     return value
 
 
+def channel_missing(url):
+    """Whether the origin answers that url does not exist (404).
+
+    Only a confirmed 404 counts: any other answer, or no answer, raises, so a
+    network or origin failure never passes for an empty channel."""
+    status = run('curl', '--silent', '--show-error', '--location', '--retry', '3', '--max-time', '60',
+                 '--output', os.devnull, '--write-out', '%{http_code}', url).decode().strip()
+    if status == '404':
+        return True
+    if status == '200':
+        return False
+    raise RuntimeError(f'{url} answered HTTP {status}: cannot tell whether a release is published')
+
+
 def live_stable(directory):
-    """Download the live stable manifest, verify it and return it."""
+    """Download the live stable manifest, verify it and return it.
+
+    None when the origin has no stable channel at all: no release of the line
+    restarted at 0.1.0 is published yet and the old line's objects are gone."""
+    if channel_missing(BASE + '/channels/stable.json'):
+        return None
     path = Path(directory) / 'stable.json'
     download(BASE + '/channels/stable.json', path)
     download(BASE + '/channels/stable.json.minisig', str(path) + '.minisig')
@@ -339,9 +358,18 @@ def lock():
     check_runtime(value['runtime_sha'], read_lock(SPARK_LOCK)['version'])
     with tempfile.TemporaryDirectory() as tmp:
         stable = live_stable(tmp)
-    value['min_stable_generated'] = stable_floor(stable)
-    live = stable['components']['cli']['version']
-    if version_tuple(live) >= version_tuple(v) and live != RESTARTED_AFTER:
+    if stable is None:
+        # The first release of the line: no manifest is live, so the floor is
+        # the one committed in the source, which is later than every manifest
+        # the old line signed. Its binaries refuse a replay of any of them.
+        value['min_stable_generated'] = committed_floor()
+        print(f'::notice::No stable release is published: {v} is built with the committed floor '
+              f'{value["min_stable_generated"]}.')
+        live = None
+    else:
+        value['min_stable_generated'] = stable_floor(stable)
+        live = stable['components']['cli']['version']
+    if live and version_tuple(live) >= version_tuple(v) and live != RESTARTED_AFTER:
         print(f'::warning::{v} is not newer than the published {live}: this candidate cannot be promoted. '
               'Raise VERSION.md first if it is meant for users.')
     write_json('release-lock.json', value)

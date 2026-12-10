@@ -149,7 +149,11 @@ Nothing below is entered or remembered by the operator; the `inputs` job
   inventory records it. `lock` fails if the value committed in
   `internal/release/freshness.go` (the fallback of builds from source) is later
   than the live manifest, which would make source builds refuse stable: lower it
-  in a pull request and build again.
+  in a pull request and build again. When the origin answers that
+  `channels/stable.json` does not exist (a 404, nothing else), no release is
+  live, as before the first release of the line restarted at 0.1.0: `lock`
+  then uses the committed value as the floor. That value is later than every
+  manifest the old line signed, so its binaries refuse a replay of any of them.
 - **Pipeline generation.** The inventory records `candidate.PIPELINE`. Promotion
   accepts only candidates of its own generation, so one assembled before a
   pipeline change is rebuilt instead of being promoted by mistake. Whoever

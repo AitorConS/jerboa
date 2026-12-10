@@ -321,14 +321,15 @@ class ProtocolTests(unittest.TestCase):
                 values={'VERSION':'v1.0.0','GITHUB_SHA':'a'*40,'DESKTOP_SHA':'b'*40,
                         'GITHUB_RUN_ID':'7','GITHUB_REPOSITORY':'JerboaVM/jerboa','GITHUB_OUTPUT':'out',**env}
                 with patch.dict(os.environ,values),patch.object(c,'FLOOR_SOURCE',root/c.FLOOR_SOURCE),patch.object(c,'api',side_effect=api) as called,patch.object(c,'release_notes',side_effect=notes) as noted,\
-                        patch.object(c,'download',side_effect=download),patch.object(c,'verify_signature') as verify:
+                        patch.object(c,'download',side_effect=download),patch.object(c,'verify_signature') as verify,\
+                        patch.object(c,'channel_missing',return_value=stable is None):
                     c.lock()
-                    verify.assert_called_once();noted.assert_called_once_with('v1.0.0')
+                    self.assertEqual(verify.call_count,0 if stable is None else 1);noted.assert_called_once_with('v1.0.0')
                     self.assertIn(f'repos/{c.RUNTIME_REPOSITORY}/compare/{"c"*40}...main',[a.args[0] for a in called.call_args_list])
                 return json.loads(Path('release-lock.json').read_text()),Path('out').read_text()
             finally:os.chdir(old)
 
-    def stable(self,generated='2026-11-13T19:07:13Z',channel='stable'):
+    def stable(self,generated='2026-12-11T09:00:00Z',channel='stable'):
         # The live manifest is of a release before the Rust kernel: it still
         # names the C kernel's toolset, which lock no longer reads.
         file={'url':'u','sha256':'a'*64,'size':3}
@@ -345,14 +346,34 @@ class ProtocolTests(unittest.TestCase):
         # tag object, or any other commit, is refused before anything is built.
         with self.assertRaisesRegex(ValueError,'tag v0.1.0 of JerboaVM/Spark is commit '+'e'*40):
             self.lock(self.stable(),tagged='e'*40)
-        self.assertEqual(lock['min_stable_generated'],'2026-11-13T19:07:13Z')
-        self.assertIn('min_stable_generated=2026-11-13T19:07:13Z\n',out)
+        self.assertEqual(lock['min_stable_generated'],'2026-12-11T09:00:00Z')
+        self.assertIn('min_stable_generated=2026-12-11T09:00:00Z\n',out)
         self.assertFalse([k for k in lock if 'kernel' in k])
         self.assertNotIn('kernel',out)
         # Only the signed stable manifest sets the floor, and it must be dated.
         with self.assertRaisesRegex(ValueError,'stable channel'):self.lock(self.stable(channel='candidate'))
         with self.assertRaisesRegex(ValueError,'Expected a UTC time'):self.lock(self.stable(generated=None))
         with self.assertRaisesRegex(ValueError,'later than the live stable manifest'):self.lock(self.stable(generated='2020-01-01T00:00:00Z'))
+
+    def test_lock_without_a_live_release_uses_the_committed_floor(self):
+        # The first release of the restarted line: the origin has no stable
+        # channel. The floor is the committed one, later than every manifest
+        # of the old line, and nothing is downloaded or verified.
+        lock,out=self.lock(None)
+        with patch.object(c,'FLOOR_SOURCE',Path(__file__).resolve().parents[2]/c.FLOOR_SOURCE):
+            self.assertEqual(lock['min_stable_generated'],c.committed_floor())
+        self.assertRegex(lock['min_stable_generated'],r'^\d{4}-\d\d-\d\dT')
+        self.assertIn(f"min_stable_generated={lock['min_stable_generated']}\n",out)
+        self.assertGreater(lock['min_stable_generated'],'2026-12-09T23:59:59Z')
+
+    def test_an_empty_channel_is_only_a_confirmed_404(self):
+        for status,missing in [(b'404',True),(b'200',False)]:
+            with patch.object(c,'run',return_value=status):
+                self.assertIs(c.channel_missing('https://x/channels/stable.json'),missing)
+        for status in [b'000',b'403',b'500',b'503']:
+            with patch.object(c,'run',return_value=status):
+                with self.assertRaisesRegex(RuntimeError,'cannot tell whether a release is published'):
+                    c.channel_missing('https://x/channels/stable.json')
 
     def test_lock_refuses_a_version_without_a_changelog_entry(self):
         def missing(v):raise ValueError('CHANGELOG.md has no usable entry for 1.0.0')
