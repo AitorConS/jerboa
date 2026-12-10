@@ -153,6 +153,13 @@ upgraded in place: their history is in the git history of this file.
 
 ### Fixed
 
+- **Jerboa 0.1.0 refuses every release manifest signed before the restart.**
+  The manifests of 0.64.0 and earlier carry the same signature, and 0.64.0 is
+  a higher version than 0.1.0, so a client of the new line with no state of its
+  own would have taken a replayed one for an update. The oldest manifest it
+  accepts is now later than all of them. The release candidate also builds when
+  no release is published yet, using that floor, instead of failing to download
+  the stable channel.
 - `scripts/rust-kernel.sh` fetches burrow on Windows: the release names it
   `burrow-VERSION-windows-x86_64.exe`, and the script asked for the name
   without `.exe`. On Windows it copies the files to their short names
