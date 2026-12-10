@@ -451,7 +451,7 @@ jobs:
         place release-lock . release-lock.json
         place binaries-linux-amd64 dist jerboa-linux-amd64 jerboad-linux-amd64
         place binaries-linux-arm64 dist jerboa-linux-arm64 jerboad-linux-arm64
-        place binaries-windows-amd64 dist jerboa-windows-amd64.exe jerboad-windows-amd64.exe manifest.json
+        place binaries-windows-amd64 dist jerboa-windows-amd64.exe jerboad-windows-amd64.exe manifest.json daemon-manifest.json
         place binaries-macos dist jerboa-darwin-arm64 jerboad-darwin-arm64
         place desktop-windows desktop-windows
         place desktop-macos desktop-macos
