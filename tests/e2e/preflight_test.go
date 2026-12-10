@@ -24,7 +24,7 @@ type lack struct {
 func preflight() []lack {
 	var out []lack
 	for _, name := range []string{"jerboa", "jerboad"} {
-		if _, err := os.Stat(filepath.Join(suite.bin, name)); err != nil {
+		if _, err := os.Stat(filepath.Join(suite.bin, name+exeSuffix)); err != nil {
 			out = append(out, lack{name + " is not in " + suite.bin, "make build (or set JERBOA_E2E_BIN)"})
 		}
 	}

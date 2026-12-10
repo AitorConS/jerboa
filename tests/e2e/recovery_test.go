@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -168,7 +167,7 @@ func TestVMMKilledMidWrite(t *testing.T) {
 			"round %d: the guest did not acknowledge record %d", round, target)
 		time.Sleep(time.Duration(round*37%200) * time.Millisecond)
 		pid := e.vmmPID(g.id)
-		require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+		require.NoError(t, killPID(pid))
 		// Read the console only after the kill: an acknowledgment the
 		// guest printed is one it was entitled to make.
 		e.waitState(g.id, "stopped", 30*time.Second)

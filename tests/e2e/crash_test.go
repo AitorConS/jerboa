@@ -156,7 +156,7 @@ func TestDaemonKilledMidOperation(t *testing.T) {
 // disk image on macOS.
 func smallDisk(t *testing.T, megabytes int) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "jb-e2e-disk-")
+	dir, err := os.MkdirTemp(tempRoot(), "jb-e2e-disk-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	mnt := filepath.Join(dir, "mnt")

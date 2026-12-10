@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +41,10 @@ import (
 //
 // With CI set, a missing prerequisite fails the test instead of skipping it:
 // on the runner a test must not pass by not running.
+//
+// On Windows the executables end in .exe, the daemon's home is also its
+// USERPROFILE and application data directories, and the suite runs on the
+// WHP runner (.github/workflows/windows-e2e.yml).
 
 // suite is what every daemon of a test run shares.
 var suite struct {
@@ -69,9 +72,9 @@ func TestMain(m *testing.M) {
 			suite.bin = filepath.Join(repo, "dist", "macos-arm64")
 		}
 	}
-	suite.spark = beside("JERBOA_E2E_SPARK", "spark", true)
+	suite.spark = beside("JERBOA_E2E_SPARK", "spark"+exeSuffix, true)
 	suite.kernel = beside("JERBOA_E2E_KERNEL", "jkernel", false)
-	suite.burrow = beside("JERBOA_E2E_BURROW", "burrow", true)
+	suite.burrow = beside("JERBOA_E2E_BURROW", "burrow"+exeSuffix, true)
 	cache, err := os.MkdirTemp("", "jerboa-e2e-cache-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
@@ -148,12 +151,13 @@ func withHome(dir string) envOption { return func(e *env) { e.home = dir } }
 func newEnv(t *testing.T, opts ...envOption) *env {
 	t.Helper()
 	for _, name := range []string{"jerboa", "jerboad"} {
-		if _, err := os.Stat(filepath.Join(suite.bin, name)); err != nil {
+		if _, err := os.Stat(filepath.Join(suite.bin, name+exeSuffix)); err != nil {
 			missing(t, "%s not found in %s (run make build, or set JERBOA_E2E_BIN)", name, suite.bin)
 		}
 	}
 	// Not t.TempDir(): its paths are too long for a Unix socket on macOS.
-	root, err := os.MkdirTemp("/tmp", "jb-e2e-")
+	// Short enough on Windows too, where the job sets the temporary directory.
+	root, err := os.MkdirTemp(tempRoot(), "jb-e2e-")
 	require.NoError(t, err)
 	e := &env{t: t, root: root, home: filepath.Join(root, "home"), sock: filepath.Join(root, "d.sock"), vmIDs: map[string]bool{}}
 	for _, o := range opts {
@@ -174,10 +178,11 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 // environ is the environment of the daemon and of every CLI call: the
 // caller's without anything that points at another Jerboa.
 func (e *env) environ(extra ...string) []string {
+	inHome := map[string]bool{"USERPROFILE": true, "LOCALAPPDATA": true, "APPDATA": true}
 	var out []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "JERBOA_") || strings.HasPrefix(name, "XDG_") || name == "HOME" {
+		if strings.HasPrefix(name, "JERBOA_") || strings.HasPrefix(name, "XDG_") || strings.EqualFold(name, "HOME") || inHome[strings.ToUpper(name)] {
 			continue
 		}
 		out = append(out, kv)
@@ -189,6 +194,7 @@ func (e *env) environ(extra ...string) []string {
 		// cache here instead of compiling the standard library per daemon.
 		"XDG_CACHE_HOME="+suite.cache,
 	)
+	out = append(out, platformEnv(e.home)...)
 	return append(out, extra...)
 }
 
@@ -206,7 +212,7 @@ func (e *env) startDaemon() {
 	defer func() { _ = logf.Close() }()
 	// A socket left by a daemon that was killed.
 	_ = os.Remove(e.sock)
-	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"), e.daemonArgs()...)
+	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"+exeSuffix), e.daemonArgs()...)
 	// Forwarding off unless a test asks: a guest must not depend on the
 	// Internet, and an explicit empty upstream is how the daemon is told.
 	cmd.Env = e.environ(append([]string{"JERBOA_DNS_UPSTREAM="}, e.daemonEnv...)...)
@@ -244,7 +250,7 @@ func (e *env) tryStartDaemon(wait time.Duration) bool {
 	require.NoError(e.t, err)
 	defer func() { _ = logf.Close() }()
 	_ = os.Remove(e.sock)
-	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"), e.daemonArgs()...)
+	cmd := exec.Command(filepath.Join(suite.bin, "jerboad"+exeSuffix), e.daemonArgs()...)
 	cmd.Env = e.environ(append([]string{"JERBOA_DNS_UPSTREAM="}, e.daemonEnv...)...)
 	cmd.Stdout = logf
 	cmd.Stderr = logf
@@ -284,14 +290,14 @@ func (e *env) stopDaemon() {
 	if e.daemon == nil {
 		return
 	}
-	_ = e.daemon.Process.Signal(syscall.SIGTERM)
+	e.askDaemonToStop()
 	select {
 	case <-e.exited:
 	case <-time.After(30 * time.Second):
 		_ = e.daemon.Process.Kill()
 		<-e.exited
 		e.daemon = nil
-		e.t.Errorf("jerboad did not exit within 30s of SIGTERM; log:\n%s", e.daemonLog())
+		e.t.Errorf("jerboad did not exit within 30s of being asked to stop; log:\n%s", e.daemonLog())
 		return
 	}
 	e.daemon = nil
@@ -399,7 +405,7 @@ func (e *env) teardown() {
 	}
 	for id := range e.vmIDs {
 		for _, pid := range vmmPIDs(id) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = killPID(pid)
 		}
 	}
 	_ = os.RemoveAll(e.root)
@@ -414,7 +420,7 @@ func (r result) all() string { return r.stdout + r.stderr }
 
 // command returns the CLI invocation for args, not yet started.
 func (e *env) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, filepath.Join(suite.bin, "jerboa"), args...)
+	cmd := exec.CommandContext(ctx, filepath.Join(suite.bin, "jerboa"+exeSuffix), args...)
 	cmd.Env = e.environ()
 	cmd.Dir = e.root
 	return cmd
@@ -814,7 +820,7 @@ func (e *env) inspect(ref string) vmInspect {
 // vmmPIDs returns the Spark processes that run VM id: the daemon names each
 // VM's API socket after the VM, on the VMM's command line.
 func vmmPIDs(id string) []int {
-	out, err := exec.Command("ps", "-axww", "-o", "pid=,command=").Output()
+	out, err := processTable()
 	if err != nil {
 		return nil
 	}
