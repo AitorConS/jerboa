@@ -58,11 +58,12 @@ upgraded in place: their history is in the git history of this file.
 
 ### Added
 
-- **Snapshots of VMs of the Rust kernel on macOS and Linux.** `jerboa
-  snapshot create` and `restore` now work for a VM of the Rust kernel on a
-  named network, on Apple Silicon and on Linux with KVM. They are still
-  refused on Windows and on an ARM64 host whose VMs get a GICv2 (a Raspberry
-  Pi 4 or 5), each with the reason. See [docs/snapshots.md](docs/snapshots.md).
+- **Snapshots of VMs of the Rust kernel on macOS, Linux and Windows.**
+  `jerboa snapshot create` and `restore` now work for a VM of the Rust kernel
+  on a named network, on Apple Silicon, on Linux with KVM and on Windows with
+  the Windows Hypervisor Platform. They are still refused on an ARM64 host
+  whose VMs get a GICv2 (a Raspberry Pi 4 or 5), with the reason. See
+  [docs/snapshots.md](docs/snapshots.md).
 - **Snapshots of VMs with volumes.** A snapshot holds a copy of each volume,
   and a restore opens the volumes in place, so what the restored guest writes
   reaches them. A restore is refused, and the VM stays stopped with its

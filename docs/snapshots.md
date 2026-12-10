@@ -1,7 +1,7 @@
 ---
 layout: default
 title: VM snapshots
-description: "Capture a running VM and restore it in place with jerboa snapshot, with Spark on macOS and Linux: commands, limits, host compatibility and the JSON-RPC methods."
+description: "Capture a running VM and restore it in place with jerboa snapshot, with Spark on macOS, Linux and Windows: commands, limits, host compatibility and the JSON-RPC methods."
 nav_order: 13
 ---
 
@@ -15,10 +15,10 @@ migration, backup or crash-consistency mechanism, and it is not approved for
 production use.
 
 Spark takes and restores the snapshots, of VMs of the Rust kernel on macOS
-(Hypervisor.framework) and Linux (KVM). Spark's snapshot of a v1 guest, with
-its control channel, network and volumes, was qualified there in repeated
-cycles of pause, capture, stop, load and resume. On Windows (WHP) the qualification has
-not run yet, so snapshots are refused there.
+(Hypervisor.framework), Linux (KVM) and Windows (the Windows Hypervisor
+Platform). Spark's snapshot of a v1 guest, with its control channel, network
+and volumes, was qualified on each in repeated cycles of pause, capture, stop,
+load and resume.
 
 Each refusal names its reason, the first that applies: a VM without a named
 network and x86 emulation are refused as the requirements below say, and
@@ -31,7 +31,6 @@ then:
   GIC cannot be virtualised as a GICv3 (a Raspberry Pi 4 or 5). Spark reports
   the controller in `spark --capabilities` (`"gic": "v2"`) and snapshots only
   a GICv3, so the daemon refuses before the VM is paused or stopped.
-- `not yet qualified on Windows`: every VM on Windows, for now.
 - `this Spark build does not offer snapshots on this host`: the VM's Spark
   supervisor does not say `"snapshots": true` in its API's `/capabilities`.
   Asked when a snapshot is created, before the VM is paused.
@@ -44,7 +43,7 @@ A restore of a VM with volumes is also refused when a volume
 
 ## Requirements and scope
 
-- The VM runs the Rust kernel, on macOS or Linux.
+- The VM runs the Rust kernel, on macOS, Linux or Windows.
 - On ARM64, the host gives VMs a GICv3.
 - The VM is attached to a named Jerboa network (`--network`). VMs without
   one (the default private network of a VM) are rejected with
