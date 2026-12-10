@@ -102,7 +102,7 @@ jobs:
       # last one's status.
       shell: bash
       run: |-
-        go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
+        go test -count=1 ./internal/hypervisor ./internal/config ./internal/snapshot ./internal/volume ./internal/vm ./internal/apiserver ./cmd/jerboad ./internal/api ./internal/image ./internal/network
         go test -count=1 -run 'TestDaemonLifecycleLock|TestDaemonStop|TestWaitForAnswer|TestAwaitDaemonExit|TestHungDaemonHelper' ./cmd/jerboa
   lint:
     name: Lint

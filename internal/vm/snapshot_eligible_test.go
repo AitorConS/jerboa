@@ -55,6 +55,11 @@ func TestSnapshotEligibleRustKernel(t *testing.T) {
 	rust := Config{NetworkName: "n", ImageKernel: imageKernelJerboa}
 	require.NoError(t, snapshotEligible(rust, fcCapabilities{GIC: "v3"}))
 	require.NoError(t, snapshotEligible(rust, fcCapabilities{}))
+	// The reason that holds on every host comes first: a VM without a named
+	// network is refused for that even on a GICv2 host.
+	err := snapshotEligible(Config{ImageKernel: imageKernelJerboa}, fcCapabilities{GIC: "v2"})
+	require.ErrorIs(t, err, ErrSnapshotUnsupported)
+	assert.Contains(t, err.Error(), "named Jerboa network")
 }
 
 // Spark says in --capabilities which interrupt controller VMs get, and
