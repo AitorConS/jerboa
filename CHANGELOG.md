@@ -30,7 +30,7 @@ upgraded in place: their history is in the git history of this file.
   earlier: install 0.1.0 afresh and rebuild your images (#392, #393, #394,
   #395, #396).
 - **A release pins the runtime it was tested with.** Each release ships the
-  Spark that `spark.lock` pins (0.2.0) and the Rust kernel and `burrow` that
+  Spark that `spark.lock` pins (0.2.1) and the Rust kernel and `burrow` that
   `rust-kernel.lock` pins (0.2.0), and names them in its signed manifest as
   the `spark`, `kernel` and `burrow` components. Every file is checked
   against the SHA-256 its lock records and against the build provenance of
@@ -77,7 +77,7 @@ upgraded in place: their history is in the git history of this file.
   snapshot's copy back in each writable volume first and so discards
   everything written to it since the snapshot (`discard_volume_changes` in
   `VM.SnapshotRestore`; read-only volumes are never overwritten). Restoring a VM
-  with volumes needs Spark 0.2.0, which this release ships; creating and
+  with volumes needs Spark 0.2.0 or later, which this release ships; creating and
   restoring take longer, and snapshots take more space, with large volumes.
 - **Jerboa Desktop on Windows runs the engine natively.** The installer
   carries `jerboad.exe`, Spark, `burrow.exe` and the x86_64 Rust kernel
@@ -197,6 +197,11 @@ upgraded in place: their history is in the git history of this file.
   rest of a reply that had already begun. The CLI now gives up when a begun
   reply sends nothing more for 15 seconds; how long the daemon works before
   it answers is still not limited.
+- **On macOS and Windows, publishing a port that is already taken fails
+  `jerboa run`.** Spark 0.2.0 started the VM anyway, without that port, and
+  only its log said why. Spark 0.2.1, which this release ships, does not
+  start the guest until its network has opened every published port, and
+  the daemon reports `spark boot failed: ... Address already in use`.
 
 ### Security
 
