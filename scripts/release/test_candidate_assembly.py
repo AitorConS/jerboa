@@ -124,8 +124,11 @@ class CandidateAssemblyTests(unittest.TestCase):
                 shutil.rmtree('candidate', ignore_errors=True)
                 for d in ['native-macos', c.RUNTIME_DIR]: shutil.rmtree(d, ignore_errors=True)
                 original = Path.write_bytes
-                def write(path, data, skip=name):
-                    return original(path, skip.encode() if path.name == skip and path.parent.name == 'dist' else data)
+                # A daemon needs the floor only if it reads release manifests,
+                # which is when it carries the release key.
+                built = name.encode() + (c.release_public_key() if name.startswith('jerboad') else b'')
+                def write(path, data, skip=name, built=built):
+                    return original(path, built if path.name == skip and path.parent.name == 'dist' else data)
                 with patch.object(Path, 'write_bytes', write), self.assertRaisesRegex(ValueError, 'not built with the stable floor'):
                     self.assemble_only()
                 self.assertFalse(Path('candidate/inventory.json').exists())
