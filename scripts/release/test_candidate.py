@@ -430,6 +430,15 @@ class ProtocolTests(unittest.TestCase):
             (payload/'cli/v1.0.0/darwin-arm64').write_bytes(b'built without the flag 2026-11-12T20:06:52Z')
             with self.assertRaisesRegex(ValueError,'cli darwin-arm64 was not built with the stable floor.*MinStableGenerated='+floor):
                 c.verify_floor_embedded(m,payload,floor)
+            (payload/'cli/v1.0.0/darwin-arm64').write_bytes(b'\x7fELF'+floor.encode()+b'\0')
+            # A daemon that never reads a release manifest has no floor to
+            # carry: the linker dropped it along with the release key.
+            (payload/'daemon/v1.0.0/linux-amd64').write_bytes(b'\x7fELF no release client')
+            c.verify_floor_embedded(m,payload,floor)
+            # One that carries the key verifies manifests, so it needs the floor.
+            (payload/'daemon/v1.0.0/linux-amd64').write_bytes(b'\x7fELF'+c.release_public_key()+b'\0')
+            with self.assertRaisesRegex(ValueError,'daemon linux-amd64 was not built with the stable floor'):
+                c.verify_floor_embedded(m,payload,floor)
 
     def test_candidate_is_never_signed_as_stable(self):
         with tempfile.TemporaryDirectory() as td:
