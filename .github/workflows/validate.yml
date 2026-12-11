@@ -18,7 +18,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: Check go.mod / go.sum are tidy
       run: |
@@ -42,7 +42,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     # Lint and tests run on Linux only; this catches darwin-only files that
     # stop compiling, e.g. after a dependency update.
@@ -65,7 +65,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     # The native Windows daemon runs VMs on Spark over the Windows
     # Hypervisor Platform; this catches windows-only files that stop
@@ -89,7 +89,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     # No hypervisor here: these are the packages the native Windows daemon
     # adds code to, tested for what they do without one (process identity,
@@ -114,7 +114,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: golangci-lint
       uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
@@ -130,7 +130,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: Run unit tests
       run: go test ./cmd/... ./internal/... ./tests/registry/... -race -shuffle=on -count=1 -coverprofile=coverage.out -covermode=atomic
@@ -161,7 +161,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: govulncheck
       run: |
@@ -180,7 +180,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: KVM for the runner user
       run: |
@@ -224,7 +224,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: false
     - name: Check KVM
       run: |
@@ -289,7 +289,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: true
     - name: Test release and workflow contracts
       run: python3 -m unittest discover -s scripts/release -p "test_*.py"

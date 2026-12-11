@@ -35,7 +35,7 @@ jobs:
     # lock verifies the live stable manifest's signature with jerboa-verify.
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: false
     - name: Validate immutable inputs
       run: python3 scripts/release/candidate.py lock
@@ -94,7 +94,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: false
     - name: Read version
       id: read-version
@@ -172,7 +172,7 @@ jobs:
         ref: ${{ needs.inputs.outputs.desktop_sha }}
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: false
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
@@ -395,7 +395,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
-        go-version: 1.27.4
+        go-version: 1.27.5
         cache: false
     # Each artifact by its own name, never by pattern: a pattern would also
     # take an artifact another job of the run added under a matching name.

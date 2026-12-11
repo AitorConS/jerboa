@@ -185,13 +185,13 @@ go.opentelemetry.io/proto/otlp v1.11.0
     Apache-2.0; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64, jerboad windows/amd64
 go.yaml.in/yaml/v3 v3.0.6
     Apache-2.0 AND MIT; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-golang.org/x/crypto v0.59.0
+golang.org/x/crypto v0.60.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
 golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
     BSD-3-Clause; jerboad darwin/arm64, jerboad linux/amd64, jerboad linux/arm64, jerboad windows/amd64
 golang.org/x/mod v0.43.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
-golang.org/x/net v0.63.0
+golang.org/x/net v0.64.0
     BSD-3-Clause; all builds
 golang.org/x/oauth2 v0.37.0
     BSD-3-Clause; jerboa darwin/arm64, jerboa linux/amd64, jerboa linux/arm64, jerboa windows/amd64
@@ -297,10 +297,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
 github.com/ProtonMail/go-crypto@v1.5.2/PATENTS (notice)
 github.com/sigstore/rekor@v1.6.1/internal/pgpv3/upstream/PATENTS (notice)
-golang.org/x/crypto@v0.59.0/PATENTS (notice)
+golang.org/x/crypto@v0.60.0/PATENTS (notice)
 golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4/PATENTS (notice)
 golang.org/x/mod@v0.43.0/PATENTS (notice)
-golang.org/x/net@v0.63.0/PATENTS (notice)
+golang.org/x/net@v0.64.0/PATENTS (notice)
 golang.org/x/sync@v0.25.0/PATENTS (notice)
 golang.org/x/sys@v0.51.0/PATENTS (notice)
 golang.org/x/term@v0.48.0/PATENTS (notice)
@@ -3313,10 +3313,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-golang.org/x/crypto@v0.59.0/LICENSE (BSD-3-Clause)
+golang.org/x/crypto@v0.60.0/LICENSE (BSD-3-Clause)
 golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4/LICENSE (BSD-3-Clause)
 golang.org/x/mod@v0.43.0/LICENSE (BSD-3-Clause)
-golang.org/x/net@v0.63.0/LICENSE (BSD-3-Clause)
+golang.org/x/net@v0.64.0/LICENSE (BSD-3-Clause)
 golang.org/x/oauth2@v0.37.0/LICENSE (BSD-3-Clause)
 golang.org/x/sync@v0.25.0/LICENSE (BSD-3-Clause)
 golang.org/x/sys@v0.51.0/LICENSE (BSD-3-Clause)

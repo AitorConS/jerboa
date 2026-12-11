@@ -353,7 +353,7 @@ def lock():
              'desktop_sha': sha(os.environ['DESKTOP_SHA']),
              'runtime_sha': read_lock(SPARK_LOCK)['commit'],
              'run_id': os.environ['GITHUB_RUN_ID'], 'repository': os.environ['GITHUB_REPOSITORY'],
-             'toolchains': {'go': '1.27.4', 'node': '22', 'rust': '1.97.0'}}
+             'toolchains': {'go': '1.27.5', 'node': '22', 'rust': '1.97.0'}}
     release_notes(v)
     check_runtime(value['runtime_sha'], read_lock(SPARK_LOCK)['version'])
     with tempfile.TemporaryDirectory() as tmp:
