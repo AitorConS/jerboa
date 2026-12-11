@@ -1,0 +1,15 @@
+{
+  "candidate_run": "48827718033",
+  "app_sha256": "45ac931fc9373747b576b6ddc3099425cdcc14ce33ce3de758bba32685392e73",
+  "version": "v0.1.0",
+  "result": "pass",
+  "tested_at": "2026-12-11T17:40:22.647719+00:00",
+  "checks": [
+    "app-signature",
+    "binary-versions",
+    "native-vm-start-stop",
+    "native-networks-compose",
+    "native-stats",
+    "native-snapshots"
+  ]
+}
