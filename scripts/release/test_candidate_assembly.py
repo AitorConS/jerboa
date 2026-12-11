@@ -37,7 +37,7 @@ class CandidateAssemblyTests(unittest.TestCase):
         self.spec = {'version': 'v1.0.0', 'engine_sha': 'a' * 40,
                      'desktop_sha': 'b' * 40, 'runtime_sha': 'c' * 40,
                      'run_id': '123', 'repository': 'JerboaVM/jerboa',
-                     'toolchains': {'go': '1.27.4'}, 'min_stable_generated': FLOOR}
+                     'toolchains': {'go': '1.27.5'}, 'min_stable_generated': FLOOR}
         c.write_json('release-lock.json', self.spec)
         Path('scripts').mkdir()
         Path('scripts/install.sh').write_text('#!/bin/sh\n# tested bootstrap\nMIN_GENERATED=""\n')

@@ -198,5 +198,10 @@ upgraded in place: their history is in the git history of this file.
   reply sends nothing more for 15 seconds; how long the daemon works before
   it answers is still not limited.
 
+### Security
+
+- **Built with Go 1.27.5 and `golang.org/x/net` 0.64.0**, which fix
+  GO-2026-7052 (excessive CPU when an HTTP response carries many trailers).
+
 [Unreleased]: https://github.com/JerboaVM/jerboa/commits/main
 [0.1.0]: https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0

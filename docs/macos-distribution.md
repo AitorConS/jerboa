@@ -19,7 +19,7 @@ immutable release inputs.
 
 The `release.yml` workflow builds a complete product candidate on explicit
 request. `build-macos` runs on the GitHub-hosted `macos-26` Apple Silicon
-runner and is required before candidate assembly. It installs Go 1.27.4.
+runner and is required before candidate assembly. It installs Go 1.27.5.
 The Desktop commit is an explicit immutable input recorded in the signed
 inventory. Spark is the release `spark.lock` pins: `scripts/spark.sh` fetches
 its `spark-aarch64-apple-darwin.tar.gz`, checks the pinned SHA-256 and requires
