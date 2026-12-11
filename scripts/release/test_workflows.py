@@ -359,6 +359,19 @@ class WorkflowContracts(unittest.TestCase):
   source=(ROOT/'scripts/release/candidate.py').read_text()
   self.assertIn("'--signer-workflow'",source)
   self.assertIn("'--source-ref'",source)
+ def test_every_copy_of_the_windows_binaries_takes_the_whole_artifact(self):
+  # artifact-digest.py copy refuses an artifact holding other files than the
+  # ones named: the Windows job and assembly read the same artifact, so both
+  # must name every file build-release uploads into it.
+  text=(ROOT/'.github/workflows/release.yml').read_text()
+  win=text.split('  windows:\n',1)[1].split('  assemble:\n',1)[0]
+  assemble=text.split('  assemble:\n',1)[1]
+  build=text.split('  build-release:\n',1)[1].split('  build-macos:\n',1)[0]
+  uploaded={'jerboa-windows-amd64.exe','jerboad-windows-amd64.exe'}|set(re.findall(r'--out dist/(\S+)',build))
+  copied=win.split('artifact-digest.py copy "$A/binaries-windows-amd64" cli',1)[1].split('\n',2)[1].split()
+  placed=assemble.split('place binaries-windows-amd64 dist',1)[1].split('\n',1)[0].split()
+  self.assertEqual(set(copied),uploaded)
+  self.assertEqual(set(placed),uploaded)
  def test_desktop_windows_ships_the_locked_engine(self):
   # The Windows installer runs the engine natively. jerboad.exe comes from
   # the digest-checked build artifact with its own candidate manifest; Spark,

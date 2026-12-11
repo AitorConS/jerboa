@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Mark upstream ad-hoc Spark metadata before Developer ID signing."""
+"""Record a Developer ID signature in a bundle's manifest and checksums.
+
+Signing changes the Mach-O bytes, so the manifest says how the bundle was
+actually signed and SHA256SUMS is written again over the signed files."""
 
 from __future__ import annotations
 
@@ -32,28 +35,10 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} BUNDLE")
     root = pathlib.Path(sys.argv[1])
-    metadata = root / "share/spark"
-    renames = {
-        metadata / "manifest.json": metadata / "manifest.upstream-adhoc.json",
-        metadata / "SHA256SUMS": metadata / "SHA256SUMS.upstream-adhoc",
-    }
-    for source, target in renames.items():
-        if not source.is_file() or source.is_symlink() or target.exists():
-            raise SystemExit(f"cannot mark upstream signing metadata: {source}")
-    for source, target in renames.items():
-        source.rename(target)
-    notice = {
-        "authoritative_signed_inventory": "../../SHA256SUMS",
-        "scope": "The renamed upstream files describe the original pre-Developer-ID ad-hoc Spark package; Developer ID signing changed Mach-O bytes.",
-        "upstream_manifest": "manifest.upstream-adhoc.json",
-        "upstream_checksums": "SHA256SUMS.upstream-adhoc",
-    }
-    (metadata / "SIGNING-NOTICE.json").write_text(json.dumps(notice, indent=2, sort_keys=True) + "\n")
     manifest_path = root / "distribution-manifest.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["actual_signing"] = "developer-id"
     manifest["notarized"] = False
-    manifest["upstream_spark_metadata_scope"] = "renamed files describe pre-Developer-ID ad-hoc inputs"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     lines = []
     for path in regular_files(root):

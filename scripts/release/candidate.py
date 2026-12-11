@@ -353,7 +353,7 @@ def lock():
              'desktop_sha': sha(os.environ['DESKTOP_SHA']),
              'runtime_sha': read_lock(SPARK_LOCK)['commit'],
              'run_id': os.environ['GITHUB_RUN_ID'], 'repository': os.environ['GITHUB_REPOSITORY'],
-             'toolchains': {'go': '1.27.4', 'node': '22', 'rust': '1.97.0'}}
+             'toolchains': {'go': '1.27.5', 'node': '22', 'rust': '1.97.0'}}
     release_notes(v)
     check_runtime(value['runtime_sha'], read_lock(SPARK_LOCK)['version'])
     with tempfile.TemporaryDirectory() as tmp:
@@ -439,15 +439,32 @@ def verify_zstd_variants(manifest, payload):
                 raise ValueError('zstd variant differs from its binary: ' + packed.name)
 
 
+def release_public_key():
+    """The minisign key the binaries verify release manifests with
+    (internal/release/config.go)."""
+    text = (Path(__file__).resolve().parents[2] / 'internal/release/config.go').read_text()
+    match = re.search(r'const PublicKeyB64 = "([A-Za-z0-9+/=]+)"', text)
+    if not match:
+        raise ValueError('internal/release/config.go names no PublicKeyB64')
+    return match.group(1).encode()
+
+
 def verify_floor_embedded(manifest, payload, floor):
-    """Every released jerboa and jerboad must carry the candidate's stable floor.
+    """Every released binary that reads release manifests must carry the
+    candidate's stable floor.
 
     Binaries of other platforms cannot be run here; the linker stores the -X
-    value as it is, so its bytes are looked for instead."""
+    value as it is, so its bytes are looked for instead. The linker also
+    drops a variable nothing reads: jerboad, which never fetches a release
+    manifest, carries neither the floor nor the release key. So the floor is
+    required of the CLI (it upgrades Jerboa) and of any binary that carries
+    the release key, which is what reading a manifest links in."""
     needle = timestamp(floor).encode()
+    key = release_public_key()
     for name in ['cli', 'daemon']:
         for platform, asset in sorted(manifest['components'][name]['platforms'].items()):
-            if needle not in (payload / asset['url'][len(BASE)+1:]).read_bytes():
+            data = (payload / asset['url'][len(BASE)+1:]).read_bytes()
+            if needle not in data and (name == 'cli' or key in data):
                 raise ValueError(f'{name} {platform} was not built with the stable floor {floor}: its build must pass '
                                  f'-ldflags "{FLOOR_FLAG}{floor}" (see build-release and build-macos in release.yml)')
     if manifest['generated'] < floor:

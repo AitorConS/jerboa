@@ -37,7 +37,7 @@ class CandidateAssemblyTests(unittest.TestCase):
         self.spec = {'version': 'v1.0.0', 'engine_sha': 'a' * 40,
                      'desktop_sha': 'b' * 40, 'runtime_sha': 'c' * 40,
                      'run_id': '123', 'repository': 'JerboaVM/jerboa',
-                     'toolchains': {'go': '1.27.4'}, 'min_stable_generated': FLOOR}
+                     'toolchains': {'go': '1.27.5'}, 'min_stable_generated': FLOOR}
         c.write_json('release-lock.json', self.spec)
         Path('scripts').mkdir()
         Path('scripts/install.sh').write_text('#!/bin/sh\n# tested bootstrap\nMIN_GENERATED=""\n')
@@ -124,8 +124,11 @@ class CandidateAssemblyTests(unittest.TestCase):
                 shutil.rmtree('candidate', ignore_errors=True)
                 for d in ['native-macos', c.RUNTIME_DIR]: shutil.rmtree(d, ignore_errors=True)
                 original = Path.write_bytes
-                def write(path, data, skip=name):
-                    return original(path, skip.encode() if path.name == skip and path.parent.name == 'dist' else data)
+                # A daemon needs the floor only if it reads release manifests,
+                # which is when it carries the release key.
+                built = name.encode() + (c.release_public_key() if name.startswith('jerboad') else b'')
+                def write(path, data, skip=name, built=built):
+                    return original(path, built if path.name == skip and path.parent.name == 'dist' else data)
                 with patch.object(Path, 'write_bytes', write), self.assertRaisesRegex(ValueError, 'not built with the stable floor'):
                     self.assemble_only()
                 self.assertFalse(Path('candidate/inventory.json').exists())

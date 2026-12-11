@@ -17,8 +17,9 @@ import tarfile
 import tempfile
 
 
-MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "bin/burrow", "lib/libglib-2.0.0.dylib", "lib/libintl.8.dylib")
-ALLOWED_PREFIXES = ("/usr/lib/", "/System/Library/", "@loader_path/")
+MACHO = ("bin/jerboa", "bin/jerboad", "bin/spark", "bin/burrow")
+# Every executable is self-contained: it links only the system.
+ALLOWED_PREFIXES = ("/usr/lib/", "/System/Library/")
 
 
 def run(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -191,16 +192,6 @@ def main() -> None:
         manifest = json.loads((root / "distribution-manifest.json").read_text())
         if manifest["platform"] != "darwin/arm64" or manifest["minimum_macos"] != "26.0":
             raise SystemExit("unexpected distribution platform/minimum macOS")
-        if manifest.get("actual_signing") == "developer-id":
-            metadata = root / "share/spark"
-            if (metadata / "manifest.json").exists() or (metadata / "SHA256SUMS").exists():
-                raise SystemExit("signed bundle contains ambiguous pre-signing Spark metadata")
-            for name in ("manifest.upstream-adhoc.json", "SHA256SUMS.upstream-adhoc", "SIGNING-NOTICE.json"):
-                if not (metadata / name).is_file():
-                    raise SystemExit(f"signed bundle is missing marked upstream metadata: {name}")
-            notice = json.loads((metadata / "SIGNING-NOTICE.json").read_text())
-            if notice.get("authoritative_signed_inventory") != "../../SHA256SUMS":
-                raise SystemExit("signed bundle has an invalid Spark signing notice")
         count = verify_checksums(root)
         for relative in MACHO:
             path = root / relative
@@ -215,14 +206,6 @@ def main() -> None:
             for dependency in dependencies(path):
                 if not dependency.startswith(ALLOWED_PREFIXES):
                     raise SystemExit(f"non-relocatable dependency in {relative}: {dependency}")
-                if dependency.startswith("@loader_path/"):
-                    resolved = (path.parent / dependency.removeprefix("@loader_path/")).resolve()
-                    try:
-                        resolved.relative_to(root)
-                    except ValueError as error:
-                        raise SystemExit(f"dependency escapes bundle in {relative}: {dependency}") from error
-                    if not resolved.is_file():
-                        raise SystemExit(f"missing bundled dependency in {relative}: {dependency}")
         expected_entitlements = {"com.apple.security.hypervisor": True}
         if entitlements(root / "bin/spark") != expected_entitlements:
             raise SystemExit("Spark must carry exactly the Hypervisor entitlement")

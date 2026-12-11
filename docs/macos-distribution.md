@@ -1,7 +1,7 @@
 ---
 layout: default
 title: macOS Spark distribution
-description: "The macOS distribution of jerboa: one relocatable ARM64 bundle with the CLI, daemon, native tools and the Spark package for Apple Silicon."
+description: "The macOS distribution of jerboa: one relocatable ARM64 bundle with the CLI, daemon, native tools and Spark for Apple Silicon."
 parent: macOS Apple Silicon
 nav_order: 11
 ---
@@ -9,8 +9,8 @@ nav_order: 11
 # macOS Spark distribution
 
 The distribution is one relocatable ARM64 bundle containing Jerboa, its native
-tools and the complete package of Spark, Jerboa's Hypervisor.framework fork
-of Firecracker. It targets Apple Silicon and
+tools and Spark, Jerboa's virtual machine monitor, which runs on
+Hypervisor.framework on macOS. It targets Apple Silicon and
 macOS 26 or newer. Build it only after the release-candidate binaries from all
 workstreams are final; the example input paths below are review artifacts, not
 immutable release inputs.
@@ -19,16 +19,17 @@ immutable release inputs.
 
 The `release.yml` workflow builds a complete product candidate on explicit
 request. `build-macos` runs on the GitHub-hosted `macos-26` Apple Silicon
-runner and is required before candidate assembly. It installs Go 1.27.4
-and Rust 1.97.0. The Desktop and Spark
-commits are explicit immutable inputs recorded in the signed inventory.
-The Spark revision has no default: a release names the commit it ships,
-after that commit passed the fork's own validation. Native dependencies are built
-from the fork's SHA-256-locked sources and bundled with their licenses.
+runner and is required before candidate assembly. It installs Go 1.27.5.
+The Desktop commit is an explicit immutable input recorded in the signed
+inventory. Spark is the release `spark.lock` pins: `scripts/spark.sh` fetches
+its `spark-aarch64-apple-darwin.tar.gz`, checks the pinned SHA-256 and requires
+its build provenance from Spark's release workflow at the tag. That archive
+holds one self-contained executable, ad-hoc signed with the Hypervisor
+entitlement, and its `LICENSE`: the same bytes every platform's release ships.
 
-The job builds Jerboa and Spark, runs the Go tests and
+The job builds Jerboa, fetches Spark, runs the Go tests and
 installer/package regressions, then packages the relocatable bundle and verifies
-it in ad-hoc mode. It stages the same native build and Spark package into
+it in ad-hoc mode. It stages the same native build and Spark into
 JerboaDesktop (checked out with the `DESKTOP_REPO_TOKEN` secret), builds the
 self-contained DMG and checks the packaged app: a valid seal, Spark's
 intact Hypervisor entitlement, the bundled engine version, and `--version` of
@@ -58,7 +59,7 @@ rejects these releases. R2 receives:
 | `releases/vVERSION/manifest.json` and `.minisig` | Signed metadata for pinned installations |
 | `channels/stable.json` and `.minisig` | Signed current release metadata |
 
-The standalone CLI and daemon assets do not include Spark, its libraries,
+The standalone CLI and daemon assets do not include Spark,
 the Rust kernel or burrow; the DMG's app does, and the release manifest names
 the pinned `spark`, `kernel` and `burrow` as components of their own. The Windows installer is mirrored
 into the `desktop` component only when its channel already points at the
@@ -69,17 +70,19 @@ artifact. A successful PR check alone does not publish to R2.
 ## Development bundle
 
 The packaging command stages bytes but never builds, signs, installs, submits or
-publishes them. It first verifies the Spark package's own checksums, writes
-a complete bundle checksum inventory and creates a deterministic `tar.gz`. The
-Rust kernel and burrow come from `scripts/rust-kernel.sh`, which fetches the
-files `rust-kernel.lock` pins and checks their digests:
+publishes them. It writes a complete bundle checksum inventory and creates a
+deterministic `tar.gz`. Spark comes from `scripts/spark.sh` and the Rust
+kernel and burrow from `scripts/rust-kernel.sh`; each fetches the files its
+lock pins and checks their digests:
 
 ```sh
 epoch=$(git show -s --format=%ct HEAD)
+scripts/spark.sh dist/spark
 scripts/rust-kernel.sh dist/rust-kernel
+sh scripts/build-macos.sh
 python3 scripts/package-macos-distribution.py \
-  --jerboa-dir dist/astra-pkg-arm64/review-fixes \
-  --spark-package ../Spark/experiments/hvf/build/astra-shared-network/review-fixes/package \
+  --jerboa-dir dist/macos-arm64 \
+  --spark-dir dist/spark \
   --runtime-dir dist/rust-kernel \
   --output-dir dist/macos-distribution/v0.0.0-dev \
   --version 0.0.0-dev \
@@ -89,10 +92,10 @@ python3 scripts/verify-macos-distribution.py \
   --mode adhoc
 ```
 
-The layout puts `jerboad` and Spark together under `bin/`, which
-matches Jerboa's relative lookup. Spark's `@loader_path/../lib` references
-resolve to the bundled libraries. Its source archives, lockfile, manifest,
-licenses and upstream checksums remain under `share/spark/`.
+The layout puts `jerboad`, Spark, the Rust kernel and burrow together under
+`bin/`, which matches Jerboa's relative lookup. Every executable links only
+system libraries, so the bundle has no `lib/`. Spark's license is
+`share/spark/LICENSE`.
 
 Given identical input bytes, version, Git commit, script and
 `SOURCE_DATE_EPOCH`, staging and archive bytes are deterministic. This claim is
@@ -222,9 +225,7 @@ This invokes `notarytool submit --wait`, staples and validates the ticket, then
 asks Gatekeeper to assess the installer. Never put Apple credentials in command
 arguments or the repository; create the named Keychain profile separately.
 The signing helper regenerates the bundle checksum inventory after changing the
-Mach-O bytes. It renames the embedded Spark `manifest.json` and
-`SHA256SUMS` with an `upstream-adhoc` suffix and adds `SIGNING-NOTICE.json`, so
-metadata for pre-signing bytes cannot be mistaken for the signed inventory.
+Mach-O bytes and records `actual_signing` in the distribution manifest.
 After notarization, verify both the signed bundle and the stapled
 installer (this deliberately fails for an unstapled or ad-hoc artifact):
 
@@ -244,8 +245,5 @@ package cannot satisfy release verification.
 Also run the isolated Spark functional suites documented in
 [Spark on macOS]({% link macos-spark.md %}).
 
-Before publishing, review the embedded Spark README and manifest. A
-notarized wrapper cannot turn an experimental dependency with deferred network
-or stability acceptance into a production-supported release. Preserve all
-license/source material and publish the final checksum file through an
+Preserve the license material and publish the final checksum file through an
 authenticated release channel.

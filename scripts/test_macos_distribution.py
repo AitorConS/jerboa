@@ -362,25 +362,22 @@ class ReproducibleBuildTests(unittest.TestCase):
 
 
 class SigningMetadataTests(unittest.TestCase):
-    def test_upstream_hash_metadata_is_renamed_and_marked(self):
+    def test_signature_is_recorded_and_checksums_rewritten(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            metadata = root / "share/spark"
-            metadata.mkdir(parents=True)
-            (metadata / "manifest.json").write_text("{}")
-            (metadata / "SHA256SUMS").write_text("old")
+            (root / "bin").mkdir()
+            (root / "bin/spark").write_bytes(b"signed")
             (root / "distribution-manifest.json").write_text('{"version":"test"}')
             (root / "SHA256SUMS").write_text("old-root")
             old_argv = SIGNING.sys.argv
             self.addCleanup(setattr, SIGNING.sys, "argv", old_argv)
             SIGNING.sys.argv = ["update-macos-signing-metadata.py", str(root)]
             SIGNING.main()
-            self.assertFalse((metadata / "manifest.json").exists())
-            self.assertFalse((metadata / "SHA256SUMS").exists())
-            self.assertTrue((metadata / "manifest.upstream-adhoc.json").is_file())
-            self.assertTrue((metadata / "SHA256SUMS.upstream-adhoc").is_file())
-            self.assertIn("pre-Developer-ID", (metadata / "SIGNING-NOTICE.json").read_text())
-            self.assertIn("actual_signing", (root / "distribution-manifest.json").read_text())
+            manifest = (root / "distribution-manifest.json").read_text()
+            self.assertIn('"actual_signing": "developer-id"', manifest)
+            sums = (root / "SHA256SUMS").read_text()
+            self.assertIn(f"{hashlib.sha256(b'signed').hexdigest()}  bin/spark\n", sums)
+            self.assertIn(f"{hashlib.sha256(manifest.encode()).hexdigest()}  distribution-manifest.json\n", sums)
 
 
 if __name__ == "__main__":

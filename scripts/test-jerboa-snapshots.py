@@ -290,13 +290,16 @@ def main():
         try:
             cli('run', 'snapfix:latest', '--name', 'withvol', '--network', 'snapnet', '--ip', '172.25.60.20', '-v', 'snapvol:/data')
         except RuntimeError as error:
-            RESULTS['create_rejects_volume_vm'] = f'NOT RUN: volume VM did not start: {str(error)[:300]}'
+            RESULTS['create_accepts_volume_vm'] = f'NOT RUN: volume VM did not start: {str(error)[:300]}'
         else:
-            err = cli('snapshot', 'create', 'withvol', 'vol-snap', ok=False)
-            assert 'UNSUPPORTED_CAPABILITY' in err and 'volumes' in err, err
+            # A VM with volumes can be snapshotted (its volumes are copied
+            # into the snapshot) since Spark restores drives in place.
+            # Removed at once: the quota checks below count snapshots.
+            assert 'created vol-snap' in cli('snapshot', 'create', 'withvol', 'vol-snap')
+            cli('snapshot', 'rm', 'vol-snap')
             cli('stop', 'withvol')
             cli('rm', 'withvol')
-            record('create_rejects_volume_vm')
+            record('create_accepts_volume_vm')
         cli('snapshot', 'create', 'client', 'snap2')
         cli('snapshot', 'create', 'peer', 'snap3')
         cli('snapshot', 'create', 'client', 'tamper')
