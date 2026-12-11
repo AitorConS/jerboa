@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix='jerboa-install-test-') as tmp:
     calls=(root/'calls').read_text()
     packages=[line.split() for line in calls.splitlines() if line.startswith('apt-get ') and ' install ' in line]
     assert packages and not any(name.startswith(('qemu','nftables','iptables')) for p in packages for name in p),packages
-    for url in ['/JerboaVM/Spark/releases/download/v0.2.0/spark-x86_64-unknown-linux-musl.tar.gz',
+    for url in ['/JerboaVM/Spark/releases/download/v0.2.1/spark-x86_64-unknown-linux-musl.tar.gz',
                 '/releases/download/v0.2.0/jerboa-kernel-0.2.0-x86_64.boot',
                 '/releases/download/v0.2.0/burrow-0.2.0-linux-x86_64']:
         assert url in calls,url
