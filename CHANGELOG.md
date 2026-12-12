@@ -24,6 +24,12 @@ upgraded in place: their history is in the git history of this file.
 - On Windows, stopping or removing a VM whose guest had already exited after
   the daemon restarted no longer fails with "TerminateProcess: Access is
   denied"; the VM is stopped as on Linux and macOS.
+- **`jerboa logs` explains a system call the kernel does not have again.** It
+  looked for the old kernel's `unimplemented syscall` and missed the Rust
+  kernel's `unimplemented system call N`. The help of `jerboa snapshot` and of
+  `jerboa run --emulate-x86`, `--disk-io-engine` and `--volume-cache` now says
+  what Spark does: snapshots work on every platform, with volumes, and Spark
+  refuses x86 emulation, `async` disk I/O and the `unsafe` volume cache.
 
 ## [0.1.0] - 2026-12-11
 
