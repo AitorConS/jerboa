@@ -66,7 +66,7 @@ func (o *osProcess) signal(sig os.Signal) error {
 	switch sig {
 	case syscall.SIGTERM, syscall.SIGINT, syscall.SIGKILL, os.Kill, os.Interrupt:
 		if err := o.p.Kill(); err != nil {
-			return fmt.Errorf("signal process %d (%v): %w", o.p.Pid, sig, err)
+			return fmt.Errorf("signal process %d (%v): %w", o.p.Pid, sig, ended(o.p, err))
 		}
 		return nil
 	}
@@ -76,3 +76,16 @@ func (o *osProcess) signal(sig os.Signal) error {
 // runtimeDirOwner reports nothing on Windows: the runtime directory is under
 // the per-user %TEMP%, whose ACL already keeps other users out.
 func runtimeDirOwner(os.FileInfo) (uint32, bool) { return 0, false }
+
+// ended returns the error of ending p, as os.ErrProcessDone when p had
+// already exited. TerminateProcess refuses a process that has exited with
+// ERROR_ACCESS_DENIED, not with a "no such process": a VM re-adopted after a
+// daemon restart whose guest then ended by itself could not be stopped
+// ("TerminateProcess: Access is denied"). The handle in p keeps the process
+// object, so its PID cannot have been reused for another process.
+func ended(p *os.Process, err error) error {
+	if errors.Is(err, os.ErrProcessDone) || processAlive(p.Pid) {
+		return err
+	}
+	return os.ErrProcessDone
+}
