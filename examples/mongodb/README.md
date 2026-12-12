@@ -12,7 +12,8 @@ jerboa volume create mongodata --size 800M
 ## 2. Run with the volume mounted at the data path
 
 ```sh
-jerboa build . -t mongodb
+jerboa network create mynet
+jerboa build . --name mongodb
 jerboa run mongodb -v mongodata:/data/db --network mynet --port 27017:27017
 ```
 
@@ -23,5 +24,6 @@ the volume's contents are what persist.
 
 To start fresh, `jerboa volume rm mongodata`.
 
-See `../postgresql/README.md` for the general volume-seeding model (TFS label
-matching, QEMU `opt/uni/mounts` fw_cfg vs. Firecracker boot args).
+The volume is a Burrow file system, formatted the first time an image mounts
+it. See `../postgresql/README.md` for volumes that must be seeded with data
+before they are mounted.

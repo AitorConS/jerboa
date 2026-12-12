@@ -29,7 +29,7 @@ this page explains where the Mac behaves differently.
 - A Mac with Apple Silicon (M1 or newer).
 - macOS 26 or newer.
 
-Intel Macs are not supported.
+Intel Macs are not supported, and there is no x86 emulation.
 
 ## Install
 
@@ -56,16 +56,19 @@ jerboa status
 jerboa version
 ```
 
-The app is self-contained: it includes the CLI, the daemon, the kernel tools
-and the Spark runtime. You do not need Homebrew or Go to run
-images.
+The app is self-contained: it includes the CLI, the daemon, Spark, the Rust
+kernel and `burrow`, the versions the release pins (`jerboa version` lists
+them). You do not need Homebrew or Go to run images.
 
-The `install.sh` script does not support macOS yet — use the DMG.
+The `install.sh` script does not install on macOS yet (no release carries the
+signed macOS package it needs) — use the DMG.
 
 ### Updating
 
-Download the newer DMG and replace the app in Applications. The engine is
-updated together with the app. Stop your running VMs first.
+When the app runs from Applications it can check the release channel and
+install a newer version itself; otherwise download the newer DMG and replace
+the app in Applications. The engine is updated together with the app. Stop
+your running VMs first.
 
 ## The daemon
 
@@ -88,16 +91,18 @@ jerboa daemon stop
 
 ## The engine: Spark
 
-VMs run on Spark, Jerboa's own microVM monitor. It speaks the Firecracker API
-and runs on Apple's Hypervisor.framework. It is the only engine, and it is
-included in the app.
+VMs run on Spark, Jerboa's own microVM monitor, on Apple's
+Hypervisor.framework. It is the only engine, and it is included in the app.
 
-- Boots ARM64 images of the C kernel and of the Rust kernel.
-- A VM has 1–8 vCPUs and 64–8192 MiB of RAM (what the VMM declares).
+- Boots ARM64 images of Jerboa's Rust kernel. Images built for the old C
+  kernel (before 0.1.0) are refused: rebuild them.
+- A VM has 1–8 vCPUs and 64–8192 MiB of RAM (what Spark declares).
 - Outbound traffic reaches the public internet, not the Mac nor the local
   network; a policy file changes it (see
   [below](#restricting-or-widening-outbound-access)).
-- Snapshots work for VMs of the C kernel.
+- Snapshots work for VMs on a named network, with or without volumes.
+- Memory the program frees goes back to macOS about two seconds later
+  (a `jerboad` started by hand with `--memory-reclaim=false` keeps it).
 
 ## Building images for the Mac
 
@@ -236,8 +241,8 @@ jerboa volume create service-data --size 64M
 jerboa run service:latest -v service-data:/data -p 127.0.0.1:8080:8080
 ```
 
-A VM can mount up to three volumes. Disk IOPS and throughput limits are
-supported.
+A VM can mount up to seven volumes (what Spark declares). Disk IOPS and
+throughput limits are supported.
 
 `jerboa system df` shows how much disk the daemon's images, VMs, volumes and
 build cache take, and `jerboa system prune` removes what nothing uses any
@@ -247,14 +252,16 @@ more. `jerboa doctor` checks the installation and the stored data. See
 ## Stopping VMs
 
 `jerboa stop` asks the guest to shut down, like pressing a power button. Your
-application receives `SIGTERM` and data already written to files is flushed to
-disk. If the application does not exit within about 35 seconds, the VM is
-forced off.
+application receives `SIGTERM`, and the kernel flushes its file systems before
+powering off. If the VM has not stopped within about 35 seconds, it is forced
+off. See [Spark shutdown on macOS]({% link macos-shutdown.md %}).
 
 - Handle `SIGTERM` in your application if it keeps data in its own memory
   buffers (for example, a database that needs to checkpoint).
 - `jerboa stop --force` stops the VM immediately and does not guarantee that
   recent writes reach the disk.
+- A graceful stop writes to the VM's volumes as the guest unmounts them, which
+  matters if you mean to restore a snapshot (see below).
 
 ## Resource limits
 
@@ -266,14 +273,14 @@ applied to the Spark process:
 | `--cpus`, `--memory` | 1–8 vCPUs, 64–8192 MiB (what the VMM declares) |
 | `--cpu-shares` | Lower or higher process priority; not a hard share |
 | `--memory-max` | The VM is stopped if its resident memory exceeds the limit (checked every 100 ms) |
-| Disk IOPS/BPS limits | Supported |
+| Disk IOPS/BPS limits | 1–1000000 IOPS, 1 MiB/s–1 TiB/s |
 
 `jerboa inspect` shows a warning when a limit is only approximate.
 
 ## Snapshots
 
 You can save a running VM and later resume it exactly where it
-was — memory, running processes and root disk included. This is handy for
+was — memory, running processes, root disk and volumes included. This is handy for
 skipping a slow start-up during local development.
 
 ```sh
@@ -287,16 +294,20 @@ jerboa snapshot rm warm-cache
 
 Requirements and limits:
 
-- The VM must run the C kernel and be on a **named network** (`--network`).
-  VMs of the Rust kernel cannot be snapshotted yet.
-- VMs with **volumes** cannot be snapshotted.
+- The VM must be on a **named network** (`--network`).
+- A VM with **volumes** is restored only while each volume still holds what
+  the snapshot copied of it. A graceful `jerboa stop` writes to the volumes,
+  so stop a VM you mean to restore with `jerboa stop --force`, or restore with
+  `jerboa snapshot restore web warm-cache --discard-volume-changes`, which
+  puts the snapshot's copy back in each writable volume and **discards
+  everything written to it since**.
 - A snapshot restores **the same VM** it was taken from, while that VM is
   stopped. It is not a way to clone VMs or move them to another Mac.
 - The VM keeps its name, IP and published ports. Open TCP connections are
   dropped, so clients must reconnect.
 - The VM is paused while the snapshot is taken.
-- A snapshot is about as large as the VM's RAM plus its root disk. By default
-  you can keep up to 16 snapshots and 32 GiB in total.
+- A snapshot is about as large as the VM's RAM plus its root disk plus its
+  volumes. By default you can keep up to 16 snapshots and 32 GiB in total.
 - Snapshots are stored in `~/.jerboa/snapshots` and contain the VM's memory,
   including environment variables and secrets. Treat them as sensitive.
 - Snapshots are for local development, not backups.
@@ -370,8 +381,8 @@ Clear the endpoint override to return to the local engine.
 ## Known limitations
 
 - Preview quality: tested on a limited set of Macs and macOS versions.
-- The app is not signed or notarized yet, and there is no `install.sh` or
-  Homebrew install for macOS.
+- The app is not signed with a Developer ID or notarized yet, and there is no
+  `install.sh` or Homebrew install for macOS.
 - The daemon does not start automatically at login.
 - Your Mac cannot connect to VM IPs directly; use published ports.
 - One network per VM.

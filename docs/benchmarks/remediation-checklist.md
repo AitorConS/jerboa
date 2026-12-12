@@ -1,5 +1,11 @@
 # Benchmark regression checklist
 
+> **Historical.** This record is of work on Jerboa v0.54.2 and the releases
+> after it, up to 0.64.0: the C kernel (derived from Nanos), TFS, QEMU and the
+> macOS Firecracker fork (since renamed Spark). Since 0.1.0 every VM runs
+> Jerboa's Rust kernel on Spark, with Burrow volumes; the kernel fixes and the
+> numbers below do not apply to it and have not been measured on it.
+
 Scope: failures reported with Jerboa v0.54.2 on Linux and macOS ARM64.
 Completed means implementation and relevant validation passed; it does not
 mean Docker feature or performance parity. See [results and limitations](remediation.md)

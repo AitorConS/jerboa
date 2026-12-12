@@ -70,7 +70,7 @@ networks:
 
 With the short form (`networks: [app]`), write the names as `aliases:
 [database]` on the service itself. A network takes one IPv4 subnet in a
-private range; on Linux it must not overlap the host's own addresses or routes
+private range and must not overlap the host's own addresses or routes
 (see [`network create`]({% link cli-reference.md %}#jerboa-network-create-name)).
 `ipam.config[].gateway` is rejected: the
 gateway is always the first host of the subnet. An alias shared by several
@@ -113,15 +113,17 @@ file the caller owns; see [`jerboa run`]({% link cli-reference.md %}#jerboa-run-
 - `compose down --volumes` removes only volumes created by that stack
 - the daemon keeps every stack (`compose up` sends it the compose file; the
   daemon creates the volumes and networks, runs the services and records each
-  step in `~/.jerboa/compose-projects/` of the user running `jerboad`). The CLI
-  keeps only a copy for the previous version (see
-  [Upgrading Existing Stacks](#upgrading-existing-stacks)), so any client (another shell, Jerboa Desktop) sees and takes down the same stacks. A stack is
+  step in `~/.jerboa/compose-projects/` of the user running `jerboad`, which is
+  `/var/lib/jerboa/.jerboa/compose-projects/` for the Linux service). Any
+  client (another shell, Jerboa Desktop) sees and takes down the same stacks.
+  The CLI may also keep a marked copy in `~/.jerboa/compose` (see
+  [State Kept By The CLI](#state-kept-by-the-cli)). A stack is
   identified by the canonical path of its compose file; `jerboa compose ls`
   lists them
 - a state file an earlier version kept on the client (`~/.jerboa/compose/<hash>.json`,
   or `.jerboa-compose-<hash>.json` next to the compose file) is handed to the
   daemon by the first compose command run for that file (see
-  [Upgrading Existing Stacks](#upgrading-existing-stacks)). It is handed over
+  [State Kept By The CLI](#state-kept-by-the-cli)). It is handed over
   only if it is this project's: owned by you and writable by nobody else,
   recording this compose file, naming only networks and volumes with this
   project's `compose-<hash>-` prefix and only services of the compose file, and
@@ -177,51 +179,28 @@ Startup order is computed with topological sort from `depends_on`.
 Services are removed in alphabetical order. Startup dependencies do not currently
 determine shutdown ordering.
 
-## Upgrading Existing Stacks
+<a id="upgrading-existing-stacks"></a>
 
-### Stacks whose state the CLI kept
+## State Kept By The CLI
 
-Before compose moved into the daemon, the CLI kept each stack's state on the
-machine it ran on. After upgrading both the CLI and `jerboad`, the first
-compose command for a compose file (`ps`, `up`, `down` or `logs`) hands that
-state to the daemon; nothing else changes and the stack's VMs keep running. A
-state file next to the compose file is then removed. The file in
-`~/.jerboa/compose` stays, marked as a copy of the daemon's project, and every
-compose command brings it up to date (and removes it once the stack is down).
-The daemon's state is the one that counts: a marked copy is never handed over
-again. The file is marked only once the daemon holds the state, so an
-interrupted hand-over is simply done again. A daemon
-older than the CLI cannot take it: the command says to restart the daemon, and
-the state stays on the client. A stack whose compose file was deleted or no
-longer parses is handed over too, so `jerboa compose down <path>` with the
-file's old path still takes it down. If an earlier version left two different
-states for one stack (one in `~/.jerboa/compose`, one next to the compose
+Jerboa 0.1.0 is installed afresh: there is no upgrade from 0.64.0 or earlier,
+and the VMs and images of that line do not run on it. Take stacks down with
+the old version (`jerboa compose down`) before you replace it, and rebuild
+their images.
+
+The CLI still recognizes the state files that compose kept on the client
+before the daemon kept stacks (`~/.jerboa/compose/<hash>.json`, or
+`.jerboa-compose-<hash>.json` next to the compose file). The first compose
+command for a compose file (`ps`, `up`, `down` or `logs`) hands such a state
+to the daemon, under the checks listed in
+[Current Runtime Semantics](#current-runtime-semantics); a state file next to
+the compose file is then removed. The file in `~/.jerboa/compose` stays,
+marked as a copy of the daemon's project, and every compose command brings it
+up to date (and removes it once the stack is down). A marked copy is never
+handed over again; the file is marked only once the daemon holds the state,
+so an interrupted hand-over is simply done again. A stack whose compose file
+was deleted or no longer parses is handed over too, so `jerboa compose down
+<path>` with the file's old path still takes it down. If two different states
+exist for one stack (one in `~/.jerboa/compose`, one next to the compose
 file), nothing is handed over: the command names both files, and you remove
 the one that is not current.
-
-Downgrading after the hand-over: the previous version reads the copy in
-`~/.jerboa/compose` and still manages the stack (`ps`, `logs`, `down`, and `up`
-once it is down). When it writes the file it drops the mark, so after the next
-upgrade the first compose command hands that state to the daemon in place of
-the one the daemon kept from before. A stack the previous version took down
-leaves no file, so the daemon still remembers it after the upgrade: `compose
-ps` shows its services as `unknown` and `compose up` asks for a `compose down`
-first, which clears it. Versions before 0.60.0, which look for the
-state next to the compose file, no longer find it: take stacks down with
-`compose down` before downgrading that far.
-
-### Stacks from before scoped names
-
-Stacks created before volumes and networks were scoped to their compose file
-used the plain names from the file. After upgrading, `compose up` creates new,
-empty scoped volumes. To keep using an existing volume's data, mark it
-`external: true` in the compose file (or copy its data into the new volume).
-
-Before upgrading from 0.51.1, stop existing stacks with the old CLI. Version
-0.51.2 does not automatically assign a legacy `.jerboa-compose-state.json` file
-to a project because that file cannot identify which compose definition owns it.
-
-If you have already upgraded, inspect the service VM IDs recorded in the legacy
-file and stop and remove those VMs explicitly. Inspect its recorded networks and volumes before
-removing any resources you no longer need. Then deploy with `compose up` to
-create the new state. Preserve volumes that hold data you want to keep.

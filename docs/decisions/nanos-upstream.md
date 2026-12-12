@@ -3,12 +3,19 @@ layout: default
 title: "Decision: Nanos upstream"
 description: "Whether jerboa's kernel keeps tracking Nanos upstream or becomes a permanent fork: base commit, upstream changes, divergence and options."
 nav_exclude: true
-# Kept in the repository but not published on the site: it lists upstream
-# fixes that jerboa has not taken yet. Drop this line once they have landed.
+# Kept in the repository but not published on the site: a historical record
+# of the C kernel, which 0.1.0 replaced with the Rust kernel.
 published: false
 ---
 
 # Nanos upstream: track or fork?
+
+> **Status (0.1.0): superseded, kept as a historical record.** Jerboa 0.1.0
+> replaced the C kernel in `kernel/` with Jerboa's own Rust kernel, written from
+> scratch ([JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel),
+> 0.2.0 in 0.1.0), and removed `kernel/` from this repository. The question
+> below, whether to track Nanos upstream or fork it, no longer applies. The
+> text is unchanged from when it was open.
 
 Status: **open, for the owner to decide.** This note gathers the facts the
 decision needs. The recommendation at the end is a recommendation only.

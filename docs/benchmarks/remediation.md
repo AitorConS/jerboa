@@ -1,5 +1,11 @@
 # v0.54.2 benchmark regressions
 
+> **Historical.** This record is of work on Jerboa v0.54.2 and the releases
+> after it, up to 0.64.0: the C kernel (derived from Nanos), TFS, QEMU and the
+> macOS Firecracker fork (since renamed Spark). Since 0.1.0 every VM runs
+> Jerboa's Rust kernel on Spark, with Burrow volumes; the kernel fixes and the
+> numbers below do not apply to it and have not been measured on it.
+
 Work and validation are tracked in [the checklist](remediation-checklist.md).
 The changes require rebuilding the kernel and CLI/daemon, then rebuilding guest
 images; replacing only the CLI does not update kernels embedded in images.
@@ -287,8 +293,10 @@ and the equivalent command for `OUT/jerboad` / `./cmd/jerboad`, then copy only
 those outputs to the isolated test tree.
 
 Use `tests/guest/run.py` with explicit kernel, mkfs, Firecracker, program and
-fresh work paths. The exact truncation and network matrices are documented in
-[the guest README](../../tests/guest/README.md). Application runs use
+fresh work paths. The exact truncation and network matrices were documented in
+the guest README (`tests/guest/README.md`, removed with the C kernel; the kernel
+source moved to [JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel)).
+Application runs use
 `scripts/benchmark-regressions.py --bin BIN --firecracker FC
 --packages PACKAGES --work NEW_DIRECTORY --cases network,disk
 --network-seconds 60 --udp-rates 100M,400M,1G --network-reverse`.
