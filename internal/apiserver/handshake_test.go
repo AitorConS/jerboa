@@ -215,18 +215,21 @@ func TestHandshake_IdleSquattersCannotLockAPeerOut(t *testing.T) {
 	srv, addr := newHandshakeServerWith(t, "s3cret-token", func(srv *Server) {
 		srv.peerOf = func(net.Conn) string { return "ip:192.0.2.1" }
 	})
+	// The daemon claims a slot from the connection's own goroutine, so slots
+	// go in scheduling order, not dial order. Wait for each squatter to hold
+	// its slot before dialing the next, so squatters[0] is the oldest.
 	var squatters []net.Conn
-	for range maxPendingPerPeer {
+	for i := range maxPendingPerPeer {
 		conn, err := net.Dial("tcp", addr)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = conn.Close() })
 		squatters = append(squatters, conn)
+		require.Eventually(t, func() bool {
+			srv.pendingMu.Lock()
+			defer srv.pendingMu.Unlock()
+			return len(srv.pending["ip:192.0.2.1"]) == i+1
+		}, 5*time.Second, time.Millisecond)
 	}
-	require.Eventually(t, func() bool {
-		srv.pendingMu.Lock()
-		defer srv.pendingMu.Unlock()
-		return len(srv.pending["ip:192.0.2.1"]) == maxPendingPerPeer
-	}, 5*time.Second, 10*time.Millisecond)
 
 	c, err := api.DialWithToken("tcp://"+addr, "s3cret-token")
 	require.NoError(t, err)
