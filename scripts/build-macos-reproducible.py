@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Reproducible source build of the Jerboa + Spark macOS ARM64 bundle.
+"""Rebuild the macOS ARM64 bundle release.yml builds, from a commit, and compare builds.
 
 Subcommands:
 
-  snapshot  Freeze Jerboa and Spark working trees (tracked, modified
-            and untracked non-ignored files plus pinned vendored sources) into a
-            tar with a content manifest. Dirty changes are included on purpose.
-  lock      Fingerprint the local toolchain into a lock file (maintainer step).
-  build     Compile everything from a frozen snapshot into a new build root
-            using only the locked toolchain, fresh caches and no network.
-  compare   Compare two build records: signed bytes and pre-signature bytes.
+  build    Clone a commit into a new build root, install the Go toolchain the
+           lock pins (checked against its official SHA-256), fetch the Spark,
+           Rust kernel and burrow that spark.lock and rust-kernel.lock pin
+           (scripts/spark.sh and scripts/rust-kernel.sh check their digests),
+           then build, package and verify the bundle with the commands and
+           flags of release.yml's build-macos job, and record what it made.
+  compare  Compare two build records: signed bytes and pre-signature bytes.
 
-It never signs with an identity, notarizes, installs or publishes. Ad-hoc
-signatures are applied exactly as in the development bundle. The reproducibility
-claim is limited to the environment pinned by the lock file.
+Jerboa compiles only jerboa and jerboad; every other file of the bundle is a
+pinned release. The build runs in a clean clone, so uncommitted changes are
+not part of it and the binaries carry the same VCS stamp as the release's.
+It never signs with an identity, notarizes, installs or publishes.
 """
 
 from __future__ import annotations
@@ -30,18 +31,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
+import zlib
 
 SCRIPT = pathlib.Path(__file__).resolve()
 JERBOA = SCRIPT.parents[1]
-PACK = JERBOA.parent
-FIRECRACKER = PACK / "Spark"
 DEFAULT_LOCK = SCRIPT.with_name("macos-reproducible-lock.json")
-
-# Logical install prefix for glib. Only install names/strings see it; the
-# packager rewrites install names to @loader_path, so no build path leaks.
-NATIVE_PREFIX = "/opt/jerboa-hvf-native"
-MACHO_SUFFIXES = (".dylib",)
-CLT = pathlib.Path("/Library/Developer/CommandLineTools")
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
@@ -53,10 +48,6 @@ def sha256_file(path: pathlib.Path) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             value.update(block)
     return value.hexdigest()
-
-
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def output(*argv, env=None, cwd=None) -> str:
@@ -105,524 +96,181 @@ def inventory(root: pathlib.Path) -> dict:
     return result
 
 
-# ------------------------------------------------------------------------ snapshot
-
-def git_lines(repo: pathlib.Path, *argv: str) -> list[str]:
-    return output("git", "-C", repo, *argv).splitlines()
-
-
-# Git-ignored files that the build nevertheless needs (generated upstream headers).
-IGNORED_REQUIRED_FILES = (
-    "Spark/src/hvf-vmm/vendor/libslirp/src/libslirp-version.h",
-)
-
-
-def snapshot_file_list(pack: pathlib.Path) -> list[str]:
-    names = set()
-    for repository in ("jerboa", "Spark"):
-        for name in git_lines(pack / repository, "ls-files", "-co", "--exclude-standard"):
-            names.add(f"{repository}/{name}")
-    # Ignored but required, pinned inputs: the SHA-256-locked native source
-    # archives.
-    for extra in ("Spark/experiments/hvf/build/distribution/downloads",):
-        for current, directories, files in os.walk(pack / extra):
-            directories[:] = sorted(d for d in directories if d != ".git")
-            for name in files:
-                names.add((pathlib.Path(current) / name).relative_to(pack).as_posix())
-    names.update(IGNORED_REQUIRED_FILES)
-    return sorted(n for n in names if os.path.islink(pack / n) or (pack / n).is_file())
-
-
-def manifest_lines(archive: pathlib.Path) -> list[str]:
-    lines = []
-    with tarfile.open(archive) as source:
-        for member in sorted(source.getmembers(), key=lambda m: m.name):
-            if member.isfile():
-                extracted = source.extractfile(member)
-                assert extracted is not None
-                digest, kind = sha256_bytes(extracted.read()), "f"
-            elif member.issym():
-                digest, kind = sha256_bytes(member.linkname.encode()), "l"
-            else:
-                continue
-            mode = 0o755 if member.mode & 0o111 else 0o644
-            lines.append(f"{digest} {kind} {mode:o} {member.name}")
-    return lines
-
-
-def tree_digest(lines: list[str]) -> str:
-    return sha256_bytes("".join(line + "\n" for line in lines).encode())
-
-
-def cmd_snapshot(args) -> None:
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    names = snapshot_file_list(args.pack.resolve())
-    (out / "filelist.txt").write_text("\n".join(names) + "\n")
-    archive = out / "source-snapshot.tar"
-    subprocess.run(["tar", "-c", "--no-xattrs", "--no-mac-metadata", "-f", str(archive), "-T", str(out / "filelist.txt")],
-                   cwd=args.pack, check=True, env=dict(os.environ, COPYFILE_DISABLE="1"))
-    for repository, label in (("jerboa", "jerboa"), ("Spark", "spark")):
-        (out / f"{label}-HEAD.txt").write_text(output("git", "-C", args.pack / repository, "rev-parse", "HEAD") + "\n")
-        (out / f"{label}-status.txt").write_text(
-            output("git", "-C", args.pack / repository, "status", "--porcelain=v1", "-uall") + "\n")
-    (out / "source-date-epoch.txt").write_text(
-        output("git", "-C", args.pack / "jerboa", "show", "-s", "--format=%ct", "HEAD") + "\n")
-    finish_snapshot(out)
-
-
-def finish_snapshot(out: pathlib.Path) -> None:
-    lines = manifest_lines(out / "source-snapshot.tar")
-    (out / "content-manifest.txt").write_text("".join(line + "\n" for line in lines))
-    (out / "tree-digest.txt").write_text(tree_digest(lines) + "\n")
-    print(json.dumps({"snapshot": str(out), "files": len(lines), "tree_digest": tree_digest(lines)}))
-
-
-def safe_extract_snapshot(archive: pathlib.Path, target: pathlib.Path) -> None:
-    if target.is_symlink() or (target.exists() and (not target.is_dir() or any(target.iterdir()))):
-        raise SystemExit("snapshot extraction requires an empty, non-symlink directory")
-    with tarfile.open(archive) as source:
-        members = source.getmembers()
-        entries = {}
-        for member in members:
-            path = pathlib.PurePosixPath(member.name)
-            if path.is_absolute() or ".." in path.parts or not path.parts:
-                raise SystemExit(f"unsafe snapshot member: {member.name}")
-            if path.parts[0] not in ("jerboa", "Spark"):
-                raise SystemExit(f"unexpected snapshot root: {member.name}")
-            if not (member.isfile() or member.isdir() or member.issym()):
-                raise SystemExit(f"unsupported snapshot member type: {member.name}")
-            if str(path) in entries:
-                raise SystemExit(f"duplicate snapshot member: {member.name}")
-            entries[str(path)] = member
-            if member.issym():
-                resolved = os.path.normpath(str(path.parent / member.linkname))
-                if member.linkname.startswith("/") or resolved == ".." or resolved.startswith("../"):
-                    raise SystemExit(f"unsafe snapshot link: {member.name} -> {member.linkname}")
-        # Validate the complete link graph before writing anything. Lexical
-        # normalization alone misses `a -> ..`, `b -> a/..` escapes.
-        def resolve_link(parts, stack=()):
-            resolved = []
-            for part in parts:
-                if part == "..":
-                    if not resolved:
-                        raise SystemExit("unsafe snapshot link: escapes extraction root")
-                    resolved.pop()
-                elif part != ".":
-                    resolved.append(part)
-                    name = "/".join(resolved)
-                    entry = entries.get(name)
-                    if entry is not None and entry.issym():
-                        if name in stack or len(stack) >= 40:
-                            raise SystemExit("unsafe snapshot link: cycle or excessive depth")
-                        resolved = resolve_link(resolved[:-1] + list(pathlib.PurePosixPath(entry.linkname).parts), stack + (name,))
-            return resolved
-
-        for name, member in entries.items():
-            path = pathlib.PurePosixPath(name)
-            for parent in path.parents:
-                entry = entries.get(str(parent))
-                if entry is not None and not entry.isdir():
-                    raise SystemExit(f"unsafe snapshot member parent: {name}")
-            if member.issym():
-                resolve_link(list(path.parts))
-        for member in members:
-            destination = target.joinpath(*pathlib.PurePosixPath(member.name).parts)
-            if member.isdir():
-                destination.mkdir(parents=True, exist_ok=True)
-            elif member.issym():
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.symlink_to(member.linkname)
-            else:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                extracted = source.extractfile(member)
-                assert extracted is not None
-                with extracted, destination.open("xb") as handle:
-                    shutil.copyfileobj(extracted, handle)
-                destination.chmod(0o755 if member.mode & 0o111 else 0o644)
-
-
-def verify_snapshot(snapshot: pathlib.Path) -> str:
-    expected = (snapshot / "tree-digest.txt").read_text().strip()
-    recorded = (snapshot / "content-manifest.txt").read_text().splitlines()
-    actual = manifest_lines(snapshot / "source-snapshot.tar")
-    if recorded != actual or tree_digest(actual) != expected:
-        raise SystemExit("snapshot archive does not match its content manifest/tree digest")
-    return expected
-
-
 # --------------------------------------------------------------------------- lock
 
-def lock_paths(lock: dict) -> dict:
-    def resolve(value: str) -> pathlib.Path:
-        return pathlib.Path(os.path.expanduser(value)) if value.startswith(("/", "~")) else (JERBOA / value).resolve()
-    return {key: resolve(value) for key, value in lock["paths"].items()}
+def load_lock(path: pathlib.Path) -> dict:
+    lock = json.loads(path.read_text())
+    go = lock.get("go") if isinstance(lock, dict) else None
+    if lock.get("format_version") != 2 or not isinstance(go, dict):
+        raise SystemExit(f"{path}: not a format 2 toolchain lock")
+    version, sha256 = go.get("version", ""), go.get("sha256", "")
+    if not version or "/" in version or len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+        raise SystemExit(f"{path}: the go entry needs a version and a SHA-256")
+    return lock
 
 
-DEFAULT_PATHS = {
-    "go_root": "../Spark/experiments/hvf/build/guest-tools/go",
-    "rustup_home": "../Spark/experiments/hvf/build/rustup",
-    "cargo_dependency_home": "../Spark/experiments/hvf/build/cargo",
-    "go_module_download_cache": "~/go/pkg/mod/cache/download",
-}
+def go_archive_name(lock: dict) -> str:
+    return f"go{lock['go']['version']}.darwin-arm64.tar.gz"
 
 
-def fingerprint(paths: dict) -> dict:
-    rust = paths["rustup_home"] / "toolchains/1.97.0-aarch64-apple-darwin"
-    go = paths["go_root"]
-    files = {
-        "go/bin/go": go / "bin/go",
-        **{f"go/pkg/tool/darwin_arm64/{t}": go / "pkg/tool/darwin_arm64" / t for t in ("compile", "link", "asm", "cgo")},
-        "rust/bin/rustc": rust / "bin/rustc",
-        "rust/bin/cargo": rust / "bin/cargo",
-        **{f"rust/lib/{p.name}": p for p in sorted((rust / "lib").glob("librustc_driver-*.dylib"))},
-        **{f"clt/{t}": CLT / "usr/bin" / t for t in ("clang", "ld", "strip", "install_name_tool", "codesign_allocate", "libtool", "ar", "otool")},
-        "clt/SDKSettings.json": CLT / "SDKs/MacOSX.sdk/SDKSettings.json",
-        "system/codesign": pathlib.Path("/usr/bin/codesign"),
-        "system/make": pathlib.Path("/usr/bin/make"),
-        "system/xxd": pathlib.Path("/usr/bin/xxd"),
-        "system/awk": pathlib.Path("/usr/bin/awk"),
-        "system/tar": pathlib.Path("/usr/bin/tar"),
-    }
-    rustc = rust / "bin/rustc"
-    return {
-        "host": {"product_version": output("sw_vers", "-productVersion"), "build_version": output("sw_vers", "-buildVersion"),
-                 "machine": platform.machine()},
-        "versions": {
-            "go": output(go / "bin/go", "version", env={"PATH": SYSTEM_PATH, "GOTOOLCHAIN": "local", "HOME": "/nonexistent"}),
-            "rustc": output(rustc, "-vV"),
-            "clang": output("/usr/bin/clang", "--version"),
-            "sdk_version": output("/usr/bin/xcrun", "--show-sdk-version"),
-            "sdk_build": output("/usr/bin/xcrun", "--show-sdk-build-version"),
-            "python3": output("/usr/bin/python3", "--version"),
-        },
-        "files": {name: sha256_file(path) for name, path in files.items()},
-    }
+def required_toolchain(go_mod: str) -> str:
+    """The Go version go.mod asks for: its toolchain line, else its go line."""
+    found = {}
+    for line in go_mod.splitlines():
+        words = line.split("//", 1)[0].split()
+        if len(words) == 2 and words[0] in ("go", "toolchain"):
+            found[words[0]] = words[1]
+    if found.get("toolchain", "").startswith("go"):
+        return found["toolchain"][2:]
+    if "go" in found:
+        return found["go"]
+    raise SystemExit("go.mod names no go version")
 
 
-def cmd_lock(args) -> None:
-    if args.output.exists():
-        raise SystemExit(f"refusing to overwrite lock: {args.output}")
-    lock = {
-        "format_version": 1,
-        "scope": ("Bit-for-bit reproducibility is claimed only on macOS ARM64 with exactly these toolchain "
-                  "bytes, SDK and host build; other environments are unverified."),
-        "paths": DEFAULT_PATHS,
-        "macosx_deployment_target": "26.0",
-        "rust_toolchain": "1.97.0",
-        "native_prefix": NATIVE_PREFIX,
-    }
-    lock["fingerprint"] = fingerprint(lock_paths(lock))
-    args.output.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
-    print(args.output)
-
-
-def check_lock(lock: dict) -> list[str]:
-    actual = fingerprint(lock_paths(lock))
-    expected = lock["fingerprint"]
-    drift = []
-    for section in ("host", "versions", "files"):
-        for key in sorted(set(expected[section]) | set(actual[section])):
-            if expected[section].get(key) != actual[section].get(key):
-                drift.append(f"{section}.{key}: locked={expected[section].get(key)!r} actual={actual[section].get(key)!r}")
-    return drift
+def check_lock_matches(lock: dict, go_mod: str) -> None:
+    # GOTOOLCHAIN=local would refuse a newer requirement anyway; this says
+    # which file to update instead of failing inside the build.
+    wanted = required_toolchain(go_mod)
+    if wanted != lock["go"]["version"]:
+        raise SystemExit(f"go.mod of the commit wants Go {wanted}, the lock pins {lock['go']['version']}; "
+                         "update scripts/macos-reproducible-lock.json with the official SHA-256 of that release")
 
 
 # -------------------------------------------------------------------------- build
 
-def base_env(root: pathlib.Path, lock: dict, epoch: int, toolbin: pathlib.Path) -> dict:
-    paths = lock_paths(lock)
-    for name in ("home", "tmp"):
-        (root / name).mkdir(exist_ok=True)
+def fetch_go(lock: dict, root: pathlib.Path, archive: pathlib.Path | None) -> pathlib.Path:
+    """Unpack the locked Go toolchain into root/go, refusing any other bytes."""
+    name = go_archive_name(lock)
+    if archive is None:
+        archive = root / "downloads" / name
+        archive.parent.mkdir()
+        with urllib.request.urlopen(f"https://go.dev/dl/{name}") as response, archive.open("xb") as target:
+            shutil.copyfileobj(response, target)
+    got = sha256_file(archive)
+    if got != lock["go"]["sha256"]:
+        raise SystemExit(f"{archive} has SHA-256 {got}, the lock pins {lock['go']['sha256']}")
+    with tarfile.open(archive) as source:
+        members = source.getmembers()
+        for member in members:
+            parts = pathlib.PurePosixPath(member.name).parts
+            if member.name.startswith("/") or ".." in parts or not parts or parts[0] != "go" \
+                    or not (member.isfile() or member.isdir()):
+                raise SystemExit(f"unexpected member in {name}: {member.name}")
+        source.extractall(root, members=members)
+    goroot = root / "go"
+    if not (goroot / "VERSION").read_text().startswith(f"go{lock['go']['version']}\n"):
+        raise SystemExit(f"{name} does not hold Go {lock['go']['version']}")
+    return goroot
+
+
+def clone(source: pathlib.Path, revision: str, target: pathlib.Path, log: Log, env: dict) -> str:
+    commit = output("git", "-C", source, "rev-parse", "--verify", f"{revision}^{{commit}}")
+    log.run(["git", "clone", "--quiet", "--no-local", "--no-checkout", source, target], env)
+    log.run(["git", "-C", target, "checkout", "--quiet", "--detach", commit], env)
+    return commit
+
+
+def environment(env: dict) -> dict:
+    """What, besides the locked Go, decides the bytes: the C toolchain cgo links
+    with, the host, and the zlib that compresses the archive."""
     return {
-        "PATH": f"{toolbin}:{paths['go_root']}/bin:{SYSTEM_PATH}",
-        "HOME": str(root / "home"),
-        "TMPDIR": str(root / "tmp"),
-        "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
-        "SOURCE_DATE_EPOCH": str(epoch),
-        "ZERO_AR_DATE": "1",
-        "MACOSX_DEPLOYMENT_TARGET": lock["macosx_deployment_target"],
-        "DEVELOPER_DIR": str(CLT),
-        # Never let git discover a repository above the build root.
-        "GIT_CEILING_DIRECTORIES": str(root.parent),
+        "macos": output("sw_vers", "-productVersion"),
+        "macos_build": output("sw_vers", "-buildVersion"),
+        "machine": platform.machine(),
+        "clang": output("clang", "--version", env=env).splitlines()[0],
+        "sdk_version": output("xcrun", "--show-sdk-version", env=env),
+        "sdk_build": output("xcrun", "--show-sdk-build-version", env=env),
+        "python": platform.python_version(),
+        "zlib": zlib.ZLIB_RUNTIME_VERSION,
     }
-
-
-def prefix_map(root: pathlib.Path) -> str:
-    return f"-ffile-prefix-map={root}=/build"
-
-
-def build_go(root: pathlib.Path, env: dict, log: Log, lock: dict, version: str) -> pathlib.Path:
-    paths = lock_paths(lock)
-    out = root / "out/jerboa"
-    out.mkdir(parents=True)
-    genv = dict(env,
-                GOROOT=str(paths["go_root"]), GOTOOLCHAIN="local", GOENV="off", GOTELEMETRY="off",
-                GOCACHE=str(root / "gocache"), GOMODCACHE=str(root / "gomodcache"), GOPATH=str(root / "gopath"),
-                # Modules come from the local download cache; go.sum authenticates every zip.
-                GOPROXY=f"file://{paths['go_module_download_cache']}", GOSUMDB="off", GONOSUMDB="", GOPRIVATE="",
-                GOFLAGS="-mod=readonly -trimpath -buildvcs=false -modcacherw",
-                # No build-root-specific CGO_* flags: their values feed the Go action ID,
-                # hence the build ID and LC_UUID. -trimpath already rewrites cgo paths.
-                CGO_ENABLED="1", GOOS="darwin", GOARCH="arm64", CC="/usr/bin/clang")
-    # A release candidate sets the stable-manifest floor of its binaries (see
-    # release.MinStableGenerated); other builds keep the value in the source.
-    floor = os.environ.get("JERBOA_MIN_STABLE_GENERATED", "")
-    flags = f"-s -w -X main.version={version}"
-    if floor:
-        flags += f" -X github.com/AitorConS/jerboa/internal/release.MinStableGenerated={floor}"
-    for name in ("jerboa", "jerboad"):
-        log.run(["go", "build", "-ldflags", flags, "-o", out / name, f"./cmd/{name}"],
-                genv, cwd=root / "src/jerboa")
-    return out
-
-
-def build_glib(root: pathlib.Path, env: dict, log: Log) -> pathlib.Path:
-    fc = root / "src/Spark"
-    locked = json.loads((fc / "experiments/hvf/distribution/sources.json").read_text())
-    downloads = fc / "experiments/hvf/build/distribution/downloads"
-    for name, source in sorted(locked.items()):
-        if sha256_file(downloads / name) != source["sha256"]:
-            raise SystemExit(f"native source checksum mismatch: {name}")
-    work = root / "native"
-    work.mkdir()
-    with tarfile.open(downloads / "glib-2.88.3.tar.xz") as archive:
-        for member in archive.getmembers():
-            if member.name.startswith("/") or ".." in pathlib.PurePosixPath(member.name).parts:
-                raise SystemExit(f"unsafe glib member {member.name}")
-        archive.extractall(work)
-    source = work / "glib-2.88.3"
-    wraps = source / "subprojects/packagecache"
-    wraps.mkdir(exist_ok=True)
-    for name in locked:
-        if not name.endswith(".whl") and not name.startswith("glib-"):
-            shutil.copyfile(downloads / name, wraps / name)
-    venv = work / "tools"
-    log.run(["/usr/bin/python3", "-m", "venv", venv], env)
-    log.run([venv / "bin/python3", "-m", "pip", "install", "--no-index", "--no-deps", "--disable-pip-version-check",
-             *[downloads / name for name in sorted(locked) if name.endswith(".whl")]], env)
-    nenv = dict(env, PATH=f"{venv}/bin:{SYSTEM_PATH}", CC="/usr/bin/clang", CXX="/usr/bin/clang++",
-                PKG_CONFIG_LIBDIR=str(work / "empty-pkgconfig"), CFLAGS=prefix_map(root), CXXFLAGS=prefix_map(root))
-    build = work / "build"
-    destdir = work / "destdir"
-    log.run(["meson", "setup", build, source, f"--prefix={NATIVE_PREFIX}", "--libdir=lib",
-             "--buildtype=release", "--wrap-mode=nodownload",
-             "--force-fallback-for=libpcre2-8,libffi,intl", "-Dtests=false",
-             "-Dinstalled_tests=false", "-Ddocumentation=false", "-Dman-pages=disabled",
-             "-Dintrospection=disabled", "-Dnls=disabled", "-Dsysprof=disabled",
-             "-Ddtrace=disabled", "-Dsystemtap=disabled", "-Dselinux=disabled",
-             "-Dlibmount=disabled"], nenv)
-    log.run(["meson", "compile", "-C", build, "-j", "8"], nenv)
-    log.run(["meson", "install", "-C", build, "--no-rebuild", "--destdir", destdir], nenv)
-    return destdir
-
-
-def build_firecracker(root: pathlib.Path, env: dict, log: Log, lock: dict, destdir: pathlib.Path) -> pathlib.Path:
-    paths = lock_paths(lock)
-    fc = root / "src/Spark"
-    cargo_home = root / "cargo-home"
-    # Copy only authenticated dependency archives/databases; extracted sources and
-    # compiled objects are never shared between builds.
-    for relative in ("registry/index", "registry/cache", "git/db"):
-        shutil.copytree(paths["cargo_dependency_home"] / relative, cargo_home / relative, symlinks=False)
-    remap = " ".join([f"--remap-path-prefix={root}=/build",
-                      f"--remap-path-prefix={cargo_home}=/cargo",
-                      f"--remap-path-prefix={fc}=/spark"])
-    cflags = f"{prefix_map(root)} -ffile-prefix-map={cargo_home}=/cargo -ffile-prefix-map={fc}=/spark"
-    renv = dict(env,
-                PATH=f"{paths['cargo_dependency_home']}/bin:{env['PATH']}",
-                CARGO_HOME=str(cargo_home), RUSTUP_HOME=str(paths["rustup_home"]), RUSTUP_TOOLCHAIN=lock["rust_toolchain"],
-                CARGO_TARGET_DIR=str(root / "cargo-target"), CARGO_INCREMENTAL="0",
-                # -Wl,-S: keep build-root object paths out of the LC_UUID computation.
-                RUSTFLAGS=f"-Ccodegen-units=1 -Clink-arg=-Wl,-S {remap}",
-                CFLAGS_aarch64_apple_darwin=cflags, CC_aarch64_apple_darwin="/usr/bin/clang",
-                GLIB_PREFIX=str(destdir / NATIVE_PREFIX.lstrip("/")))
-    log.run(["cargo", "build", "--locked", "--offline", "-p", "firecracker", "--release",
-             "--target", "aarch64-apple-darwin"], renv, cwd=fc)
-    return package_firecracker(root, renv, log, destdir)
-
-
-def dependencies(path: pathlib.Path) -> list[str]:
-    lines = output("/usr/bin/otool", "-L", path).splitlines()[1:]
-    return [line.strip().split(" (compatibility version")[0] for line in lines if line.strip()]
-
-
-def package_firecracker(root: pathlib.Path, env: dict, log: Log, destdir: pathlib.Path) -> pathlib.Path:
-    """Mirror experiments/hvf/distribution/package.py for a DESTDIR-installed logical prefix."""
-    fc = root / "src/Spark"
-    out = root / "out/spark-package"
-    executable = out / "bin/spark"
-    executable.parent.mkdir(parents=True)
-    (out / "lib").mkdir()
-    shutil.copyfile(root / "cargo-target/aarch64-apple-darwin/release/firecracker", executable)
-    executable.chmod(0o755)
-    log.run(["/usr/bin/strip", "-S", executable], env)
-    pending, binaries = [executable], []
-    while pending:
-        binary = pending.pop()
-        binaries.append(binary)
-        for dependency in dependencies(binary):
-            if dependency.startswith(("/usr/lib/", "/System/Library/")):
-                continue
-            if not dependency.startswith(NATIVE_PREFIX + "/lib/"):
-                raise SystemExit(f"unexpected dependency in {binary}: {dependency}")
-            original = destdir / dependency.lstrip("/")
-            library = out / "lib" / original.name
-            if not library.exists():
-                shutil.copyfile(original, library)
-                library.chmod(0o644)
-                pending.append(library)
-            replacement = ("@loader_path/../lib/" if binary == executable else "@loader_path/") + library.name
-            log.run(["/usr/bin/install_name_tool", "-change", dependency, replacement, binary], env)
-        if binary != executable:
-            log.run(["/usr/bin/install_name_tool", "-id", "@loader_path/" + binary.name, binary], env)
-    unsigned = {}
-    for binary in binaries:
-        subprocess.run(["/usr/bin/codesign", "--remove-signature", str(binary)], check=True, capture_output=True)
-        unsigned[binary.relative_to(out).as_posix()] = sha256_file(binary)
-    for binary in binaries:
-        command = ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none"]
-        if binary == executable:
-            command += ["--entitlements", str(fc / "experiments/hvf/entitlements.plist")]
-        log.run([*command, binary], env)
-        log.run(["/usr/bin/codesign", "--verify", "--strict", binary], env)
-        for dependency in dependencies(binary):
-            if not dependency.startswith(("/usr/lib/", "/System/Library/", "@loader_path/")):
-                raise SystemExit(f"non-relocatable dependency: {dependency}")
-    licenses = out / "licenses"
-    licenses.mkdir()
-    saved = dict(os.environ)
-    try:
-        os.environ.clear()
-        os.environ.update(env)
-        sys.path.insert(0, str(fc / "experiments/hvf/distribution"))
-        import rust_notices  # noqa: E402  (loaded from the frozen snapshot)
-        rust_dependencies = rust_notices.collect(licenses / "rust")
-    finally:
-        sys.path.pop(0)
-        os.environ.clear()
-        os.environ.update(saved)
-    shutil.copyfile(fc / "LICENSE", licenses / "firecracker-Apache-2.0.txt")
-    for notice in ("NOTICE", "THIRD-PARTY"):
-        shutil.copyfile(fc / notice, licenses / ("firecracker-" + notice))
-    shutil.copyfile(fc / "src/hvf-vmm/vendor/libslirp/COPYRIGHT", licenses / "libslirp-COPYRIGHT")
-    shutil.copytree(root / "native/glib-2.88.3/LICENSES", licenses / "glib")
-    sources = out / "sources"
-    shutil.copytree(fc / "experiments/hvf/build/distribution/downloads", sources)
-    for archive, member, name in (
-        ("proxy-libintl-0.5.tar.gz", "proxy-libintl-0.5/COPYING", "proxy-libintl-COPYING"),
-        ("pcre2-10.46.tar.bz2", "pcre2-10.46/COPYING", "pcre2-COPYING"),
-        ("libffi-3.5.2.tar.gz", "libffi-3.5.2/LICENSE", "libffi-LICENSE"),
-    ):
-        with tarfile.open(sources / archive) as source_archive:
-            extracted = source_archive.extractfile(member)
-            assert extracted is not None
-            with extracted:
-                (licenses / name).write_bytes(extracted.read())
-    shutil.copytree(fc / "src/hvf-vmm/vendor", sources / "network")
-    shutil.copyfile(fc / "experiments/hvf/distribution/sources.json", out / "native-sources.json")
-    shutil.copyfile(fc / "Cargo.lock", out / "Cargo.lock")
-    shutil.copyfile(fc / "experiments/hvf/distribution/README.md", out / "README.md")
-    snapshot = root / "snapshot-info.json"
-    info = json.loads(snapshot.read_text())
-    manifest = {"format_version": 1, "architecture": "arm64", "minimum_macos": "26.0",
-                "api": "1.0", "signing": "ad-hoc", "notarized": False,
-                "rust": env["RUSTUP_TOOLCHAIN"], "rust_dependencies": rust_dependencies,
-                "sdk": output("/usr/bin/xcrun", "--show-sdk-version"),
-                "compiler": output("/usr/bin/clang", "--version"),
-                "git_commit": info["spark_head"], "dirty": info["spark_dirty"],
-                "source_snapshot_tree_digest": info["tree_digest"],
-                "native_prefix": NATIVE_PREFIX,
-                "unsigned_macho_sha256": unsigned,
-                # Set only by an independent comparison, never by a single build.
-                "reproducibility_verified": False}
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    for path in sorted(out.rglob("*")):
-        if path.is_dir():
-            path.chmod(0o755)
-        elif path.is_file() and path not in binaries:
-            path.chmod(0o644)
-    files = sorted(p for p in out.rglob("*") if p.is_file())
-    (out / "SHA256SUMS").write_text("".join(f"{sha256_file(p)}  {p.relative_to(out).as_posix()}\n" for p in files))
-    return out
 
 
 def cmd_build(args) -> None:
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise SystemExit("reproducible build requires macOS ARM64")
+        raise SystemExit("the macOS bundle builds only on macOS ARM64")
     lock_file = args.lock.resolve()
-    lock = json.loads(lock_file.read_text())
-    drift = check_lock(lock)
-    if drift and not args.allow_toolchain_drift:
-        raise SystemExit("toolchain differs from lock (use a matching environment):\n  " + "\n  ".join(drift))
-    snapshot = args.snapshot.resolve()
-    digest = verify_snapshot(snapshot)
+    lock = load_lock(lock_file)
     root = args.work.resolve()
     if root.exists():
         raise SystemExit(f"build root already exists (refusing to reuse objects): {root}")
-    for ancestor in (root, *root.parents):
-        if (ancestor / ".git").exists():
-            raise SystemExit(f"build root must be outside any git checkout: {ancestor}")
     root.mkdir(parents=True)
+    for name in ("home", "tmp", "toolbin"):
+        (root / name).mkdir()
     log = Log(root / "build.log")
-    epoch = int((snapshot / "source-date-epoch.txt").read_text()) if (snapshot / "source-date-epoch.txt").exists() \
-        else int(args.source_date_epoch)
-    jerboa_head = (snapshot / "jerboa-HEAD.txt").read_text().strip()
-    info = {
-        "tree_digest": digest,
-        "jerboa_head": jerboa_head,
-        "jerboa_dirty": bool((snapshot / "jerboa-status.txt").read_text().strip()),
-        "spark_head": (snapshot / "spark-HEAD.txt").read_text().strip(),
-        "spark_dirty": bool((snapshot / "spark-status.txt").read_text().strip()),
+    goroot = root / "go"
+    # gh checks the build provenance of Spark, the kernel and burrow; it is
+    # the one tool taken from the caller's PATH, and it builds nothing.
+    gh = shutil.which("gh")
+    if gh:
+        (root / "toolbin/gh").symlink_to(gh)
+    env = {
+        "PATH": f"{goroot}/bin:{root / 'toolbin'}:{SYSTEM_PATH}",
+        "HOME": str(root / "home"),
+        "TMPDIR": str(root / "tmp"),
+        "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
+        # As release.yml's build-macos job.
+        "MACOSX_DEPLOYMENT_TARGET": lock["macosx_deployment_target"],
+        # GOROOT pins the compiler and linker even if a PATH entry that
+        # scripts/build-macos.sh adds holds another go; GOTOOLCHAIN=local
+        # forbids switching to a downloaded one.
+        "GOROOT": str(goroot), "GOTOOLCHAIN": "local", "GOENV": "off", "GOTELEMETRY": "off",
+        "GOPATH": str(root / "gopath"), "GOCACHE": str(root / "gocache"), "GOMODCACHE": str(root / "gomodcache"),
+        # Leaves the module cache deletable with the build root; it does not
+        # reach the compiler or the linker.
+        "GOFLAGS": "-modcacherw",
     }
-    (root / "snapshot-info.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
-    safe_extract_snapshot(snapshot / "source-snapshot.tar", root / "src")
-    for required in ("jerboa/go.sum", "Spark/Cargo.lock",
-                     "Spark/experiments/hvf/distribution/sources.json",
-                     "Spark/experiments/hvf/entitlements.plist", "Spark/.cargo/config.toml"):
-        if not (root / "src" / required).is_file():
-            raise SystemExit(f"snapshot lacks required input: {required}")
-    toolbin = root / "toolbin"
-    toolbin.mkdir()
-    env = base_env(root, lock, epoch, toolbin)
+    for name in ("GH_TOKEN",):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    if args.require_provenance:
+        env["REQUIRE_PROVENANCE"] = "1"
+    # Release candidates link the floor their lock records (release.yml passes
+    # JERBOA_MIN_STABLE_GENERATED to scripts/build-macos.sh); without it the
+    # binaries keep the value committed in the source.
+    if args.min_stable_generated:
+        env["JERBOA_MIN_STABLE_GENERATED"] = args.min_stable_generated
 
-    jerboa_dir = build_go(root, env, log, lock, args.version)
-    destdir = build_glib(root, env, log)
-    fc_package = build_firecracker(root, env, log, lock, destdir)
+    src = root / "src/jerboa"
+    commit = clone(args.source.resolve(), args.commit, src, log, env)
+    check_lock_matches(lock, (src / "go.mod").read_text())
+    fetch_go(lock, root, args.go_archive.resolve() if args.go_archive else None)
+    if output(goroot / "bin/go", "version", env=env) != f"go version go{lock['go']['version']} darwin/arm64":
+        raise SystemExit("the unpacked Go does not report the locked version")
 
-    recipe = {name: sha256_file(path) for name, path in (
-        ("scripts/build-macos-reproducible.py", SCRIPT),
-        ("scripts/package-macos-distribution.py", SCRIPT.with_name("package-macos-distribution.py")),
-        ("lock", lock_file))}
-    provenance = {"source_snapshot_tree_digest": digest, "recipe_sha256": recipe,
-                  "jerboa_dirty": info["jerboa_dirty"], "spark_git_commit": info["spark_head"],
-                  "spark_dirty": info["spark_dirty"], "toolchain_matches_lock": not drift}
-    (root / "provenance.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
-    dist = root / "out/distribution"
-    # The Rust kernel and burrow come from rust-kernel.lock of the snapshot,
-    # checked against its digests.
-    runtime = root / "out/runtime"
-    log.run(["bash", root / "src/jerboa/scripts/rust-kernel.sh", runtime], env)
-    log.run([sys.executable, SCRIPT.with_name("package-macos-distribution.py"),
-             "--jerboa-dir", jerboa_dir, "--spark-package", fc_package, "--runtime-dir", runtime,
-             "--output-dir", dist, "--version", args.version, "--source-date-epoch", str(epoch),
-             "--source-root", root / "src/jerboa", "--jerboa-git-commit", jerboa_head,
-             "--provenance-json", root / "provenance.json"], env)
-    bundle = dist / f"jerboa-{args.version}-macos-arm64"
+    # The steps of release.yml's build-macos job, from the commit's own scripts.
+    spark, runtime = root / "spark", root / "rust-kernel"
+    log.run(["bash", "scripts/spark.sh", spark], env, cwd=src)
+    log.run(["bash", "scripts/rust-kernel.sh", runtime], env, cwd=src)
+    log.run(["sh", "scripts/build-macos.sh"], env, cwd=src)
+    version = (src / "VERSION.md").read_text().strip()
+    epoch = output("git", "show", "-s", "--format=%ct", "HEAD", env=env, cwd=src)
+    log.run([sys.executable, "scripts/package-macos-distribution.py", "--jerboa-dir", "dist/macos-arm64",
+             "--spark-dir", spark, "--runtime-dir", runtime,
+             "--output-dir", "dist/macos-distribution", "--version", version,
+             "--source-date-epoch", epoch], env, cwd=src)
+    dist = src / "dist/macos-distribution"
+    bundle = dist / f"jerboa-{version}-macos-arm64"
+    log.run([sys.executable, "scripts/verify-macos-distribution.py", bundle, "--mode", "adhoc"], env, cwd=src)
+    for name in ("jerboa", "jerboad"):
+        built = output(goroot / "bin/go", "version", bundle / "bin" / name, env=env)
+        if not built.endswith(f": go{lock['go']['version']}"):
+            raise SystemExit(f"bin/{name} was not built by the locked Go: {built}")
+
     archive = dist / f"{bundle.name}.tar.gz"
+    recipe = {name: sha256_file(path) for name, path in (
+        ("scripts/build-macos-reproducible.py", SCRIPT), ("lock", lock_file))}
     record = {
-        "format_version": 1,
-        "version": args.version,
+        "format_version": 2,
+        "version": version,
+        "commit": commit,
+        "min_stable_generated": args.min_stable_generated or None,
         "build_root": str(root),
-        "toolchain_drift": drift,
-        "snapshot": info,
         "recipe_sha256": recipe,
+        "go_archive_sha256": lock["go"]["sha256"],
+        "environment": environment(env),
+        "archive": str(archive),
         "archive_sha256": sha256_file(archive),
-        "components": {
-            "jerboa": inventory(jerboa_dir),
-            "spark-package": inventory(fc_package),
-            "bundle": inventory(bundle),
-        },
+        "components": {"bundle": inventory(bundle)},
     }
     (root / "build-record.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"build_root": str(root), "archive": str(archive), "archive_sha256": record["archive_sha256"]}))
@@ -644,25 +292,25 @@ def compare_records(first: dict, second: dict) -> dict:
                 if left.get(key) != right.get(key):
                     differences.append({"component": component, "file": name, "kind": key,
                                         "first": left.get(key), "second": right.get(key)})
-    same_inputs = (first["snapshot"] == second["snapshot"] and first["recipe_sha256"] == second["recipe_sha256"]
-                   and first["version"] == second["version"])
+    inputs = ("version", "commit", "min_stable_generated", "recipe_sha256", "go_archive_sha256")
+    same_inputs = all(first.get(key) == second.get(key) for key in inputs)
+    same_environment = first.get("environment") == second.get("environment")
     distinct_roots = first["build_root"] != second["build_root"]
     counts = {c: len(first["components"].get(c, {})) for c in first["components"]}
     macho = sorted({f"{c}/{n}" for c in first["components"] for n, e in first["components"][c].items() if "unsigned_sha256" in e})
     return {
-        "same_snapshot_and_recipe": same_inputs,
+        "same_inputs": same_inputs,
+        "same_environment": same_environment,
         "distinct_build_roots": distinct_roots,
-        "toolchain_drift": {"first": first["toolchain_drift"], "second": second["toolchain_drift"]},
         "archive_sha256": {"first": first["archive_sha256"], "second": second["archive_sha256"]},
         "archive_equal": first["archive_sha256"] == second["archive_sha256"],
         "files_compared": counts,
         "macho_files": macho,
         "differences": differences,
-        "reproducible": (same_inputs and distinct_roots and not differences
-                         and first["archive_sha256"] == second["archive_sha256"]
-                         and not first["toolchain_drift"] and not second["toolchain_drift"]),
+        "reproducible": (same_inputs and same_environment and distinct_roots and not differences
+                         and first["archive_sha256"] == second["archive_sha256"]),
         "scope": ("signed ad-hoc bytes (sha256) and pre-signature Mach-O bytes (unsigned_sha256) compared per file; "
-                  "valid only for the locked toolchain/host environment"),
+                  "valid only for the recorded commit, locked Go and C toolchain/host environment"),
     }
 
 
@@ -681,21 +329,18 @@ def cmd_compare(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    snap = sub.add_parser("snapshot")
-    snap.add_argument("--pack", type=pathlib.Path, default=PACK, help="directory containing jerboa and Spark")
-    snap.add_argument("--output", type=pathlib.Path, required=True)
-    snap.set_defaults(func=cmd_snapshot)
-    lock = sub.add_parser("lock")
-    lock.add_argument("--output", type=pathlib.Path, required=True)
-    lock.set_defaults(func=cmd_lock)
     build = sub.add_parser("build")
-    build.add_argument("--snapshot", type=pathlib.Path, required=True)
-    build.add_argument("--work", type=pathlib.Path, required=True, help="new build root outside any git checkout")
-    build.add_argument("--version", required=True)
+    build.add_argument("--work", type=pathlib.Path, required=True, help="new build root; must not exist")
+    build.add_argument("--commit", default="HEAD", help="revision of --source to build (default: HEAD)")
+    build.add_argument("--source", type=pathlib.Path, default=JERBOA,
+                       help="Jerboa repository to clone the commit from (default: this checkout)")
     build.add_argument("--lock", type=pathlib.Path, default=DEFAULT_LOCK)
-    build.add_argument("--source-date-epoch", type=int, default=0)
-    build.add_argument("--allow-toolchain-drift", action="store_true",
-                       help="build anyway; the record marks it and compare will refuse to call it reproducible")
+    build.add_argument("--go-archive", type=pathlib.Path,
+                       help="an already downloaded Go archive of the lock; checked against its SHA-256")
+    build.add_argument("--min-stable-generated",
+                       help="stable-manifest floor to link, as the release's signed inventory records it")
+    build.add_argument("--require-provenance", action="store_true",
+                       help="fail unless gh and GH_TOKEN check the build provenance of Spark, the kernel and burrow")
     build.set_defaults(func=cmd_build)
     compare = sub.add_parser("compare")
     compare.add_argument("first", type=pathlib.Path)

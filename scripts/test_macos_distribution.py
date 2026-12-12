@@ -6,7 +6,9 @@ from __future__ import annotations
 import importlib.util
 import hashlib
 import io
+import json
 import pathlib
+import re
 import shutil
 import subprocess
 import tarfile
@@ -181,130 +183,91 @@ REPRO = load_script("build-macos-reproducible.py")
 
 
 class ReproducibleBuildTests(unittest.TestCase):
-    def snapshot_archive(self, directory, members):
-        path = pathlib.Path(directory) / "source-snapshot.tar"
-        with tarfile.open(path, "w") as output:
+    ROOT = SCRIPT_DIR.parent
+
+    def test_lock_pins_the_go_release_builds_with(self):
+        # A stale lock (Go 1.26 against a go.mod that needs 1.27) is what
+        # broke this build once: the lock, go.mod and release.yml move together.
+        lock = REPRO.load_lock(REPRO.DEFAULT_LOCK)
+        go_mod = (self.ROOT / "go.mod").read_text()
+        self.assertEqual(REPRO.required_toolchain(go_mod), lock["go"]["version"])
+        REPRO.check_lock_matches(lock, go_mod)
+        release = (self.ROOT / ".github/workflows/release.yml").read_text()
+        self.assertEqual(set(re.findall(r"go-version: (\S+)", release)), {lock["go"]["version"]})
+        self.assertIn(f"MACOSX_DEPLOYMENT_TARGET: '{lock['macosx_deployment_target']}'", release)
+
+    def test_required_toolchain(self):
+        self.assertEqual(REPRO.required_toolchain("module m\n\ngo 1.27.0\n\ntoolchain go1.27.5\n"), "1.27.5")
+        self.assertEqual(REPRO.required_toolchain("module m\ngo 1.27.0 // comment\n"), "1.27.0")
+        with self.assertRaisesRegex(SystemExit, "no go version"):
+            REPRO.required_toolchain("module m\n")
+        lock = {"go": {"version": "1.26.0"}}
+        with self.assertRaisesRegex(SystemExit, "wants Go 1.27.5, the lock pins 1.26.0"):
+            REPRO.check_lock_matches(lock, "go 1.27.0\ntoolchain go1.27.5\n")
+
+    def test_lock_rejects_a_go_entry_without_a_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "lock.json"
+            for go in ({"version": "1.27.5"}, {"version": "1.27.5", "sha256": "ab"}, {"sha256": "a" * 64}):
+                path.write_text(json.dumps({"format_version": 2, "go": go}))
+                with self.subTest(go=go), self.assertRaisesRegex(SystemExit, "version and a SHA-256"):
+                    REPRO.load_lock(path)
+            path.write_text(json.dumps({"format_version": 1, "fingerprint": {}}))
+            with self.assertRaisesRegex(SystemExit, "format 2"):
+                REPRO.load_lock(path)
+
+    def go_archive(self, directory, members):
+        path = pathlib.Path(directory) / "go.tar.gz"
+        with tarfile.open(path, "w:gz") as output:
             for info, content in members:
                 output.addfile(info, io.BytesIO(content) if content is not None else None)
         return path
 
     @staticmethod
-    def member(name, content=b"x", mode=0o644):
+    def member(name, content=b"x"):
         info = tarfile.TarInfo(name)
         info.size = len(content)
-        info.mode = mode
         return info, content
 
-    def test_manifest_ignores_member_order_and_mtime(self):
-        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
-            a = self.member("jerboa/a", b"one")
-            b = self.member("jerboa/b", b"two", 0o755)
-            first = self.snapshot_archive(one, [a, b])
-            late = self.member("jerboa/a", b"one")
-            late[0].mtime = 12345
-            second = self.snapshot_archive(two, [b, late])
-            self.assertEqual(REPRO.manifest_lines(first), REPRO.manifest_lines(second))
-            self.assertIn(" f 755 jerboa/b", REPRO.manifest_lines(first)[1])
-
-    def test_manifest_detects_dirty_content_change(self):
-        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
-            first = self.snapshot_archive(one, [self.member("jerboa/a", b"clean")])
-            second = self.snapshot_archive(two, [self.member("jerboa/a", b"dirty")])
-            self.assertNotEqual(REPRO.tree_digest(REPRO.manifest_lines(first)),
-                                REPRO.tree_digest(REPRO.manifest_lines(second)))
-
-    def test_snapshot_verification_rejects_tampering(self):
+    def test_go_archive_is_refused_unless_it_is_the_locked_one(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            self.snapshot_archive(directory, [self.member("jerboa/a", b"frozen")])
-            REPRO.finish_snapshot(root)
-            self.assertEqual(REPRO.verify_snapshot(root), (root / "tree-digest.txt").read_text().strip())
-            (root / "tree-digest.txt").write_text("0" * 64 + "\n")
-            with self.assertRaisesRegex(SystemExit, "does not match"):
-                REPRO.verify_snapshot(root)
+            archive = self.go_archive(directory, [self.member("go/VERSION", b"go1.27.5\ntime x\n")])
+            locked = {"go": {"version": "1.27.5", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}}
+            other = {"go": {"version": "1.27.5", "sha256": "0" * 64}}
+            root = pathlib.Path(directory) / "refused"
+            root.mkdir()
+            with self.assertRaisesRegex(SystemExit, "the lock pins"):
+                REPRO.fetch_go(other, root, archive)
+            self.assertEqual(list(root.iterdir()), [])
+            root = pathlib.Path(directory) / "accepted"
+            root.mkdir()
+            self.assertEqual(REPRO.fetch_go(locked, root, archive), root / "go")
+            wrong = {"go": {"version": "1.27.6", "sha256": locked["go"]["sha256"]}}
+            root = pathlib.Path(directory) / "wrong-version"
+            root.mkdir()
+            with self.assertRaisesRegex(SystemExit, "does not hold Go 1.27.6"):
+                REPRO.fetch_go(wrong, root, archive)
 
-    def test_snapshot_extraction_rejects_escapes(self):
-        cases = []
-        parent = self.member("jerboa/../outside")
-        cases.append(([parent], "unsafe snapshot member"))
-        cases.append(([self.member("other/file")], "unexpected snapshot root"))
-        link = tarfile.TarInfo("jerboa/link")
+    def test_go_archive_members_stay_inside_go(self):
+        link = tarfile.TarInfo("go/link")
         link.type = tarfile.SYMTYPE
-        link.linkname = "../../outside"
-        cases.append(([(link, None)], "unsafe snapshot link"))
-        absolute = tarfile.TarInfo("jerboa/abs")
-        absolute.type = tarfile.SYMTYPE
-        absolute.linkname = "/etc/passwd"
-        cases.append(([(absolute, None)], "unsafe snapshot link"))
-        fifo = tarfile.TarInfo("jerboa/fifo")
-        fifo.type = tarfile.FIFOTYPE
-        cases.append(([(fifo, None)], "unsupported"))
-        for members, message in cases:
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
-                archive = self.snapshot_archive(directory, members)
-                target = pathlib.Path(directory) / "extract"
-                target.mkdir()
-                with self.assertRaisesRegex(SystemExit, message):
-                    REPRO.safe_extract_snapshot(archive, target)
-                self.assertEqual(list(target.iterdir()), [])
-
-    def test_snapshot_relative_link_inside_tree_allowed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            link = tarfile.TarInfo("Spark/fuzz/IN")
-            link.type = tarfile.SYMTYPE
-            link.linkname = "../corpus"
-            archive = self.snapshot_archive(directory, [self.member("Spark/corpus"), (link, None)])
-            target = pathlib.Path(directory) / "extract"
-            target.mkdir()
-            REPRO.safe_extract_snapshot(archive, target)
-            self.assertTrue((target / "Spark/fuzz/IN").is_symlink())
-
-    def test_snapshot_chained_links_cannot_escape(self):
-        with tempfile.TemporaryDirectory() as directory:
-            links = []
-            for name, destination in (("jerboa/a", ".."), ("jerboa/b", "a/..")):
-                link = tarfile.TarInfo(name)
-                link.type = tarfile.SYMTYPE
-                link.linkname = destination
-                links.append((link, None))
-            archive = self.snapshot_archive(directory, links + [self.member("jerboa/b/escaped")])
-            target = pathlib.Path(directory) / "extract"
-            target.mkdir()
-            with self.assertRaisesRegex(SystemExit, "unsafe snapshot"):
-                REPRO.safe_extract_snapshot(archive, target)
-            self.assertFalse((pathlib.Path(directory) / "escaped").exists())
-            self.assertEqual(list(target.iterdir()), [])
-
-    def test_snapshot_rejects_link_parents_and_duplicates(self):
-        link = tarfile.TarInfo("jerboa/link")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "directory"
-        for members in (
-            [(link, None), self.member("jerboa/link/file")],
-            [self.member("jerboa/file"), self.member("jerboa/file")],
-        ):
+        link.linkname = "/etc"
+        for members in ([self.member("go/../outside")], [self.member("/go/abs")], [self.member("other/file")],
+                        [(link, None)]):
             with tempfile.TemporaryDirectory() as directory:
-                archive = self.snapshot_archive(directory, members)
-                target = pathlib.Path(directory) / "extract"
-                target.mkdir()
-                with self.assertRaises(SystemExit):
-                    REPRO.safe_extract_snapshot(archive, target)
-                self.assertEqual(list(target.iterdir()), [])
-
-    def test_snapshot_rejects_preexisting_destination(self):
-        with tempfile.TemporaryDirectory() as directory:
-            archive = self.snapshot_archive(directory, [self.member("jerboa/file")])
-            target = pathlib.Path(directory) / "extract"
-            target.mkdir()
-            (target / "jerboa").symlink_to("..")
-            with self.assertRaisesRegex(SystemExit, "empty, non-symlink"):
-                REPRO.safe_extract_snapshot(archive, target)
-            self.assertFalse((pathlib.Path(directory) / "file").exists())
+                archive = self.go_archive(directory, members)
+                lock = {"go": {"version": "1.27.5", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}}
+                root = pathlib.Path(directory) / "root"
+                root.mkdir()
+                with self.subTest(member=members[0][0].name), self.assertRaisesRegex(SystemExit, "unexpected member"):
+                    REPRO.fetch_go(lock, root, archive)
+                self.assertEqual(list(root.iterdir()), [])
+                self.assertFalse((pathlib.Path(directory) / "outside").exists())
 
     @staticmethod
-    def record(root, files, drift=(), archive="a"):
-        return {"build_root": root, "version": "v", "toolchain_drift": list(drift),
-                "snapshot": {"tree_digest": "t"}, "recipe_sha256": {"r": "1"},
+    def record(root, files, environment="e", archive="a", commit="c"):
+        return {"build_root": root, "version": "v", "commit": commit, "min_stable_generated": None,
+                "recipe_sha256": {"r": "1"}, "go_archive_sha256": "g", "environment": {"clang": environment},
                 "archive_sha256": archive, "components": {"bundle": files}}
 
     def test_compare_equal_independent_builds(self):
@@ -320,26 +283,21 @@ class ReproducibleBuildTests(unittest.TestCase):
         self.assertFalse(report["reproducible"])
         self.assertEqual([d["kind"] for d in report["differences"]], ["sha256"])
 
-    def test_compare_refuses_same_root_or_drift(self):
+    def test_compare_refuses_same_root_other_environment_or_commit(self):
         files = {"bin/x": {"sha256": "s", "unsigned_sha256": "u", "mode": "0o755"}}
         self.assertFalse(REPRO.compare_records(self.record("/a", files), self.record("/a", files))["reproducible"])
-        drifted = self.record("/b", files, drift=["files.clt/clang: locked=1 actual=2"])
-        self.assertFalse(REPRO.compare_records(self.record("/a", files), drifted)["reproducible"])
+        report = REPRO.compare_records(self.record("/a", files), self.record("/b", files, environment="other clang"))
+        self.assertFalse(report["same_environment"])
+        self.assertFalse(report["reproducible"])
+        report = REPRO.compare_records(self.record("/a", files), self.record("/b", files, commit="d"))
+        self.assertFalse(report["same_inputs"])
+        self.assertFalse(report["reproducible"])
 
     def test_compare_reports_missing_file(self):
         files = {"bin/x": {"sha256": "s", "unsigned_sha256": "u", "mode": "0o755"}}
         report = REPRO.compare_records(self.record("/a", files), self.record("/b", {}))
         self.assertEqual(report["differences"][0]["kind"], "missing")
         self.assertFalse(report["reproducible"])
-
-    def test_provenance_with_host_path_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "provenance.json"
-            path.write_text('{"build_root": "/private/tmp/build-a"}')
-            with self.assertRaisesRegex(SystemExit, "host path"):
-                PACKAGE.load_provenance(path)
-            path.write_text('{"source_snapshot_tree_digest": "abc"}')
-            self.assertEqual(PACKAGE.load_provenance(path), {"source_snapshot_tree_digest": "abc"})
 
     def test_unsigned_hash_ignores_adhoc_signature(self):
         if not (shutil.which("clang") and shutil.which("codesign")):

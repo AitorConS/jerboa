@@ -55,8 +55,8 @@ RUNTIME_REPOSITORY = 'JerboaVM/Spark'
 CHANGELOG_SCRIPT = Path(__file__).with_name('changelog.py')
 
 # The Spark VMM and the Rust kernel a release ships, pinned in the checkout
-# it is built from. lock() builds Spark for macOS at spark.lock's commit;
-# runtime() downloads every other pinned file and assemble() publishes them
+# it is built from. lock() records spark.lock's commit as the release's Spark
+# source; runtime() downloads every pinned file and assemble() publishes them
 # beside the release, named in its signed manifest: Spark and burrow per
 # platform, the kernel per architecture.
 SPARK_LOCK = Path('spark.lock')
@@ -254,8 +254,8 @@ def check_runtime(revision, release):
     """The hypervisor commit must be the one its release tag points at, on its
     repository's main, with green checks."""
     # The commits API peels an annotated tag to its commit. A lock that pins
-    # the tag object, or another commit, would build a Spark on macOS that is
-    # not the one the other platforms download.
+    # the tag object, or another commit, would record as the release's Spark
+    # source a commit that did not build the binaries it ships.
     tagged = api(f'repos/{RUNTIME_REPOSITORY}/commits/v{release}').get('sha')
     if tagged != revision:
         raise ValueError(f'spark.lock pins commit {revision}, but tag v{release} of {RUNTIME_REPOSITORY} is commit {tagged}; '
@@ -347,8 +347,8 @@ def lock():
     v = version(os.environ['VERSION'])
     if v != 'v' + Path('VERSION.md').read_text().strip():
         raise ValueError('Candidate version must match VERSION.md')
-    # macOS builds Spark from source at the commit of the release spark.lock
-    # pins, which every other platform downloads.
+    # The Spark source of the release: the commit of the release spark.lock
+    # pins, whose binaries every platform downloads.
     value = {'version': v, 'engine_sha': sha(os.environ['GITHUB_SHA']),
              'desktop_sha': sha(os.environ['DESKTOP_SHA']),
              'runtime_sha': read_lock(SPARK_LOCK)['commit'],
