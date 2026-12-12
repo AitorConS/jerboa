@@ -57,7 +57,7 @@ type osProcess struct{ p *os.Process }
 
 func (o *osProcess) kill() error {
 	if err := o.p.Kill(); err != nil {
-		return fmt.Errorf("kill process %d: %w", o.p.Pid, err)
+		return fmt.Errorf("kill process %d: %w", o.p.Pid, ended(o.p, err))
 	}
 	return nil
 }
