@@ -110,23 +110,23 @@ func NewCollectors(version string) *Collectors {
 		}),
 		PushTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "jerboa_push_total",
-			Help: "Total number of image push operations",
+			Help: "Total number of image pushes the daemon attempted",
 		}),
 		PullTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "jerboa_pull_total",
-			Help: "Total number of image pull operations",
+			Help: "Total number of image pulls the daemon attempted",
 		}),
 		PushErrorsTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "jerboa_push_errors_total",
-			Help: "Total number of image push errors",
+			Help: "Total number of image pushes that failed",
 		}),
 		PullErrorsTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "jerboa_pull_errors_total",
-			Help: "Total number of image pull errors",
+			Help: "Total number of image pulls that failed",
 		}),
 		PortForwardsActive: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "jerboa_port_forwards_active",
-			Help: "Number of active port forwarding rules",
+			Help: "Number of published ports forwarded to running VMs",
 		}),
 		StartTime: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "jerboa_start_time_seconds",

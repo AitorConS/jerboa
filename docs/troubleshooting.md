@@ -419,8 +419,8 @@ The program wrote to a path that does not exist in the image.
 dirs = ["/data", "/tmp"]
 ```
 
-`dirs` is also required for **volume mount points** — a volume can only be
-mounted onto a directory that already exists in the image.
+A volume's mount point does not need to be in `dirs`: the kernel makes a
+missing mount point, with the directories above it, when the VM boots.
 
 ### `out of memory` / `failed to allocate`
 
@@ -603,18 +603,27 @@ jerboa volume create pgdata --size 1G \
 jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
 ```
 
-### `volume mount point "..." does not exist in the image`
+### `volume at "..." did not mount (...)`
 
-Volumes mount onto directories that must already exist inside the image. The
-VM runs anyway, with this warning in `jerboa inspect`: the volume did not
-mount, and what the program writes there is lost when the VM stops.
+The kernel could not mount a volume at the path you gave with `-v`, and said
+why on the console (`jerboa logs` shows the line, `mount <path>: <reason>`).
+The VM runs anyway, with this warning in `jerboa inspect`: what the program
+writes to that path goes to the VM's copy of the root disk and is lost when
+the VM stops. A mount point that does not exist in the image is not a cause:
+the kernel makes it.
 
-**Fix**: add the path to `[build] dirs` and rebuild:
+**Fix**: act on the reason in the parentheses.
 
-```toml
-[build]
-dirs = ["/db"]
-```
+- `a name on the way there is not a directory`: the path, or a directory
+  above it, is a file in the image. Mount the volume somewhere else.
+- `holds no file system this kernel reads` or `the file system of disk N does
+  not mount`: the volume's disk is not a Jerboa volume or is damaged. Create
+  it with `jerboa volume create` and seed it again.
+- `the path is not there and what it would be made in is read-only`: the
+  mount point is missing and the directory above it is on a read-only volume.
+  Create the directory in that volume, or mount the volume read-write.
+- `no disk in slot ... or with the label ...`: the kernel found no disk for
+  the volume. Report it as a bug with the output of `jerboa inspect`.
 
 ### `state file ... is not written by compose up for this project`
 
