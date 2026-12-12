@@ -16,6 +16,8 @@ func TestScanNanosHintsMatchesKnownFailures(t *testing.T) {
 		{"Error loading shared library libpq.so.5: No such file or directory", "error loading shared library"},
 		{"FATAL: pre-existing shared memory block (key 5432001) is still in use", "pre-existing shared memory block"},
 		{"write failed: No space left on device", "no space left on device"},
+		// The kernel's own log line, as it prints it.
+		{"[    0.412000] unimplemented system call 400 (args 0x0 0x0 0x0)", "unimplemented system call"},
 	}
 	for _, tt := range tests {
 		hints := scanNanosHints(tt.logs)

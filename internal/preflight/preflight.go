@@ -129,7 +129,7 @@ func CheckImage(binaryPath string, files []pkg.File, entrypoint string) []Findin
 		findings = append(findings, Finding{
 			Severity: Error,
 			Message:  "program is a 32-bit ELF binary",
-			Hint:     "the Nanos kernel only boots 64-bit binaries; rebuild for x86_64 or arm64",
+			Hint:     "the Jerboa kernel only runs 64-bit binaries; rebuild for x86_64 or arm64",
 		})
 	}
 	if f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_AARCH64 {

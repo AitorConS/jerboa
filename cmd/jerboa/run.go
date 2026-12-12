@@ -257,7 +257,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 			}
 
 			if attach {
-				// Collect the serial stream so known Nanos failure signatures can
+				// Collect the serial stream so known guest failure signatures can
 				// be explained once the VM stops (see hints.go).
 				collector := newHintCollector(guestOutput(cmd.OutOrStdout(), raw))
 				if err := client.Attach(cmd.Context(), info.ID, collector); err != nil {
@@ -285,7 +285,7 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().BoolVarP(&detach, "detach", "d", true, "run VM in the background")
 	cmd.Flags().StringVar(&ipAddr, "ip", "", "static IP address (requires --network)")
 	cmd.Flags().StringVar(&network, "network", "", "network name to attach (managed by 'jerboa network'), or \"none\" for no network; on Linux a VM that publishes ports without one joins the \"default\" network, created on first use")
-	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "explicitly emulate an x86 image on macOS (TCG, slower than ARM64/HVF)")
+	cmd.Flags().BoolVar(&emulateX86, "emulate-x86", false, "emulate an x86 image (not available: Spark runs only guests of the host's architecture)")
 	cmd.Flags().StringVar(&healthCheck, "health-check", "", "health check: tcp:PORT or http:PORT:/path")
 	cmd.Flags().StringVar(&restart, "restart", "", "restart policy: never, on-failure, always[:max-retries]")
 	cmd.Flags().StringVar(&verify, "verify", "off", "image signature verification: off, warn, enforce")
@@ -294,8 +294,8 @@ func newRunCmd(socketPath *string) *cobra.Command {
 	cmd.Flags().StringVar(&memoryMax, "memory-max", "", "memory limit (e.g. 512M; Linux hard limit, macOS RSS watchdog)")
 	cmd.Flags().Uint64Var(&diskIOPS, "disk-iops", 0, "disk I/O throttle: max IOPS for boot disk (0=no limit)")
 	cmd.Flags().StringVar(&diskBPS, "disk-bps", "", "disk I/O throttle: max bytes/sec for boot disk (e.g. 10M, 0=no limit)")
-	cmd.Flags().StringVar(&diskIOEngine, "disk-io-engine", "", "host block I/O engine: sync or async (Linux io_uring, 5.10+); default: async on Linux hosts that support it, else sync")
-	cmd.Flags().StringVar(&volumeCache, "volume-cache", "", "volume flush handling: writeback (default, guest fsync is durable) or unsafe (faster, may lose data on host crash)")
+	cmd.Flags().StringVar(&diskIOEngine, "disk-io-engine", "", "host block I/O engine: sync (default; Spark refuses async)")
+	cmd.Flags().StringVar(&volumeCache, "volume-cache", "", "volume flush handling: writeback (default, guest fsync is durable; Spark refuses unsafe)")
 	return cmd
 }
 

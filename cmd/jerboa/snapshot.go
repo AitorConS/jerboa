@@ -14,12 +14,14 @@ import (
 func newSnapshotCmd(socketPath *string, outputFmt *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "snapshot",
-		Short: "Create and restore in-place VM snapshots (Firecracker, Spark)",
+		Short: "Create and restore in-place VM snapshots",
 		Long: `Snapshots capture a running VM attached to a named network (RAM, vCPU and
-device state and its ephemeral root disk) into the daemon's private store,
-with Firecracker on Linux and Spark on macOS. Restore is in place: the same
-stopped VM resumes with its ID, MAC, IP, name, aliases and published ports
-under the daemon's current policy. VMs with volumes are rejected. Established
+device state, its ephemeral root disk and a copy of each volume) into the
+daemon's private store, with Spark on Linux, macOS and Windows. Restore is in
+place: the same stopped VM resumes with its ID, MAC, IP, name, aliases and
+published ports under the daemon's current policy, and is refused if a volume
+changed since the snapshot (see restore --discard-volume-changes). Hosts whose
+VMs get a GICv2 (Raspberry Pi 4 or 5) cannot take snapshots. Established
 TCP connections are not preserved, and snapshots are not portable across
 hosts, CPUs, OS builds or VMM versions.`,
 	}

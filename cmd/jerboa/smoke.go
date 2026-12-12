@@ -12,13 +12,13 @@ import (
 )
 
 // smokeWindow is how long the smoke test observes the freshly booted VM before
-// declaring it healthy. Long enough for Nanos to boot and the program to hit
+// declaring it healthy. Long enough for the kernel to boot and the program to hit
 // its first failure (missing lib, fork attempt, OOM), short enough to keep
 // `build --smoke` interactive.
 const smokeWindow = 8 * time.Second
 
 // runSmokeTest boots the just-built image once, watches its serial output for
-// known Nanos failure signatures, and tears the test VM down again. It returns
+// known guest failure signatures, and tears the test VM down again. It returns
 // an error when the guest hit a recognizable failure or produced no output at
 // all before exiting — both signs the image would not serve traffic.
 //
