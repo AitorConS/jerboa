@@ -130,8 +130,8 @@ jerboa run hello:latest
 jerboa ps
 jerboa logs <vm-id>
 
-# Or run an image from a registry: the first run pulls it and checks its signature
-jerboa run <namespace>/<repository>
+# Or run an official image: the first run pulls it and checks its signature
+jerboa run -p 6379:6379 jerboa/redis
 ```
 
 For networking, volumes, DNS, and compose stacks, see

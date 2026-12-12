@@ -2,17 +2,15 @@
 #
 #   jerboa build ./examples/voltest --name voltest
 #
-# A TFS volume can only be mounted onto a directory that already EXISTS in the
-# root image: Nanos resolves the mount point at boot, before the program runs, so
-# the app's own os.MkdirAll("/data") happens too late. Declaring the mount point
-# here bakes an empty /data into the image so `-v testdata:/data` actually mounts
-# and data persists across VM instances. Without this the volume silently fails
-# to mount and every write is lost when the VM stops.
+# The kernel mounts a volume at boot, before the program runs, and creates the
+# mount point when the image lacks it. Declaring /data here is not required; it
+# keeps the directory in the image, so the program finds it with or without a
+# volume (`-v testdata:/data`).
 
 [build]
 lang = "go"
 
-# Create the empty volume mount point in the image.
+# Keep an empty /data in the image.
 dirs = ["/data"]
 
 [run]
