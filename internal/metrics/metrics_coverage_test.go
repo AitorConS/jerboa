@@ -231,6 +231,41 @@ func TestVMStateUpdater_UpdateCounts(t *testing.T) {
 	require.Contains(t, body, "jerboa_images_total 0")
 }
 
+// Only a running VM forwards its published ports; the gauge follows VMs as
+// they start and stop.
+func TestVMStateUpdater_PortForwardsActive(t *testing.T) {
+	c := NewCollectors("coverage-version")
+	withPorts := func(id string, state vm.State, n int) *vm.VM {
+		v := makeVM(id, state)
+		for i := range n {
+			v.Cfg.PortMaps = append(v.Cfg.PortMaps, vm.PortMap{HostPort: uint16(8000 + i), GuestPort: 80, Protocol: vm.ProtocolTCP})
+		}
+		return v
+	}
+	web := withPorts("web", vm.StateRunning, 2)
+	mgr := &mockManager{vms: []*vm.VM{
+		web,
+		withPorts("db", vm.StateRunning, 1),
+		withPorts("idle", vm.StateRunning, 0),
+		withPorts("booting", vm.StateStarting, 3),
+		withPorts("old", vm.StateStopped, 4),
+		withPorts("new", vm.StateCreated, 5),
+	}}
+	u := NewVMStateUpdater(c, mgr, nil, 10*time.Second)
+	scrape := func() string {
+		rec := httptest.NewRecorder()
+		c.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return rec.Body.String()
+	}
+
+	u.update()
+	require.Contains(t, scrape(), "jerboa_port_forwards_active 3")
+
+	web.State = vm.StateStopped
+	u.update()
+	require.Contains(t, scrape(), "jerboa_port_forwards_active 1")
+}
+
 func TestVMStateUpdater_ImagesTotal_FromImageStore(t *testing.T) {
 	c := NewCollectors("coverage-version")
 	mgr := &mockManager{vms: []*vm.VM{makeVM("a", vm.StateRunning)}}

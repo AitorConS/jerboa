@@ -103,7 +103,8 @@ func (s *Server) createUnique(ctx context.Context, cfg vm.Config) (*vm.VM, error
 }
 
 // SetCollectors attaches Prometheus collectors so VM start/stop/kill RPCs
-// increment lifecycle counters. Optional: nil-safe when metrics are disabled.
+// increment lifecycle counters and Image.Push and Image.Pull the registry
+// counters. Optional: nil-safe when metrics are disabled.
 func (s *Server) SetCollectors(c *metrics.Collectors) {
 	s.collectors = c
 }

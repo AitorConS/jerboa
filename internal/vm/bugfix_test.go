@@ -85,22 +85,42 @@ func TestStart_ResourceLimitApplied_Runs(t *testing.T) {
 // BUG-002: volumes that fail to mount lost data silently.
 // ---------------------------------------------------------------------------
 
+// The lines are the Rust kernel's (crates/kernel/src/fs/mount.rs at the
+// version rust-kernel.lock pins), with klog's timestamp in front.
 func TestDetectMountFailure(t *testing.T) {
+	paths := []string{"/data", "/var/lib/pg"}
 	cases := []struct {
 		log      string
 		wantMP   string
+		wantWhy  string
 		wantFail bool
 	}{
-		{"[0.019557] storage: mount point /data not found\n", "/data", true},
-		{"storage: invalid mount point /var/lib/pg\n", "/var/lib/pg", true},
-		{"[0.02] mounting volume at /data\nboot ok\n", "", false},
-		{"", "", false},
+		{"[    0.019557] mount /data: a name on the way there is not a directory\n",
+			"/data", "a name on the way there is not a directory", true},
+		{"[    0.020000] mount /var/lib/pg: no disk in slot 0 or with the label \"pg\"\r\n",
+			"/var/lib/pg", `no disk in slot 0 or with the label "pg"`, true},
+		{"[    0.020000] mount /data: the file system of disk 1 does not mount: Corrupt\n",
+			"/data", "the file system of disk 1 does not mount: Corrupt", true},
+		// The kernel makes a missing mount point and says where the disk went.
+		{"[    0.020000] /data is disk 1: 1024 MiB, 1000 MiB free\nboot ok\n", "", "", false},
+		// A notice, not a failure: the disk is mounted as it is.
+		{"[    0.020000] mount /data: asked for read-only on a disk that can be written; it is mounted as the disk is\n", "", "", false},
+		// The old C kernel's lines are not the Rust kernel's.
+		{"[0.019557] storage: mount point /data not found\n", "", "", false},
+		// The program printing a mount line of its own.
+		{"mount /data: a name on the way there is not a directory\n", "", "", false},
+		// A path the VM attaches no volume at.
+		{"[    0.020000] mount /other: no such disk\n", "", "", false},
+		{"", "", "", false},
 	}
 	for _, tc := range cases {
-		mp, failed := detectMountFailure([]byte(tc.log))
+		mp, why, failed := detectMountFailure([]byte(tc.log), paths)
 		require.Equal(t, tc.wantFail, failed, "log=%q", tc.log)
 		require.Equal(t, tc.wantMP, mp, "log=%q", tc.log)
+		require.Equal(t, tc.wantWhy, why, "log=%q", tc.log)
 	}
+	_, _, failed := detectMountFailure([]byte("[    0.02] mount /data: no such disk\n"), nil)
+	require.False(t, failed, "a VM with no volumes has no mount to fail")
 }
 
 func TestWatchVolumeMounts_SurfacesFailureAsWarning(t *testing.T) {
@@ -109,10 +129,10 @@ func TestWatchVolumeMounts_SurfacesFailureAsWarning(t *testing.T) {
 	defer func() { mountCheckInterval = old }()
 
 	v := &VM{ID: "mnt", done: make(chan struct{})}
-	_, _ = v.logBuf.Write([]byte("[0.02] storage: mount point /data not found\n"))
+	_, _ = v.logBuf.Write([]byte("[    0.020000] mount /data: a name on the way there is not a directory\n"))
 
 	done := make(chan struct{})
-	go func() { watchVolumeMounts(context.Background(), v); close(done) }()
+	go func() { watchVolumeMounts(context.Background(), v, []string{"/data"}); close(done) }()
 
 	select {
 	case <-done: // watcher returns after recording the warning
@@ -121,7 +141,8 @@ func TestWatchVolumeMounts_SurfacesFailureAsWarning(t *testing.T) {
 	}
 	warnings := v.Warnings()
 	require.Len(t, warnings, 1)
-	require.Contains(t, warnings[0], "/data")
+	require.Contains(t, warnings[0], `"/data"`)
+	require.Contains(t, warnings[0], "a name on the way there is not a directory")
 }
 
 func TestWatchVolumeMounts_NoFailure_NoWarning(t *testing.T) {
@@ -130,11 +151,11 @@ func TestWatchVolumeMounts_NoFailure_NoWarning(t *testing.T) {
 	defer func() { mountCheckInterval = old }()
 
 	v := &VM{ID: "ok", done: make(chan struct{})}
-	_, _ = v.logBuf.Write([]byte("[0.02] mounting volume at /data\nvoltest boot\n"))
+	_, _ = v.logBuf.Write([]byte("[    0.020000] /data is disk 1: 1024 MiB, 1000 MiB free\nvoltest boot\n"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { watchVolumeMounts(ctx, v); close(done) }()
+	go func() { watchVolumeMounts(ctx, v, []string{"/data"}); close(done) }()
 	// Let it poll a few times, then stop it and confirm no warning was recorded.
 	time.Sleep(50 * time.Millisecond)
 	cancel()
