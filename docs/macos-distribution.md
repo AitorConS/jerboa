@@ -113,13 +113,48 @@ released Spark, kernel and `burrow`.
 
 ## Reproducible source build
 
-`scripts/build-macos-reproducible.py` (`snapshot`, `lock`, `build`, `compare`)
-predates the switch to the released Spark binary: it still compiles Spark and
-glib from a sibling `Spark` checkout, its toolchain lock
-(`scripts/macos-reproducible-lock.json`) pins Go 1.26.0, older than the Go
-1.27 that `go.mod` requires, and its `build` step calls the packaging command
-with `--spark-package`, which the packager no longer takes. It does not
-produce a bundle as it stands, and no release uses it.
+`scripts/build-macos-reproducible.py build` rebuilds, from a commit, the bundle
+the `build-macos` job of `release.yml` packages. It clones the commit into a new
+build root (uncommitted changes are not part of it, and the binaries carry the
+same Git stamp as the release's), installs the Go toolchain
+`scripts/macos-reproducible-lock.json` pins (Go 1.27.5, the version
+`release.yml` and `go.mod` name, refused unless the archive has the SHA-256
+go.dev publishes for it), and then runs the job's steps from the commit's own
+scripts: `scripts/spark.sh` and `scripts/rust-kernel.sh` fetch the Spark, kernel
+and `burrow` the locks pin, `scripts/build-macos.sh` builds `jerboa` and
+`jerboad`, and the packaging and ad-hoc verification commands run with the
+job's flags. Only `jerboa` and `jerboad` are compiled; nothing else of the
+bundle is built from source. `compare` checks two build records file by file,
+signed and pre-signature bytes:
+
+```sh
+export GH_TOKEN=$(gh auth token)   # optional: also checks build provenance
+python3 scripts/build-macos-reproducible.py build --work /tmp/jerboa-repro-a --require-provenance
+python3 scripts/build-macos-reproducible.py build --work /tmp/jerboa-repro-b --require-provenance
+python3 scripts/build-macos-reproducible.py compare /tmp/jerboa-repro-a /tmp/jerboa-repro-b
+```
+
+`--commit` picks another revision (`HEAD` by default) and `--go-archive`
+reuses a Go archive already downloaded, still checked against the lock. A
+release links the stable-manifest floor its signed inventory records as
+`min_stable_generated`; pass it with `--min-stable-generated` to rebuild that
+release's `jerboa` and `jerboad`, which are published as
+`cli/vVERSION/jerboa-darwin-arm64` and `daemon/vVERSION/jerboad-darwin-arm64`.
+Each build root holds `build.log` and `build-record.json`; the bundle and its
+archive are under `src/jerboa/dist/macos-distribution`.
+
+`jerboa` and `jerboad` link C code through cgo, so their bytes also depend on
+the Apple clang and SDK, and the archive's on the zlib of the Python that runs
+the script. The record notes them, and `compare` calls two builds reproducible
+only when those match as well. Two builds of one commit on the same Mac, in
+different build roots, produce the same archive byte for byte; a build matches
+the release's binaries only where its clang and SDK are the ones of the
+`macos-26` runner that built them.
+
+When `go.mod` moves to a new Go, update the lock with the SHA-256 that
+`https://go.dev/dl/?mode=json` lists for `goVERSION.darwin-arm64.tar.gz`, and
+`release.yml` with it: the build and `scripts/test_macos_distribution.py`
+refuse a lock that disagrees with them.
 
 ## Verification
 

@@ -368,8 +368,8 @@ func (m *FirecrackerManager) Start(ctx context.Context, id string) error {
 	go m.monitor(v, cmd, exit, sockPath, cfgPath, vmmLog, rootfs)
 	// Watch the boot log for a volume that fails to mount, so the silent
 	// data-loss case surfaces as a visible warning instead of vanishing writes.
-	if len(v.Cfg.Volumes) > 0 {
-		go watchVolumeMounts(ctx, v)
+	if paths := volumeGuestPaths(v.Cfg.Volumes); len(paths) > 0 {
+		go watchVolumeMounts(ctx, v, paths)
 	}
 	return nil
 }

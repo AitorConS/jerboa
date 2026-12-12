@@ -22,7 +22,7 @@ jobs:
     outputs:
       version: ${{ steps.lock.outputs.version }}
       desktop_sha: ${{ steps.lock.outputs.desktop_sha }}
-      # The Spark commit macOS builds: the one spark.lock pins.
+      # The Spark commit of the release: the one spark.lock pins.
       runtime_sha: ${{ steps.lock.outputs.runtime_sha }}
       # The generation time of the stable manifest that is live now: every
       # jerboa and jerboad of this candidate is built to refuse an older one.

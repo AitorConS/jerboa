@@ -263,8 +263,8 @@ And every directory the program writes to must **exist in the image**:
 dirs = ["/data", "/tmp/cache"]
 ```
 
-`dirs` is also how you create **volume mount points**: a volume can only be
-mounted onto a directory that already exists in the root image.
+A volume's mount point need not be in `dirs`: the kernel makes a missing
+mount point, with the directories above it, when the VM boots.
 
 ## Preflight Checks
 
@@ -382,7 +382,7 @@ disk_size = "1G"         # minimum file system and boot disk size (free space fo
                          # runtime writes); empty chunks are not pushed
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
                          # (node/python/raw); `jerboa build --size-report` shows what is left
-dirs = ["/data"]         # empty directories to create (mount points, scratch paths)
+dirs = ["/data"]         # empty directories to create (scratch paths)
 install_scripts = false  # let npm run dependencies' install scripts (off by default)
 sandbox = true           # confine build steps on the build machine (default true;
                          # false needs `jerboa build --allow-unsandboxed`)
