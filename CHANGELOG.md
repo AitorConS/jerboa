@@ -30,6 +30,19 @@ upgraded in place: their history is in the git history of this file.
   `jerboa run --emulate-x86`, `--disk-io-engine` and `--volume-cache` now says
   what Spark does: snapshots work on every platform, with volumes, and Spark
   refuses x86 emulation, `async` disk I/O and the `unsafe` volume cache.
+- **A volume that does not mount is warned about again.** `jerboa inspect`
+  looked for the old kernel's `storage: mount point` lines, which the Rust
+  kernel never prints, so a volume that failed to mount went unnoticed and its
+  writes were lost on stop. It now reads the Rust kernel's
+  `mount <path>: <reason>` line and shows the reason in the warning. A mount
+  point missing from the image is no longer a failure: the kernel makes it, so
+  it need not be listed in `[build] dirs`.
+- **The registry and port-forward metrics count.** `jerboa_push_total`,
+  `jerboa_pull_total`, `jerboa_push_errors_total` and
+  `jerboa_pull_errors_total` follow the daemon's pushes and pulls, and
+  `jerboa_port_forwards_active` the published ports of running VMs; they
+  stayed at 0. `jerboa_vm_restarts_total` already counted restarts by the
+  restart policy, which the docs now say.
 
 ## [0.1.0] - 2026-12-11
 

@@ -73,19 +73,6 @@ def command_output(*argv: str) -> str:
     return subprocess.check_output(argv, text=True).strip()
 
 
-def load_provenance(path: pathlib.Path) -> dict:
-    """Load build provenance, rejecting host paths that would make bundles build-root dependent."""
-    require_file(path, "provenance JSON")
-    text = path.read_text()
-    value = json.loads(text)
-    if not isinstance(value, dict):
-        raise SystemExit("provenance JSON must be an object")
-    for marker in ("/Users/", "/private/", "/tmp/", "/var/folders/", "/home/"):
-        if marker in text:
-            raise SystemExit(f"provenance JSON contains a host path ({marker}); it must be build-root independent")
-    return value
-
-
 def files_under(root: pathlib.Path):
     return sorted(
         (path for path in root.rglob("*") if path.is_file() and not path.is_symlink()),
@@ -156,8 +143,6 @@ def main() -> None:
                         help="Jerboa source tree providing LICENSE, NOTICE and THIRD_PARTY_LICENSES-go.txt "
                              "(default: this checkout)")
     parser.add_argument("--jerboa-git-commit", help="commit recorded in the manifest (default: git rev-parse HEAD)")
-    parser.add_argument("--provenance-json", type=pathlib.Path,
-                        help="source-build provenance to embed; must not contain build paths or times")
     args = parser.parse_args()
 
     if not args.version or "/" in args.version or args.source_date_epoch < 0:
@@ -179,7 +164,6 @@ def main() -> None:
         if path.parent != args.runtime_dir.resolve():
             raise SystemExit(f"{name} must be a file of the runtime directory: {path}")
         require_file(path, f"runtime {name}")
-    provenance = load_provenance(args.provenance_json) if args.provenance_json else None
     provenance_commit = args.jerboa_git_commit or command_output("git", "rev-parse", "HEAD")
     if len(provenance_commit) != 40 or any(c not in "0123456789abcdef" for c in provenance_commit):
         raise SystemExit(f"invalid Jerboa git commit: {provenance_commit}")
@@ -220,11 +204,6 @@ def main() -> None:
         },
         "reproducibility_scope": "deterministic staging/archive for identical input bytes; reused inputs are not rebuilt",
     }
-    if provenance is not None:
-        manifest["source_build"] = provenance
-        manifest["reproducibility_scope"] = (
-            "compiled from the recorded source snapshot with the pinned toolchain lock; bit-for-bit equality "
-            "is established only by comparing independent builds in that locked environment")
     (bundle / "distribution-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     normalize_modes(bundle)
     write_checksums(bundle)

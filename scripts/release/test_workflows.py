@@ -233,7 +233,7 @@ class WorkflowContracts(unittest.TestCase):
   text=(ROOT/'.github/workflows/release.yml').read_text()
   self.assertIn('min_stable_generated: ${{ steps.lock.outputs.min_stable_generated }}',text.split('  validate:\n',1)[0])
   builds=0
-  for path in [ROOT/'.github/workflows/release.yml',ROOT/'scripts/build-macos.sh',ROOT/'scripts/build-macos-reproducible.py']:
+  for path in [ROOT/'.github/workflows/release.yml',ROOT/'scripts/build-macos.sh']:
    source=path.read_text()
    # A build command, with its continuation lines.
    for command in re.findall(r'(?m)^.*\bgo[", ]+build\b(?:.*\\\n)*.*$',source):
@@ -244,7 +244,13 @@ class WorkflowContracts(unittest.TestCase):
    if path.suffix!='.yml':
     self.assertIn(flag.split('=')[0]+'=',source)
     self.assertIn('JERBOA_MIN_STABLE_GENERATED',source)
-  self.assertEqual(builds,5)
+  self.assertEqual(builds,4)
+  # The reproducible macOS build compiles nothing itself: it runs
+  # build-macos.sh, so the floor must reach that script.
+  repro=(ROOT/'scripts/build-macos-reproducible.py').read_text()
+  self.assertNotRegex(repro,r'\bgo[", ]+build\b')
+  self.assertIn('"scripts/build-macos.sh"',repro)
+  self.assertIn('env["JERBOA_MIN_STABLE_GENERATED"] = args.min_stable_generated',repro)
   def job(name,next_job):return text.split('  '+name+':\n',1)[1].split('  '+next_job+':\n',1)[0]
   self.assertIn('MIN_STABLE_GENERATED: ${{ needs.inputs.outputs.min_stable_generated }}',job('build-release','build-macos'))
   self.assertEqual(job('build-release','build-macos').count(flag+'${MIN_STABLE_GENERATED}'),2)

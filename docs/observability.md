@@ -54,16 +54,17 @@ The daemon exports these metrics:
 |---|---|
 | `jerboa_vms_created_total`, `jerboa_vms_starting_total`, `jerboa_vms_running_total`, `jerboa_vms_stopping_total`, `jerboa_vms_stopped_total` | VMs currently in each state (gauges, despite the suffix) |
 | `jerboa_vm_starts_total`, `jerboa_vm_stops_total`, `jerboa_vm_errors_total` | VM lifecycle events |
+| `jerboa_vm_restarts_total` | Restarts of a stopped VM by its restart policy (`--restart`) |
+| `jerboa_push_total`, `jerboa_pull_total` | Image pushes and pulls the daemon attempted (`jerboa push`, `jerboa pull`, and `jerboa run` of an image it pulls; not `jerboa push --index`, which the CLI writes itself) |
+| `jerboa_push_errors_total`, `jerboa_pull_errors_total` | Those pushes and pulls that failed |
+| `jerboa_port_forwards_active` | Published ports (`-p`) of running VMs, which the host forwards to them |
 | `jerboa_images_total` | Images in the store |
 | `jerboa_build_info` | The daemon's version, as the `version` label |
 | `jerboa_start_time_seconds` | When the daemon started (Unix time) |
 
-The VM state gauges and `jerboa_images_total` are refreshed every 5 seconds.
-`jerboa_vm_restarts_total`, `jerboa_push_total`, `jerboa_pull_total`,
-`jerboa_push_errors_total`, `jerboa_pull_errors_total` and
-`jerboa_port_forwards_active` are also registered, but nothing updates them
-yet, so they stay at 0. Networks are the daemon's own switch, so there is no
-`jerboa_bridge_count`.
+The VM state gauges, `jerboa_port_forwards_active` and `jerboa_images_total`
+are refreshed every 5 seconds. Networks are the daemon's own switch, so there
+is no `jerboa_bridge_count`.
 
 ## Tracing
 

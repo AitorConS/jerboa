@@ -31,8 +31,8 @@ import (
 const logFile = "/data/log.txt"
 
 func main() {
-	// Ensure the data directory exists — the volume mount point may not be
-	// pre-created inside the guest filesystem.
+	// Without a volume, /data is the image's own directory; make sure it is
+	// there either way.
 	if err := os.MkdirAll("/data", 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "cannot create /data: %v\n", err)
 		os.Exit(1)

@@ -31,6 +31,23 @@ func (s *Server) registryEnabled() *api.RPCError {
 
 func rpcErr(err error) *api.RPCError { return &api.RPCError{Code: -32000, Message: err.Error()} }
 
+// countTransfer counts a push or a pull the daemon attempted and, when
+// failed, its failure, for jerboa_push_total, jerboa_pull_total and their
+// _errors_total.
+func (s *Server) countTransfer(push, failed bool) {
+	if s.collectors == nil {
+		return
+	}
+	total, errs := s.collectors.PullTotal, s.collectors.PullErrorsTotal
+	if push {
+		total, errs = s.collectors.PushTotal, s.collectors.PushErrorsTotal
+	}
+	total.Inc()
+	if failed {
+		errs.Inc()
+	}
+}
+
 func (s *Server) handleImageTag(params json.RawMessage) (any, *api.RPCError) {
 	if s.imgStore == nil {
 		return nil, &api.RPCError{Code: -32601, Message: "method not found: Image.Tag (image store disabled)"}
@@ -46,10 +63,11 @@ func (s *Server) handleImageTag(params json.RawMessage) (any, *api.RPCError) {
 	return imageManifestResult(m), nil
 }
 
-func (s *Server) handleImagePush(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
+func (s *Server) handleImagePush(ctx context.Context, params json.RawMessage) (_ any, rerr *api.RPCError) {
 	if e := s.registryEnabled(); e != nil {
 		return nil, e
 	}
+	defer func() { s.countTransfer(true, rerr != nil) }()
 	var p api.ImagePushParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
@@ -82,10 +100,11 @@ func (s *Server) handleImagePush(ctx context.Context, params json.RawMessage) (a
 	}, nil
 }
 
-func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (any, *api.RPCError) {
+func (s *Server) handleImagePull(ctx context.Context, params json.RawMessage) (_ any, rerr *api.RPCError) {
 	if e := s.registryEnabled(); e != nil {
 		return nil, e
 	}
+	defer func() { s.countTransfer(false, rerr != nil) }()
 	var p api.ImagePullParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &api.RPCError{Code: -32602, Message: "invalid params: " + err.Error()}
