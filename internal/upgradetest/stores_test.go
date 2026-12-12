@@ -38,26 +38,31 @@ func TestFixturesCoverTheLatestRelease(t *testing.T) {
 	version, err := os.ReadFile(filepath.Join("..", "..", "VERSION.md"))
 	require.NoError(t, err)
 	current := "v" + string(trimSpace(version))
-	var newest string
+	var newest *upgradetest.Fixture
 	for _, f := range upgradetest.All(t) {
 		if f.OS == "linux" {
-			newest = f.Version // All is sorted, oldest first
+			newest = f // All is sorted, oldest first
 		}
 	}
-	require.NotEmpty(t, newest, "no Linux fixture is committed")
+	require.NotNil(t, newest, "no Linux fixture is committed")
+	record := "record the released version with scripts/upgrade/make-fixture-docker.sh <version> on a Linux host " +
+		"with KVM and commit internal/upgradetest/testdata"
+	if newest.CKernel() {
+		// The version line restarted at 0.1.0 after v0.64.0, and nothing of
+		// the old line is upgraded in place: 0.1.0 has no release of its line
+		// before it to record. Once it is published, 0.1.1 asks for its
+		// fixture.
+		assert.Equal(t, "v0.1.0", current,
+			"VERSION.md is %s but no Linux upgrade fixture of the 0.1 line is committed: %s", current, record)
+		return
+	}
 	major, minor, patch := parseVersion(t, current)
-	nMajor, nMinor, nPatch := parseVersion(t, newest)
+	nMajor, nMinor, nPatch := parseVersion(t, newest.Version)
 	// The fixture of X.Y.Z is recorded once X.Y.Z is published, so while
 	// VERSION.md already names the next release the newest fixture is one
 	// release behind: the same minor, or the minor before it.
 	behind := major == nMajor && (minor == nMinor && patch >= nPatch || minor == nMinor+1)
-	// The version line restarted at 0.1.0 after v0.64.0, and nothing of the
-	// old line is upgraded in place: 0.1.0 has no release of its line before
-	// it to record. Once it is published, 0.1.1 asks for its fixture.
-	restarted := major == 0 && minor == 1 && patch == 0 && nMajor == 0 && nMinor > 1
-	assert.True(t, behind || restarted,
-		"VERSION.md is %s but the newest Linux upgrade fixture is %s: record the released version with "+
-			"scripts/upgrade/make-fixture-docker.sh <version> and commit internal/upgradetest/testdata", current, newest)
+	assert.True(t, behind, "VERSION.md is %s but the newest Linux upgrade fixture is %s: %s", current, newest.Version, record)
 }
 
 func trimSpace(b []byte) []byte {
@@ -108,11 +113,15 @@ func TestRestoreGivesBackTheRecordedState(t *testing.T) {
 	})
 }
 
-// The released homes are of the C kernel, which Jerboa no longer runs. Their
-// images are refused with the way out (rebuild them), never listed as
-// runnable, and opening the store deletes none of what the release wrote.
+// The homes of the line before 0.1.0 are of the C kernel, which Jerboa no
+// longer runs. Their images are refused with the way out (rebuild them), never
+// listed as runnable, and opening the store deletes none of what the release
+// wrote.
 func TestCKernelImagesAreRefusedNotDeleted(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
+		if !f.CKernel() {
+			t.Skipf("%s built its images for the Rust kernel: see TestImagesSurvive", f.Version)
+		}
 		root := filepath.Join(f.Data(), "images")
 		store, err := image.NewStore(root)
 		require.NoError(t, err)
@@ -134,11 +143,48 @@ func TestCKernelImagesAreRefusedNotDeleted(t *testing.T) {
 	})
 }
 
+// TestImagesSurvive opens the image store of a release of the 0.1 line: every
+// image it listed is listed again, under the same names, with the same disk,
+// and resolves to it.
+func TestImagesSurvive(t *testing.T) {
+	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
+		if f.CKernel() {
+			t.Skipf("%s built its images for the C kernel: see TestCKernelImagesAreRefusedNotDeleted", f.Version)
+		}
+		root := filepath.Join(f.Data(), "images")
+		store, err := image.NewStore(root)
+		require.NoError(t, err)
+		require.NotEmpty(t, f.Expected.Images)
+		manifests, err := store.List()
+		require.NoError(t, err)
+		listed := map[string]string{}
+		for _, m := range manifests {
+			listed[m.Ref()] = m.DiskDigest
+		}
+		require.Len(t, listed, len(f.Expected.Images))
+		for _, m := range f.Expected.Images {
+			ref := str(m, "name") + ":" + str(m, "tag")
+			assert.Equal(t, str(m, "disk_digest"), listed[ref], ref)
+			got, disk, err := store.Get(ref)
+			require.NoError(t, err, ref)
+			assert.Equal(t, str(m, "disk_digest"), got.DiskDigest, ref)
+			assert.FileExists(t, disk, ref)
+		}
+		old, err := store.CKernelRefs()
+		require.NoError(t, err)
+		assert.Empty(t, old)
+		for _, dir := range f.Expected.ImageDirs {
+			assert.DirExists(t, filepath.Join(root, dir), "the released image is left on disk")
+		}
+	})
+}
+
 // TestImageNamesAreRebuiltFromAReleasedStore damages refs.json: names are
-// rebuilt from the manifests on disk. Images of the C kernel keep their
-// names, so they stay reported and removable with jerboa rmi, and prune
-// does not take their disks for unnamed ones; none is listed as runnable.
-// Rebuilding deletes no image directory.
+// rebuilt from the manifests on disk, and prune does not take a named disk
+// for an unnamed one. Images of the C kernel keep their names, so they stay
+// reported and removable with jerboa rmi; none is listed as runnable. Those
+// of the 0.1 line are listed as before. Rebuilding deletes no image
+// directory.
 func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		root := filepath.Join(f.Data(), "images")
@@ -151,13 +197,18 @@ func TestImageNamesAreRebuiltFromAReleasedStore(t *testing.T) {
 				require.NoError(t, err)
 				old, err := store.CKernelRefs()
 				require.NoError(t, err)
-				assert.Len(t, old, len(refs), "every rebuilt name is of an image of the C kernel")
 				for _, m := range f.Expected.Images {
 					assert.Contains(t, refs, str(m, "name")+":"+str(m, "tag"))
 				}
 				manifests, err := store.List()
 				require.NoError(t, err)
-				assert.Empty(t, manifests)
+				if f.CKernel() {
+					assert.Len(t, old, len(refs), "every rebuilt name is of an image of the C kernel")
+					assert.Empty(t, manifests)
+				} else {
+					assert.Empty(t, old)
+					assert.Len(t, manifests, len(f.Expected.Images), "every image is listed again")
+				}
 				unnamed, err := store.Unreferenced(func(string) bool { return false })
 				require.NoError(t, err)
 				for _, digest := range refs {
@@ -353,16 +404,18 @@ func TestCredentialsAndSettingsSurvive(t *testing.T) {
 		want := f.Expected.Config
 		assert.Equal(t, want.Endpoint, cfg.Daemon.Endpoint)
 		assert.Equal(t, want.Token, cfg.Daemon.Token)
+		assert.Equal(t, want.LogFormat, cfg.Daemon.LogFormat)
 		if want.Endpoint != "" {
 			assert.Equal(t, want.Endpoint, config.ResolveEndpoint(""))
 			assert.Equal(t, want.Token, config.ResolveToken())
 		}
 		// A setting changed after the upgrade does not drop the others.
-		cfg.Daemon.LogFormat = "json"
+		cfg.Daemon.MetricsAddr = "127.0.0.1:9090"
 		require.NoError(t, config.Save(config.DefaultPath(), cfg))
 		cfg, err = config.Load(config.DefaultPath())
 		require.NoError(t, err)
-		assert.Equal(t, "json", cfg.Daemon.LogFormat)
+		assert.Equal(t, "127.0.0.1:9090", cfg.Daemon.MetricsAddr)
+		assert.Equal(t, want.LogFormat, cfg.Daemon.LogFormat)
 		assert.Equal(t, want.Endpoint, cfg.Daemon.Endpoint)
 		assert.Equal(t, want.Token, cfg.Daemon.Token)
 	})

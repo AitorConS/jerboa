@@ -9,10 +9,16 @@
 // what that version answered about them (fixture.json). Nothing in a fixture
 // is written by hand. Record one for every release:
 //
-//	scripts/upgrade/make-fixture-docker.sh v0.60.0        # Linux, in a container
-//	python3 scripts/upgrade/make-fixture.py --version v0.60.0 \
-//	    --bin-dir ".../Jerboa Desktop.app/Contents/Resources/bin" \
-//	    --out internal/upgradetest/testdata                 # macOS
+//	scripts/upgrade/make-fixture-docker.sh v0.1.0         # Linux with KVM, in a container
+//	python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
+//	    --out internal/upgradetest/testdata                 # macOS, natively
+//
+// The fixtures of v0.55.1 to v0.63.0 are of the line before Jerboa restarted
+// at 0.1.0 (the C kernel on QEMU and Firecracker). That line is not an
+// upgrade source: their homes are kept to show that the current code refuses
+// their images by name and loses none of their data. Their version numbers
+// are higher than those of the 0.1 line, so a fixture is ordered by its line
+// first (CKernel), then by its version.
 //
 // The state names absolute paths, and a compose project is identified by a
 // hash of its path, so a fixture is restored where it was recorded: a fixed
@@ -114,9 +120,12 @@ type Expected struct {
 		Unused string `json:"unused"`
 	} `json:"replaced_images"`
 	Config struct {
+		// Hypervisor is the setting of the line before 0.1.0; empty since.
 		Hypervisor string `json:"hypervisor"`
 		Endpoint   string `json:"endpoint"`
 		Token      string `json:"token"`
+		// LogFormat is set with the released CLI from 0.1.0 on.
+		LogFormat string `json:"log_format"`
 	} `json:"config"`
 	Compose struct {
 		File      string           `json:"file"`
@@ -142,6 +151,10 @@ type Fixture struct {
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
 	Hypervisor string `json:"hypervisor"`
+	// Kernel is "rust" for a release of the 0.1 line and later, and empty for
+	// one of the line before it, whose fixtures were recorded with the C
+	// kernel before this field existed.
+	Kernel string `json:"kernel"`
 	// Root is where the state was recorded and is restored.
 	Root          string   `json:"root"`
 	ArchiveSHA256 string   `json:"archive_sha256"`
@@ -158,9 +171,16 @@ func (f *Fixture) Data() string { return filepath.Join(f.Home(), ".jerboa") }
 // SQLiteHome is the home directory whose daemon ran with --vm-store sqlite.
 func (f *Fixture) SQLiteHome() string { return filepath.Join(f.Root, "home-sqlite") }
 
-// Before reports whether the fixture is of a release older than version
-// ("v0.56.0"), for what a later release changed on purpose.
-func (f *Fixture) Before(version string) bool { return versionLess(f.Version, version) }
+// CKernel reports whether the fixture is of the line before the restart at
+// 0.1.0, whose images are of the C kernel that Jerboa no longer runs.
+func (f *Fixture) CKernel() bool { return f.Kernel == "" }
+
+// Before reports whether the fixture is of a release of the line before
+// 0.1.0 older than version ("v0.56.0"), for what a later release of that line
+// changed on purpose. A fixture of the 0.1 line is after all of them.
+func (f *Fixture) Before(version string) bool {
+	return f.CKernel() && versionLess(f.Version, version)
+}
 
 // VMNames returns the recorded VM names, sorted.
 func (f *Fixture) VMNames() []string {
@@ -172,7 +192,8 @@ func (f *Fixture) VMNames() []string {
 	return names
 }
 
-// All returns every committed fixture, oldest version first.
+// All returns every committed fixture, oldest first: those of the line
+// before 0.1.0, then those of the 0.1 line, each by version.
 func All(t testing.TB) []*Fixture {
 	t.Helper()
 	entries, err := testdata.ReadDir("testdata")
@@ -197,7 +218,12 @@ func All(t testing.TB) []*Fixture {
 		}
 		out = append(out, f)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return versionLess(out[i].Version, out[j].Version) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CKernel() != out[j].CKernel() {
+			return out[i].CKernel()
+		}
+		return versionLess(out[i].Version, out[j].Version)
+	})
 	return out
 }
 
