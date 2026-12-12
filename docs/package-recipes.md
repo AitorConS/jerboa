@@ -132,7 +132,7 @@ The script must leave:
 
 - `dist/pkg/<name>/<version>/<binary>` — the program. `<binary>` is the
   package name unless `archive-package.py` maps it (`python` → `python3`,
-  `redis` → `redis-server`, `sqlite` → `sqlite3`).
+  `redis` → `redis-server`, `sqlite` → `sqlite3`, `valkey` → `valkey-server`).
 - `dist/pkg/<name>/<version>/rootfs/` — optional. Files the program needs at
   runtime, laid out at their final guest paths (for example
   `rootfs/usr/local/lib/python3.12/`). When it exists, the program is placed

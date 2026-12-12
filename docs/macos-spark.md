@@ -1,18 +1,23 @@
 ---
 layout: default
 title: Spark on macOS
-description: "Run jerboa on Spark, Jerboa's own Firecracker-compatible VMM, on Hypervisor.framework on macOS."
+description: "Run jerboa on Spark, Jerboa's own VMM, on Hypervisor.framework on macOS: the pinned Spark release, the Rust kernel, networking limits and verification."
 parent: macOS Apple Silicon
 nav_order: 10
 ---
 
 # Spark on macOS
 
-Spark is Jerboa's own VMM and the only hypervisor on every platform. It speaks
-the Firecracker API and runs on Apple's Hypervisor.framework on macOS (KVM on
-Linux, the Windows Hypervisor Platform on Windows). It is built from the
-sibling `../Spark` checkout. Spark requires macOS 26 and Apple Silicon; this
-integration was exercised on the local M5 host. The daemon runs the `spark` executable found at `JERBOA_SPARK_BIN`, beside the daemon, or on `PATH`.
+Spark ([JerboaVM/Spark](https://github.com/JerboaVM/Spark)) is Jerboa's own
+VMM and the only hypervisor on every platform. Its API follows Firecracker's,
+and it runs on Apple's Hypervisor.framework on macOS (KVM on Linux, the Windows
+Hypervisor Platform on Windows). Jerboa does not build it: each release ships
+the Spark release that `spark.lock` pins (0.2.1). On macOS that is
+`spark-aarch64-apple-darwin.tar.gz`, one self-contained executable, ad-hoc
+signed by Spark's release workflow with the Hypervisor entitlement, and its
+`LICENSE`. `scripts/spark.sh DIR` fetches it, refuses an archive whose SHA-256
+is not the pinned one and, with `gh` and a token, checks its build provenance.
+Spark requires macOS 26 and Apple Silicon.
 
 ## Install a published native release
 
@@ -35,52 +40,60 @@ user's launchd daemon.
 Stop running VMs before upgrading; the installer stops the managed daemon.
 
 This route requires a published release whose signed manifest contains the
-`macos` component. Releases without it are rejected before installation. CI
-does not publish that package yet because releases are not Developer ID signed;
-it publishes the unsigned, self-contained Jerboa Desktop DMG instead. Until a
-signed package is published, use the DMG or the source build below. See the
+`macos` component. Releases without it are rejected before installation. No
+release has it yet, 0.1.0 included: releases are not Developer ID signed, so
+CI publishes the self-contained Jerboa Desktop DMG instead. Until a signed
+package is published, use the [DMG]({% link macos-guide.md %}#install) or the
+source build below. See the
 [distribution pipeline]({% link macos-distribution.md %}).
 
 ## Build and run
 
-Build Jerboa with `./scripts/build-macos.sh`, or the CLI and daemon directly:
+Build Jerboa with `./scripts/build-macos.sh` (cgo is required) and fetch the
+pinned runtime. `jerboad` looks for the kernel (`jkernel`) and `burrow` beside
+itself, so put them there:
 
 ```sh
-go build -o dist/macos-arm64/ ./cmd/jerboa ./cmd/jerboad
-export JERBOA_SPARK_BIN="$PWD/../Spark/build/macos-arm64/spark"
+./scripts/build-macos.sh
+scripts/spark.sh dist/spark
+scripts/rust-kernel.sh dist/rust-kernel
+cp dist/spark/spark dist/macos-arm64/spark
+cp dist/rust-kernel/jkernel-aarch64.boot dist/macos-arm64/jkernel
+cp dist/rust-kernel/burrow dist/macos-arm64/burrow
 ./dist/macos-arm64/jerboa daemon start
 ./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64 --name hello
 ./dist/macos-arm64/jerboa run hello:latest --attach
 ```
 
-The launcher resolves `JERBOA_SPARK_BIN`, then a `spark` executable
+`jerboa daemon start` resolves `JERBOA_SPARK_BIN`, then a `spark` executable
 beside `jerboad`, then PATH or `/opt/homebrew/bin`. It records the absolute path
-in the launchd service. Keep Spark and its native dependencies in place.
+in the launchd service. The [development bundle]({% link macos-distribution.md %}#development-bundle)
+lays the same files out under `bin/`.
 
 ## The Rust kernel
 
-Spark boots Jerboa's kernel, written in Rust, on every platform. The daemon
-needs the kernel and the `burrow` tool:
+Spark boots Jerboa's kernel, written in Rust
+([JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel)), on every
+platform. The daemon needs the kernel and the `burrow` tool; flags name them
+when they are not beside `jerboad`:
 
 ```sh
 ./dist/macos-arm64/jerboad \
-  --spark-bin "$PWD/../Spark/build/macos-arm64/spark" \
-  --jerboa-kernel /path/to/jkernel.boot \
-  --burrow /path/to/burrow
+  --spark-bin dist/spark/spark \
+  --jerboa-kernel dist/rust-kernel/jkernel-aarch64.boot \
+  --burrow dist/rust-kernel/burrow
 ./dist/macos-arm64/jerboa build examples/hello --platform linux/arm64
 ./dist/macos-arm64/jerboa run hello:latest -p 127.0.0.1:8080:8080 -e KEY=VALUE
 ```
 
-The executable retains Spark's own code-signing and entitlement requirements;
-Jerboa does not rebuild or re-sign it.
+The Spark executable keeps the signature and Hypervisor entitlement of Spark's
+release; Jerboa does not rebuild or re-sign it.
 
-Give the daemon `jkernel.boot`, which the kernel's `cargo xtask build` writes
-beside `jkernel`: the same kernel without its debug sections, 1.5 MB instead
-of 25. The kernel this version of Jerboa is tested with is the release that
-`rust-kernel.lock` pins; `scripts/rust-kernel.sh DIR` downloads it and
+The kernel this version of Jerboa is tested with is the release that
+`rust-kernel.lock` pins (0.2.0); `scripts/rust-kernel.sh DIR` downloads it and
 `burrow`, refuses any file whose SHA-256 is not the pinned one, and leaves
-`DIR/jkernel-aarch64.boot` and `DIR/burrow` to pass to the daemon. Spark keeps the kernel file in memory while the machine runs, so
-`jkernel` costs each machine about 24 MB more on the host.
+`DIR/jkernel-aarch64.boot` and `DIR/burrow` (links to the checked files) to pass
+to the daemon.
 
 The image says which kernel it is for (`"kernel": "jerboa"` in its manifest,
 schema version 2). An image of the C kernel, which Jerboa no longer has,
@@ -98,32 +111,38 @@ The memory the program frees goes back to macOS about two seconds later:
 the kernel reports free blocks of 2 MiB and more through a virtio-balloon
 and Spark drops what is behind them, so the VM's footprint follows what the
 program uses instead of staying at its peak. `jerboad --memory-reclaim=false`
-leaves the device out. VMs on a Spark whose `spark --capabilities` does not list `memory_reclaim`.
+leaves the device out, and a Spark whose `spark --capabilities` does not list
+`memory_reclaim` runs VMs without it.
 
-Volumes (`-v`) hold Burrow, the new kernel's file system. A new volume is
+Volumes (`-v`) hold Burrow, the Rust kernel's file system. A new volume is
 formatted with it on the first `run` that mounts it writable, with the
 volume's label; a volume that holds Burrow is mounted as it is. A volume
 of the C kernel's file system (TFS) is refused: Jerboa no longer reads it.
 An empty volume mounted `:ro` is refused.
 
 Snapshots work for these images on a named network, with or without
-volumes; see [snapshots](snapshots.md). An older daemon that still builds for the C
+volumes; see [snapshots]({% link snapshots.md %}). An older daemon that still builds for the C
 kernel is noticed by the CLI, which says to update `jerboad`.
 
 ## Supported behavior
 
-ARM64 ELF guests can use 1-8 vCPUs, 64-8192 MiB of RAM (1-4 and 64-2048 with a
-VMM that does not answer `--capabilities`: Jerboa asks the VMM for its bounds), an ephemeral root disk,
-and up to three persistent volumes. Environment, static network configuration and
-mount labels are delivered through `opt/uni/*` firmware files. Root disk writes
-never modify the image-store copy.
+ARM64 guests can use 1-8 vCPUs, 64-8192 MiB of RAM, an ephemeral root disk
+and up to seven persistent volumes: Jerboa asks Spark for these bounds
+(`spark --capabilities`, which Spark 0.2.1 answers with 8 vCPUs, 64-8192 MiB
+and 8 drives), and assumes 1-4 vCPUs, 64-2048 MiB and three volumes of a VMM
+that does not answer. Environment, static network configuration and mounts
+reach the kernel over the `v1` control channel. Root disk writes never modify
+the image-store copy.
 
 Without `--network`, existing private slirp configurations keep guest IP
 `10.0.2.15` and VMM-owned TCP/UDP publishing. Their health checks still require
 a published TCP port.
 
 With `--network`, Spark connects its generic Unix Ethernet transport to
-Jerboa's shared gVisor stack and Ethernet switch. Jerboa
+Jerboa's shared gVisor stack and Ethernet switch. When two VMs of a network
+exchange enough unicast frames, the daemon gives their Spark processes a direct
+link, so those frames stop crossing the switch; `jerboad --native-peering=off`
+keeps every frame on the switch. Jerboa
 allocates guest IPs from the network subnet, accepts `--ip`, and provides direct
 VM-to-VM communication and DNS names/aliases within that network. Overlapping
 subnets and duplicate allocated IPs are rejected. TCP/HTTP health checks dial
@@ -168,7 +187,7 @@ To state the permissions yourself, supply a JSON security object with
 `jerboad --spark-security /absolute/path/policy.json`, or set
 `JERBOA_SPARK_SECURITY` when starting the managed service. It replaces
 the default entirely: `{"version": 1}` closes every outbound connection and
-external DNS, as releases up to 0.58 did by default. For example:
+external DNS. For example:
 
 ```json
 {
@@ -198,10 +217,10 @@ Internet sockets are owned by the policy-enforcing daemon.
 
 The shared stack binds each Ethernet link to its assigned source MAC/IP,
 rejects source spoofing, IPv6 and VLAN frames, validates framing before
-allocating, and bounds each link's pending output to 64 frames. The transport
-limit is 65536 bytes per frame; the stack MTU is 1500. Shared host connections
-(published and outbound, including pending dials) are capped at 64 per VM and
-256 per network. A VM may have 16 outbound TCP connections being set up at a
+allocating, and bounds each link's pending output to 256 frames and 4 MiB. The
+transport limit is 65536 bytes per frame; the network's MTU is 9000. Outbound
+host connections (including pending dials) are capped at 64 per VM and 256 per
+network, and published-port connections at 512 per VM and 1024 per network. A VM may have 16 outbound TCP connections being set up at a
 time, and a guest that does not finish its handshake within five seconds of
 the host dial loses the attempt. UDP flows expire after 30 seconds without
 response activity; TCP dials time out after five seconds. DNS has bounded
@@ -222,12 +241,12 @@ connections.
   not portable backups. Established TCP connections are not preserved. See
   [snapshot requirements and acceptance]({% link snapshots.md %}).
 - There is no x86 emulation; Spark rejects `--emulate-x86`.
-- Stop requests a VirtIO power-button shutdown. The updated Nanos kernel sends
-  SIGTERM and synchronizes kernel-held writes before powering off. A compatible
-  updated Spark binary is required alongside this kernel. The VMM forces exit
-  after 35 seconds, with a separate 40-second Jerboa bound; force-stop/kill and
-  timeout do not guarantee a flush. Application-only buffers still require
-  application cleanup. See [shutdown behavior]({% link macos-shutdown.md %}).
+- Stop asks Spark to shut the guest down. The kernel sends the program
+  `SIGTERM`, waits for it and synchronizes its file systems before powering
+  off. Spark forces exit after 35 seconds, with a separate 40-second Jerboa
+  bound; force-stop/kill and timeout do not guarantee a flush.
+  Application-only buffers still require application cleanup. See
+  [shutdown behavior]({% link macos-shutdown.md %}).
 - `--cpu-shares` maps to the Spark process's scheduler priority and
   `--memory-max` to a 100 ms resident-memory watchdog that stops the VM; both
   are approximations, not cgroup limits. Disk limits map to
@@ -240,26 +259,36 @@ connections.
 
 ## Verification
 
+`JERBOA_TEST_BIN` is a directory holding `jerboa`, `jerboad`, `jkernel` and
+`burrow` (the `dist/macos-arm64` prepared above, the `bin/` of a development
+bundle, or `Contents/Resources/bin` of the Desktop app), and
+`JERBOA_SPARK_BIN` the Spark executable:
+
 ```sh
 go test ./...
+export JERBOA_TEST_BIN="$PWD/dist/macos-arm64" JERBOA_SPARK_BIN="$PWD/dist/spark/spark"
 python3 scripts/test-spark-macos.py
-JERBOA_TEST_BIN="$PWD/dist/macos-arm64" python3 scripts/test-spark-network.py
+python3 scripts/test-spark-network.py
 ```
 
 The standalone smoke uses a temporary home, builds its own ARM64 guest through
-Jerboa, and exercises one/four CPU boots, environment, persistent volumes,
-TCP/UDP, occupied ports, guest exit, daemon recovery, failure restart and stop.
-It uses `JERBOA_SPARK_BIN` or the sibling Spark build path. It does not
-replace the user's managed daemon.
+Jerboa (Go must be on PATH), and exercises one/four CPU boots, environment,
+persistent volumes, TCP/UDP, occupied ports, guest exit, daemon recovery,
+failure restart and stop. It does not replace the user's managed daemon.
+`scripts/release/native-macos.sh` runs these suites, the
+[statistics]({% link macos-stats.md %}) suite and the
+[snapshot]({% link snapshots.md %}#macos-acceptance-harnesses) suite against a
+release candidate's app.
 
-An additional manager-level test can use Spark's optional Jerboa demo disk
-(HTTP 8080, UDP echo 8081, `MARKER=hvf-smoke`, `/shutdown`):
+An additional manager-level test boots a disk of the Rust kernel directly. Its
+program must print the JSON `{"marker":"hvf-smoke","arch":"arm64","cpus":4}`
+on HTTP port 8080, echo UDP on 8081 and exit on `/shutdown`:
 
 ```sh
-JERBOA_TEST_SPARK_BIN="$PWD/../Spark/build/macos-arm64/spark" \
-JERBOA_TEST_SPARK_KERNEL="$PWD/dist/macos-arm64/tools/kernel.img" \
-JERBOA_TEST_SPARK_DISK="$PWD/../Spark/build/macos-arm64/demo/root.img" \
-go test ./internal/vm -run TestNativeSpark -v
+JERBOA_TEST_SPARK_BIN="$PWD/dist/spark/spark" \
+JERBOA_TEST_SPARK_KERNEL="$PWD/dist/rust-kernel/jkernel-aarch64.boot" \
+JERBOA_TEST_SPARK_DISK=/path/to/disk.img \
+go test ./internal/vm -run TestNativeSparkGuest -v
 ```
 
 ## Shared networks and Compose
@@ -317,10 +346,9 @@ network suffix: `database.app` assigned to `postgres` wins over service
 is tried within that same scope. Explicit caller scope never switches networks.
 Unscoped dotted queries infer their scope from the final suffix.
 
-For an isolated build, put the rebuilt CLI and daemon in a separate directory.
-Set
-`JERBOA_TEST_BIN` to that directory and `JERBOA_SPARK_BIN` to the signed
-Spark executable. `test-spark-network.py` covers IPAM, IP/name/alias
+For an isolated build, put the rebuilt CLI and daemon, with `jkernel` and
+`burrow`, in a separate directory. Set `JERBOA_TEST_BIN` to that directory and
+`JERBOA_SPARK_BIN` to the Spark executable. `test-spark-network.py` covers IPAM, IP/name/alias
 traffic, isolation, unpublished health, TCP/UDP bindings and collisions,
 daemon SIGKILL/restart, Compose and default/explicit outbound and DNS policies.
 The tests use a temporary HOME and a separate daemon socket.

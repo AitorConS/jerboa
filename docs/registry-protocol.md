@@ -62,10 +62,17 @@ anyone on the path choose the recipe a tag pulls.
 
 Every digest is `sha256:<64 lowercase hex>`.
 
-- **Blob:** the bytes of one file an image is built from, identified by the SHA-256 of its **uncompressed** bytes.
+- **Blob:** the bytes of one chunk of an image's disk (1 MiB, the last one
+  shorter), identified by the SHA-256 of its **uncompressed** bytes.
 - **Recipe:** canonical JSON (`application/vnd.jerboa.image.recipe.v1+json`, see
   `recipe.Recipe`). Its digest is the SHA-256 of exactly those bytes, which the
-  registry serves unchanged.
+  registry serves unchanged. A recipe of the Rust kernel names the toolset
+  version `jerboa-disk/1` and the SHA-256 of no bytes as its `boot` and `kernel`
+  (the daemon boots the image with its own kernel); its `manifest` is
+  `{"chunkSize":1048576,"chunks":["sha256:…","zero:3","sha256:…"]}`, the disk in
+  order, where `zero:N` stands for N chunks of zeros, and `blobs` lists each
+  distinct chunk once. A client that knows only recipes of the C kernel refuses
+  it as an invalid toolset version.
 - **Pack:** a concatenation of independent zstd frames, one per blob, in the order
   of its index. A pack has no header; it is identified by the SHA-256 of its
   bytes. A pack holds at most 64 MiB (v1), so the largest blob must compress to

@@ -4,7 +4,8 @@ PUBLICAR JERBOA
 Repositorios:
   Motor y publicador: JerboaVM/jerboa
   Desktop: JerboaVM/JerboaDesktop
-  Spark (Firecracker para macOS): JerboaVM/Spark
+  Spark (el hipervisor: KVM, Hypervisor.framework y WHP): JerboaVM/Spark
+  Kernel Rust y burrow: JerboaVM/jerboa-kernel
   Web de descargas: JerboaVM/Jerboa_Docs
 
 Requisitos:
@@ -19,7 +20,7 @@ Fusiona las PR del motor, Desktop y Spark que quieras publicar.
 Comprueba que sus pruebas pasan. No uses ramas de trabajo sin validar.
 
 Prepara la version con una PR. Ejecuta, con el numero sin prefijo v:
-  python3 scripts/release/prepare-release.py 0.60.0
+  python3 scripts/release/prepare-release.py 0.1.1
 El script convierte la seccion Unreleased de CHANGELOG.md en la de esa version
 (con la fecha de hoy en UTC, o --date AAAA-MM-DD), abre una Unreleased vacia,
 anade el enlace de la version al final del archivo y escribe VERSION.md.
@@ -60,11 +61,16 @@ Run workflow, rama main. Rellena:
   version: vMAJOR.MINOR.PATCH, coincidente con VERSION.md
   desktop_sha: SHA completo del paso 2
 
-Aprueba el entorno kvm tras revisar las revisiones seleccionadas. Puede haber
-mas de una solicitud. El runner KVM necesita acceso a /dev/kvm.
+Aprueba el entorno kvm (pruebas E2E en el runner KVM) tras revisar las
+revisiones seleccionadas, y el entorno release (trabajos de macOS, Windows y
+ensamblado). Puede haber mas de una solicitud. El runner KVM necesita acceso a
+/dev/kvm.
 
-Espera a que termine TODO el workflow correctamente. Compila y prueba el motor,
-prepara Linux, Mac y Windows y ensambla el candidato firmado.
+Espera a que termine TODO el workflow correctamente. Valida el motor (incluidas
+las pruebas E2E en KVM), compila jerboa y jerboad para Linux amd64/arm64 y
+Windows amd64, construye y prueba la app de Mac (DMG y ZIP) con Spark, el kernel
+Rust y burrow fijados, empaqueta el instalador de Windows con el motor nativo y
+ensambla el candidato firmado.
 La distribucion y las descargas usan los mismos archivos comprobados.
 Stable todavia no cambia.
 
@@ -91,7 +97,9 @@ Desde el checkout de Jerboa correspondiente al candidato:
 
 Usa el ZIP interior jerboa-desktop-X.Y.Z-macos-arm64.zip; si descargaste desde
 el navegador, extrae primero el contenedor del artefacto de GitHub.
-El script verifica firmas, versiones y funcionamiento nativo de las VMs.
+El script verifica la firma de la app y las versiones de jerboa, jerboad y
+spark, y ejecuta las pruebas nativas: arranque y parada de VMs, redes y Compose,
+estadisticas y snapshots. Necesita Go en el PATH.
 Calcula automaticamente el SHA-256 del ZIP y lo incluye en el JSON.
 Para comprobarlo tu mismo:
   macOS: shasum -a 256 RUTA_AL_ZIP
@@ -133,7 +141,8 @@ ejecucion y promociona esa.
 7. VERIFICAR EL RESULTADO Y LA WEB
 
 Comprueba que Promote release termina correctamente.
-Consulta el manifiesto estable y confirma las versiones de los componentes:
+Consulta el manifiesto estable y confirma las versiones de los componentes
+(cli, daemon, desktop, spark, kernel y burrow):
   curl -fsSL https://releases.jerboa.dev/channels/stable.json | python3 -c 'import json,sys; print({k:v.get("version") for k,v in json.load(sys.stdin)["components"].items()})'
 
 La promocion dispara automaticamente:

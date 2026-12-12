@@ -16,7 +16,7 @@ nav_order: 16
 
 ---
 
-`jerboa-bench` compares Jerboa daemons (two builds, or two kernels) with each
+`jerboa-bench` compares Jerboa daemons (two builds, or two settings) with each
 other and with Docker. It is built to give numbers you can defend:
 
 - **One binary everywhere.** A static test service (`cmd/jerboa-bench/testapp`)
@@ -91,8 +91,8 @@ Memory figures measure different boundaries. A VM's resident set includes its
 guest kernel and page cache, while a container's cgroup excludes the shared host
 kernel. Report both definitions together, not as a single "memory" column.
 
-On macOS, Docker Desktop runs containers inside a Linux VM, and Jerboa's native
-daemon is a development preview. Publish comparisons from Linux hosts.
+On macOS, Docker Desktop runs containers inside a Linux VM, so a comparison
+with Docker there measures that VM too. Publish comparisons from Linux hosts.
 
 ## Service workloads
 
@@ -136,11 +136,18 @@ slower?". It runs `scripts/benchmark-regressions.py` for a base build and a
 new build, alternating which goes first, and compares the medians:
 
 ```sh
-scripts/benchmark-compare.py --packages PACKAGES \
-  --base-bin BASE/dist/macos-arm64 --base-firecracker BASE/firecracker \
-  --new-bin  NEW/dist/macos-arm64  --new-firecracker  NEW/firecracker \
+scripts/benchmark-compare.py --packages PACKAGES --fio-engine psync \
+  --base-bin BASE/dist/macos-arm64 --base-firecracker BASE/spark \
+  --new-bin  NEW/dist/macos-arm64  --new-firecracker  NEW/spark \
   --rounds 3
 ```
+
+`--base-firecracker` and `--new-firecracker` keep their old names but name
+each build's Spark executable. Each `BIN` directory holds `jerboa`, `jerboad`,
+the Rust kernel as `jkernel` and `burrow`; `--base-jerboa-kernel`,
+`--new-jerboa-kernel`, `--base-burrow` and `--new-burrow` point elsewhere.
+`PACKAGES` holds the `sysbench`, `iperf3` and `fio-noshm` packages for the
+guest architecture.
 
 It reports start-up, VM-to-VM TCP, random read and random write, and exits
 with status 1 when the new build is worse than the base by more than the
@@ -148,17 +155,15 @@ metric's threshold (10%, and 20% for random write) and, with two or more
 rounds, no new round is as good as the worst base round. `--base` and `--new`
 compare `results.json` files that already exist.
 
-To compare the C kernel with the Rust kernel, give the build that runs the
-Rust kernel `--new-jerboa-kernel KERNEL` (and `--new-burrow` if `burrow` is
-not in its directory): its images are then built with `--kernel jerboa`.
-That kernel has no Linux AIO, so pass `--fio-engine psync`, which both
-builds then use for random read and write.
+The Rust kernel has no Linux AIO, so pass `--fio-engine psync` (the default,
+`libaio`, is for the C kernel the script was first written for); both builds
+then use it for random read and write.
 
 It needs a host that can run guests, so it is not part of the hosted CI:
 GitHub's macOS runners have no Hypervisor.framework. Run it before merging a
 change to the kernel, the daemon's VM path or the VMM. Quit Docker Desktop
 first: it lowers random write.
 
-What was tried on macOS, what was kept and what was rejected is in
-[the macOS performance log](benchmarks/macos-performance-log.md). Read it
-before repeating an experiment.
+What was tried on macOS before 0.1.0, on the C kernel, what was kept and what
+was rejected is in [the macOS performance log](benchmarks/macos-performance-log.md).
+Its numbers are historical; read it before repeating an experiment.

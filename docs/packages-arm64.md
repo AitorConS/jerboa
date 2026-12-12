@@ -12,8 +12,6 @@ Docker is needed only for `pkg from-docker` or to prepare a fixture. Builds and
 Spark boots use the native macOS tools.
 
 The guest program must be a Linux ARM64 ELF, not a native macOS Mach-O binary.
-This workflow is available in the source-built macOS preview; it does not imply
-that an older installed release includes these commands and metadata fields.
 
 ## Create a package
 
@@ -41,7 +39,9 @@ and `$ORIGIN`; it never runs the program, `ldd`, or a Linux loader. Sysroot and
 export symlinks resolve only inside that filesystem. Missing dependencies,
 incompatible architectures, invalid executable formats and conflicting content
 at the same destination fail the operation. Static inspection does not prove
-support for every Linux syscall or symbol version in Nanos.
+support for every Linux system call or symbol version in Jerboa's Rust kernel;
+`jerboa build` warns of the system calls it finds in the program that the
+kernel does not have (see [Build Concepts]({% link build-concepts.md %}#preflight-checks)).
 
 ## Build and run an image
 
@@ -64,11 +64,13 @@ jerboa images inspect dynamic:latest
 jerboa run dynamic:latest -p 127.0.0.1:8080:8080
 ```
 
-Configure the isolated or development daemon with the signed Spark executable
-and its complete dependency package; see [Spark on macOS]({% link macos-spark.md %}).
+An installed Jerboa (the macOS app) carries Spark, the kernel and `burrow`
+beside `jerboad`. A development daemon needs them given with `--spark-bin`,
+`--jerboa-kernel` and `--burrow`; see [Spark on macOS]({% link macos-spark.md %}).
 Docker import never executes an entrypoint shell or automatically imports its
-environment. A multiprocess Linux program does not become a Nanos application
-by being packaged. PostgreSQL is outside this acceptance fixture.
+environment. A multiprocess Linux program does not become a one-process
+application by being packaged (see
+[The One-Process Model]({% link build-concepts.md %}#the-one-process-model)). PostgreSQL is outside this acceptance fixture.
 
 ## Platforms and image metadata
 
@@ -92,7 +94,9 @@ manifests with no architecture retain their historical x86_64 interpretation;
 absent provenance means unknown. Contradictory platform/architecture fields are
 rejected. The daemon checks the received ELF and final guest tree independently
 of CLI metadata, including with `--no-preflight`. Incompatible image/hypervisor
-combinations fail before volume preparation or network reservation. An image
+combinations fail before volume preparation or network reservation. Every
+image is booted by Jerboa's Rust kernel; an image of the C kernel (manifest
+schema 1) is refused with a message to rebuild it. An image
 runs only on a host of its own architecture: there is no x86 emulation.
 
 ## Load a package directly
@@ -143,10 +147,12 @@ from installed binaries. Build the fixture image locally; no push is needed:
 
 ```sh
 mkdir -p dist/astra-pkg-arm64
-# Use the Go toolchain and signed Spark package from your checkout.
 go build -o dist/astra-pkg-arm64/jerboa ./cmd/jerboa
 go build -race -o dist/astra-pkg-arm64/jerboad ./cmd/jerboad
-cp -R dist/macos-arm64/tools dist/astra-pkg-arm64/tools
+# The pinned Rust kernel and burrow (rust-kernel.lock); the scripts start
+# jerboad with --jerboa-kernel BIN/jkernel and --burrow BIN/burrow.
+scripts/rust-kernel.sh dist/astra-pkg-arm64
+ln -sf jkernel-aarch64.boot dist/astra-pkg-arm64/jkernel
 
 docker build --platform linux/arm64 \
   --iidfile dist/astra-pkg-arm64/image-id tests/fixtures/pkg-arm64

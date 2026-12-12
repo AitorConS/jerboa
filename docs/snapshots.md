@@ -16,9 +16,8 @@ production use.
 
 Spark takes and restores the snapshots, of VMs of the Rust kernel on macOS
 (Hypervisor.framework), Linux (KVM) and Windows (the Windows Hypervisor
-Platform). Spark's snapshot of a v1 guest, with its control channel, network
-and volumes, was qualified on each in repeated cycles of pause, capture, stop,
-load and resume.
+Platform), with the Spark that `spark.lock` pins (0.2.1). On ARM64 hosts whose
+VMs get a GICv2 (a Raspberry Pi 4 or 5) they are refused, as below.
 
 Each refusal names its reason, the first that applies: a VM without a named
 network and x86 emulation are refused as the requirements below say, and
@@ -46,8 +45,8 @@ A restore of a VM with volumes is also refused when a volume
 - The VM runs the Rust kernel, on macOS, Linux or Windows.
 - On ARM64, the host gives VMs a GICv3.
 - The VM is attached to a named Jerboa network (`--network`). VMs without
-  one (the default private network of a VM) are rejected with
-  `UNSUPPORTED_CAPABILITY`.
+  one (on macOS and Windows, those on their own private network; on Linux,
+  those with no network) are rejected with `UNSUPPORTED_CAPABILITY`.
 - A VM with Jerboa volumes is restored only while each volume holds exactly
   what the snapshot copied of it (see [Volumes](#volumes)).
 - Restore targets the VM the snapshot was taken from, while it is stopped.
@@ -98,7 +97,9 @@ restored into it.
 ## Store
 
 Snapshots live in `~/.jerboa/snapshots` of the daemon user (`jerboad
---snapshot-dir`). Each entry is a `0700` directory containing the artifact
+--snapshot-dir`): the home of the user who runs it on macOS and Windows, and
+`/var/lib/jerboa/.jerboa/snapshots` for the `jerboa` service user that
+`install.sh` sets up on Linux. Each entry is a `0700` directory containing the artifact
 (`vm.snapshot`) and an atomically written sidecar, `jerboa-snapshot.json`. The
 artifact is a directory of components, written by Spark, described by a
 `manifest.json` with their sizes and SHA-256 digests. The sidecar records the VM ID and name, backend,
@@ -132,9 +133,9 @@ volume exactly as its memory remembers it, so a restore:
 - opens each volume **in place** (Spark's `drive_overrides`): what the
   restored guest writes reaches the volume, as it would for a VM started on
   it. The root disk is restored on a private copy, as for any VM;
-- is refused, before anything is launched, while another running VM has the
-  volume (`volume "NAME" is in use by running VM ID`), unless both mount it
-  read-only;
+- is refused, before anything is launched, while another starting, running,
+  stopping or restoring VM has the volume (`volume "NAME" is in use by STATE VM
+  ID; stop it first`), unless both mount it read-only;
 - has Spark compare each volume with the snapshot's copy (size and SHA-256)
   before the guest runs. A volume that differs is refused with
   `volume "NAME" (mounted at PATH) was written after the snapshot was taken`
@@ -271,8 +272,8 @@ interface ID or MAC differ, and IP rules inside the VMM configuration.
 
 ## What Spark captures
 
-Spark captures RAM, vCPU/GIC and VirtIO state, the ephemeral root disk and
-each volume into its own artifact. The daemon recreates the switch link, service DNS,
+Spark captures RAM, vCPU and interrupt-controller state (the GICv3 on ARM64),
+VirtIO state, the ephemeral root disk and each volume into its own artifact. The daemon recreates the switch link, service DNS,
 aliases and publications from the VM's own configuration.
 
 ## Limits
@@ -293,37 +294,41 @@ aliases and publications from the VM's own configuration.
   Quotas bound them, but there is no compression or deduplication.
 - The Jerboa-owned `VM.Start` path does not use snapshots, and restart
   policies always boot the base image.
-- Validation so far covers one Apple M5 host. See the acceptance report
-  for what was tested; untested scenarios are not supported claims.
+- Validation: the end-to-end snapshot tests (`tests/e2e/snapshot_test.go`:
+  create and restore, a VM with a volume, a changed volume refused, and
+  `--discard-volume-changes`) run on the Linux KVM and Windows Hypervisor
+  Platform runners, and each release candidate's macOS app passes the harness
+  below on an Apple Silicon Mac (see the [0.1.0 evidence](https://github.com/JerboaVM/jerboa/tree/main/docs/releases/v0.1.0)).
+  Untested scenarios are not supported claims.
 
 ## macOS acceptance harnesses
 
-The harness below has not been updated for the Rust kernel yet: it still
-passes `--tools-dir`, which `jerboad` no longer takes, and fails until it is.
-
 The daemon/CLI acceptance runs an isolated `jerboad` (its own `HOME`,
-`TMPDIR`, socket and dynamic ports) against real HVF guests:
+`TMPDIR`, socket and dynamic ports) against real HVF guests. `--bin-dir` holds
+the `jerboa` and `jerboad` under test; the kernel and `burrow` default to
+`jkernel` and `burrow` in it, as in a bundle's `bin/` or the Desktop app's
+`Contents/Resources/bin`:
 
 ```sh
-export GO="$PWD/../Spark/experiments/hvf/build/guest-tools/go/bin/go"
 B=path/to/jerboa-bundle/bin
-python3 scripts/test-jerboa-snapshots.py --bin-dir path/to/jerboa-under-test \
-  --spark-bin "$B/spark" --jerboa-kernel "$B/jkernel" --burrow "$B/burrow" \
-  --go-bin "$GO" --output-dir /absolute/output
+python3 scripts/test-jerboa-snapshots.py --bin-dir "$B" \
+  --spark-bin "$B/spark" --go-bin "$(command -v go)" --output-dir /absolute/output
 ```
 
-It covers create and JSON-RPC restore, negative cases, races and daemon
-`SIGKILL` recovery, and signals only processes carrying its private path.
+It covers create and JSON-RPC restore, a VM with a volume, negative cases,
+races and daemon `SIGKILL` recovery, and signals only processes carrying its
+private path. `scripts/release/native-macos.sh` runs it against each release
+candidate's app.
 
 The low-level Spark harness drives the supervisor API directly with Jerboa's
 switch, without `jerboad`:
 
 ```sh
 python3 scripts/test-spark-snapshot-network.py \
-  --spark-bin dist/sol-closure/snapshots/bin/spark \
-  --seed-snapshot dist/sol-closure/snapshots/seed.snapshot \
-  --output-dir dist/sol-closure/snapshots/versioned-run \
-  --go-bin "$GO"
+  --spark-bin path/to/spark \
+  --seed-snapshot path/to/seed.snapshot \
+  --output-dir /absolute/output \
+  --go-bin "$(command -v go)"
 ```
 
 ## Low-level Spark workflow

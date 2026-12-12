@@ -63,8 +63,14 @@ enforces it is outside the pull request's reach:
   assembly trusts no artifact a KVM job could replace (see
   [Promote](#promote)).
 
-Native Mac validation remains manual and distribution remains preview, as
-selected for this rollout.
+The E2E job of `validate.yml` runs on the self-hosted KVM runner with the
+Spark, Rust kernel and `burrow` that `spark.lock` and `rust-kernel.lock` pin
+(`scripts/spark.sh`, `scripts/rust-kernel.sh`, digests checked). Windows has
+its own end-to-end suite on the Windows Hypervisor Platform, `windows-e2e.yml`,
+on a self-hosted WHP runner behind the `whp` environment: it runs on pushes to
+main, nightly and on dispatch, never for a pull request, and a candidate does
+not run it. Native Mac validation remains manual (see
+[Prepare a candidate](#prepare-a-candidate), step 7).
 
 ### Upgrade tests
 
@@ -85,16 +91,23 @@ and damaged files. A fixture is restored where it was recorded
 Record a fixture for every release, once it is published:
 
 ```sh
-scripts/upgrade/make-fixture-docker.sh v0.60.0     # Linux, in a container
-python3 scripts/upgrade/make-fixture.py --version v0.60.0 \
+scripts/upgrade/make-fixture-docker.sh v0.1.0      # Linux, in a container
+python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
     --bin-dir ".../Jerboa Desktop.app/Contents/Resources/bin" \
     --out internal/upgradetest/testdata             # macOS 26, natively
 ```
 
-Keep the older ones: each is an upgrade path. `TestFixturesCoverTheLatestRelease`
-fails once `VERSION.md` is more than one minor version ahead of the newest
-Linux fixture, so the version bump of the release after a forgotten one does
-not pass CI.
+The fixtures committed today are of the line before the restart (v0.55.1 to
+v0.63.0). `TestFixturesCoverTheLatestRelease` fails once `VERSION.md` is more
+than one minor version ahead of the newest Linux fixture, so the version bump
+of the release after a forgotten one does not pass CI; it accepts 0.1.0, which
+has no release of its line before it, and asks for the 0.1.0 fixture from
+0.1.1 on.
+
+`make-fixture.py` has not yet recorded a release of the 0.1 line, and its
+help still names the old line's needs (`qemu-system-x86_64` on Linux;
+`firecracker` and `tools/` in the app's `bin`): check the fixture it writes
+for 0.1.0 before committing it.
 
 There is no end-to-end upgrade test of an installed machine: Jerboa
 restarted at 0.1.0 with Spark as its only hypervisor, and nothing installed
@@ -116,12 +129,31 @@ before that is upgraded in place.
    not publish. The changelog entry is the release's notes: the candidate refuses
    a version without one, naming this command, and carries the entry as
    `releases/<v>/notes.md` in its signed inventory.
-3. Dispatch **Build release candidate** (`release.yml`) on `main`, providing the
-   product version and Desktop SHA.
-4. Approve the KVM validation environment after reviewing the source revisions.
-5. Wait for validation, Linux builds, Mac packaging and Windows packaging.
-   Windows consumes the current run's CLI artifact plus an explicit version/hash
-   manifest; it never fetches stable to decide what to package.
+3. Dispatch **Build release candidate** (`release.yml`) on `main` with its two
+   inputs: `version` (as in `VERSION.md`, e.g. `v0.1.0`) and `desktop_sha` (the
+   40-character `JerboaVM/JerboaDesktop` commit). The `inputs` job
+   (`candidate.py lock`) checks and records them.
+4. Approve the `kvm` environment for the E2E job of the full validation
+   (`validate.yml` on the self-hosted KVM runner) after reviewing the source
+   revisions, and the `release` environment for the macOS, Windows and
+   assembly jobs.
+5. Wait for the jobs:
+   - **validate**: the full suite, the KVM end-to-end tests among them;
+   - **build-release**: `jerboa` and `jerboad` for Linux amd64 and arm64 and
+     Windows amd64, each linked with the stable floor;
+   - **build-macos** (`macos-26`): builds and tests the native CLI and daemon,
+     fetches the pinned Spark, Rust kernel and `burrow` with
+     `REQUIRE_PROVENANCE=1`, packages and verifies the relocatable runtime, and
+     builds the Desktop DMG and the app ZIP (`macos-app`) with all of them in
+     `Resources/bin`;
+   - **windows**: stages the run's Windows CLI and daemon (with their
+     version/hash manifests), Spark, `burrow.exe` and the x86_64 kernel into the
+     Desktop installer, signs it when `CSC_LINK` is configured, and checks every
+     file the installer carries. It never fetches stable to decide what to
+     package;
+   - **assemble**: checks every artifact against the digest its producing job
+     recorded, fetches the pinned runtime (`candidate.py runtime`), and signs
+     the candidate manifest and inventory (`candidate.py assemble`).
 6. Download `release-candidate` and `macos-app` from the run. The candidate includes a
    manifest signed for the `candidate` channel, a signed inventory with source
    revisions, exact payload hashes, and a generated Windows update feed. Stable
@@ -186,9 +218,13 @@ are retained; these workflows contain no automated deletion.
 
 ## Promote
 
-Dispatch **Promote release** (`promote.yml`) on main with the successful candidate run
-ID and the URL of native Mac test evidence. The `release` environment must require
-an owner review. Promotion itself checks that
+Dispatch **Promote release** (`promote.yml`) on main with its two inputs:
+`candidate_run`, the ID of the successful candidate run, and `macos_evidence`, an
+HTTPS link to the native Mac test evidence (the release record under
+`docs/releases/<version>/`, for example). The `release` environment must require
+an owner review. `candidate.py authorize` refuses a run that is not a successful
+`workflow_dispatch` of `release.yml` on `main`, and an evidence link that is not
+HTTPS. Promotion itself checks that
 `docs/releases/<version>/native-macos.json` in its checkout names this candidate
 run, the hash of its app archive (`inventory.native_macos_app.sha256`), its
 version and `"result": "pass"`, and refuses to publish otherwise; the reviewer
@@ -218,8 +254,8 @@ uploads immutable objects, including that manifest as `releases/<v>/manifest.jso
 and the candidate's as `releases/<v>/candidate-manifest.json`, records a signed
 receipt, verifies public artifact downloads, then updates `channels/stable.json`,
 its detached signature, and `desktop/latest.yml`. The release notes are published as
-`releases/<v>/notes.md`. Candidates assembled before this
-change carry a stable signature of their own and are refused; rebuild them. The final step dispatches `Jerboa_Docs/release-sync.yml`, which
+`releases/<v>/notes.md`. The final step (`candidate.py website`) dispatches
+`release-sync.yml` of `JerboaVM/Jerboa_Docs` on `main` with the version, which
 checks signed published metadata, verifies both download URLs, preserves existing
 editorial notes and commits generated metadata. Verify the website workflow and Vercel
 status separately; successful dispatch means queued, not deployed.
@@ -302,8 +338,11 @@ be raised to that of a newer one, never beyond the live stable manifest's
 releases are irregular and a floor that expired would stop offline mirrors and
 old installs.
 
-Mac continues to use ad-hoc signatures and the documented preview installation flow.
-Production Developer ID/notarization requires a certificate and Apple credentials;
+In `release.yml` the Mac app is signed ad hoc (`-c.mac.identity=-`), and Spark
+keeps the ad-hoc signature with the Hypervisor entitlement that Spark's release
+workflow gave it. Nothing in these workflows Developer ID signs or notarizes
+the app: 0.1.0 was published signed ad hoc, and the docs tell users how to
+allow its first launch. Production Developer ID/notarization requires a certificate and Apple credentials;
 `sign-notarize-macos.sh` contains the runtime signing procedure. Windows uses
 `CSC_LINK`/`CSC_KEY_PASSWORD` when configured. Configure and test these identities before
 claiming signed/notarized distribution. Do not remove Spark's hypervisor

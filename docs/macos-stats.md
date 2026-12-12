@@ -50,27 +50,27 @@ group, duplicate children, child exit, PID reuse, a replacement child, a
 three-sample transient omission and adoption baselining:
 
 ```sh
-../Spark/experiments/hvf/build/guest-tools/go/bin/go test -race \
-  ./internal/vm -run 'TestDarwinStats|TestNativeStats' -count=1 -v
+go test -race ./internal/vm -run 'TestDarwinStats' -count=1 -v
 ```
 
 The isolated Spark acceptance builds a temporary ARM64 guest, applies
 four-vCPU and 192 MiB guest loads, compares Jerboa with host `ps`, exercises a
-failed-guest restart and kills/restarts only its own daemon for adoption:
+failed-guest restart and kills/restarts only its own daemon for adoption. Point
+it at a directory holding `jerboa`, `jerboad`, `jkernel` and `burrow` (the
+`bin/` of a [development bundle]({% link macos-distribution.md %}#development-bundle)
+or `Contents/Resources/bin` of the Desktop app):
 
 ```sh
-../Spark/experiments/hvf/build/guest-tools/go/bin/go build \
-  -o dist/sol-closure/stats/bin/jerboa ./cmd/jerboa
-../Spark/experiments/hvf/build/guest-tools/go/bin/go build -race \
-  -o dist/sol-closure/stats/bin/jerboad ./cmd/jerboad
-ln -sfn ../../../macos-arm64/tools dist/sol-closure/stats/bin/tools
-JERBOA_TEST_BIN="$PWD/dist/sol-closure/stats/bin" \
-JERBOA_SPARK_BIN="$PWD/../Spark/experiments/hvf/build/astra-shared-network/review-fixes/package/bin/spark" \
-JERBOA_TEST_OUTPUT="$PWD/dist/sol-closure/stats/evidence" \
+JERBOA_TEST_BIN="$bundle/bin" \
+JERBOA_SPARK_BIN="$bundle/bin/spark" \
+JERBOA_TEST_GO="$(command -v go)" \
+JERBOA_TEST_OUTPUT="$PWD/dist/stats-evidence" \
 python3 scripts/test-spark-stats.py
 ```
 
 The script uses a unique temporary HOME, daemon socket, port, image store and
-VMs, and removes only those resources. `JERBOA_TEST_BIN`,
-`JERBOA_SPARK_BIN`, `JERBOA_TEST_OUTPUT` and optional `JERBOA_TEST_GO`
-make the tested bundle and retained evidence explicit.
+VMs, and removes only those resources. `JERBOA_TEST_BIN`, `JERBOA_SPARK_BIN`,
+`JERBOA_TEST_OUTPUT` and `JERBOA_TEST_GO` make the tested bundle, the retained
+evidence and the Go that builds the guest explicit; their defaults are
+development paths that do not exist in a plain checkout.
+`scripts/release/native-macos.sh` runs it against each release candidate's app.

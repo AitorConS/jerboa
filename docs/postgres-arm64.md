@@ -1,19 +1,29 @@
 ---
 layout: default
-title: PostgreSQL ARM64 on Nanos
-description: "Run PostgreSQL on an ARM64 Nanos guest with jerboa, and why an unmodified upstream binary cannot run on a single-application kernel."
+title: PostgreSQL ARM64 (experimental)
+description: "An experimental fixture that runs a threaded PostgreSQL fork on an ARM64 Jerboa guest, how it was qualified on the C kernel, and why an unmodified upstream binary cannot run on a single-application kernel."
 nav_order: 12
 ---
 
-# PostgreSQL ARM64 on Nanos
+# PostgreSQL ARM64 (experimental)
 
-Jerboa can run a real PostgreSQL server on an ARM64 Nanos guest, but it cannot use an unmodified upstream PostgreSQL binary. Nanos is a single-application unikernel: it does not provide Unix process creation (`fork`/`exec`) or the ordinary System V shared-memory/process model on which stock PostgreSQL relies.
+> **Status (0.1.0).** Everything measured on this page was qualified on the
+> C kernel (derived from Nanos) that Jerboa ran up to 0.64.0, on the macOS VMM
+> of that time. Since 0.1.0 every VM runs Jerboa's Rust kernel on Spark, and
+> this fixture has not been qualified on it. The test script
+> (`scripts/test-postgres-arm64.py`) starts the daemon with the Rust kernel,
+> but the patches still detect the guest by `uname` returning `Nanos`: the Rust
+> kernel reports `Linux`, so the branches marked "on Nanos only" below (the
+> private-key check bypass, `SIGTERM` as fast shutdown, the leader-only
+> parallel fallback) do not take effect there. Read the results as historical.
+
+Jerboa cannot run an unmodified upstream PostgreSQL binary. Its kernel runs a single application: it does not provide `exec`, `fork` is off in the images `jerboa build` makes, and there is no ordinary System V shared-memory/process model on which stock PostgreSQL relies (see [The One-Process Model]({% link build-concepts.md %}#the-one-process-model)).
 
 This repository therefore pins the experimental threaded PostgreSQL fork at commit `d5933309617388a7eb6b2e195352054edf438cb7` (PostgreSQL `11devel`, October 2018). That commit is still the fork's `master` HEAD: there is no newer maintained code to upgrade to. **Status: experimental compatibility fixture. It is not a supported production database.**
 
 ## What the fixture patch changes
 
-`tests/fixtures/postgres-arm64/nanos.patch` and `openssl.patch` contain the PostgreSQL delta. They do not patch Jerboa or the Nanos kernel.
+`tests/fixtures/postgres-arm64/nanos.patch` and `openssl.patch` contain the PostgreSQL delta. They do not patch Jerboa or its kernel. "Nanos" below is the C kernel the patches were written for.
 
 - The main shared-memory area is heap-backed, since there is one address space and no other process.
 - Unix owner and mode checks on the data directory are disabled, because Nanos has no Unix users. Isolation comes from the VM boundary.
@@ -191,7 +201,7 @@ worker blocking an access-exclusive table lock. The server must remain usable.
 
 ### Running the suite
 
-Run on Apple Silicon macOS with Docker available. Explicitly select an updated bundle so an old VMM is not accidentally qualified:
+Run on Apple Silicon macOS with Docker available. `JERBOA_TEST_BIN` must hold `jerboa`, `jerboad`, `jkernel` (the ARM64 Rust kernel) and `burrow`, and `spark` unless `JERBOA_SPARK_BIN` names it; `scripts/rust-kernel.sh` fetches the pinned kernel and `burrow` (link `jkernel` to `jkernel-aarch64.boot`). Explicitly select an updated bundle so an old VMM is not accidentally qualified:
 
 ```sh
 JERBOA_TEST_BIN="/path/to/updated-bundle/bin" \
@@ -235,12 +245,12 @@ Evidence and a `RESULT.json` with per-round numbers are retained under `dist/cla
 
 ## Durability model and limits
 
-The storage chain on macOS is:
+The storage chain on macOS, as qualified on the C kernel, is:
 
 1. PostgreSQL `fsync`/`fdatasync`.
 2. Nanos commits page-cache writes and the TFS metadata log.
 3. Nanos sends a virtio-blk `FLUSH` request.
-4. The HVF VMM (`Spark/src/hvf-vmm/native/devices.c`) writes through `pwrite()` and answers `FLUSH` only after host `fcntl(F_FULLFSYNC)` succeeds. Interrupted calls are retried; unsupported operations and I/O errors are reported to the guest, without silently falling back to weaker `fsync()`.
+4. The HVF VMM of that time (`Spark/src/hvf-vmm/native/devices.c`) writes through `pwrite()` and answers `FLUSH` only after host `fcntl(F_FULLFSYNC)` succeeds. Interrupted calls are retried; unsupported operations and I/O errors are reported to the guest, without silently falling back to weaker `fsync()`.
 
 What this does and does not cover:
 
@@ -259,7 +269,7 @@ What this does and does not cover:
   that earlier instant. Negative controls detect disabled and falsely successful
   flushes. Torn writes, SSD reordering and actual power loss are not modeled.
 
-Use matching updated VMM binaries; an older bundle does not gain this behaviour by updating the fixture alone.
+Use matching updated VMM binaries; an older bundle does not gain this behaviour by updating the fixture alone. On the Rust kernel, volumes are Burrow file systems, not TFS; this chain has not been re-measured there.
 
 Other limitations:
 

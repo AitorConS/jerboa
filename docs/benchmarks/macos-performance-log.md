@@ -1,5 +1,13 @@
 # macOS performance log
 
+> **Historical.** Every entry below was measured before Jerboa 0.1.0, on the
+> C kernel (derived from Nanos) and the macOS VMM of that time
+> (`firecracker-macos`, since renamed Spark), with Jerboa up to 0.64.0. Since
+> 0.1.0 every VM runs Jerboa's Rust kernel on Spark 0.2.1; none of these numbers
+> has been measured on it, and kernel-side entries (page maps, writeback) were
+> changes to the C kernel. The verdicts on the VMM's device paths are kept as a
+> record of what was tried.
+
 What has been tried to make Jerboa faster on Apple Silicon (the Firecracker
 fork on Hypervisor.framework, `firecracker-macos`), with the verdict of each
 experiment. An entry is one line: add yours when an experiment ends, whichever

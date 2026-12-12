@@ -28,8 +28,10 @@ kernel. A **unikernel** goes further in the other direction: it packages your
 app plus a *minimal kernel* into a single bootable disk image, and runs it as
 its own virtual machine.
 
-Jerboa images boot **Nanos**, a small kernel purpose-built to run exactly one
-application. There is:
+Jerboa images boot **Jerboa's Rust kernel**
+([JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel)), a small
+kernel purpose-built to run exactly one application, on the Spark hypervisor.
+There is:
 
 - **no shell** — nothing interprets scripts inside the guest
 - **no init system** — the kernel boots straight into your program
@@ -41,14 +43,12 @@ is the single most important thing to understand about unikernels.
 
 ## The One-Process Model
 
-Nanos is a **single-process kernel**. It implements threads, sockets, files,
-and most Linux syscalls your program needs — but it has **no `fork` and no
-`exec`**. A program that tries to launch a child process fails at runtime,
-typically with:
-
-```
-popen failure: Cannot allocate memory
-```
+The kernel runs **one process**. It implements threads, sockets, files,
+and most Linux system calls your program needs — but it has **no `exec`**, and
+in the images `jerboa build` makes, **no `fork`** either: the call fails with
+`ENOSYS` ("Function not implemented"). A program that tries to launch a child
+process therefore fails at runtime, with whatever message the program prints
+for that error.
 
 Practical consequences:
 
@@ -62,9 +62,13 @@ Practical consequences:
 - **Process managers, cron daemons, and "worker pool via fork" designs do not
   work.** Multi-threading is fine; multi-process is not.
 
-When you see a boot failure that mentions `popen`, `fork`, or
-`unimplemented syscall`, this model is almost always the reason. `jerboa logs`
-recognizes these messages and prints an explanation automatically.
+When you see a boot failure that mentions `popen`, `fork`, `Function not
+implemented`, or a kernel line `unimplemented system call <n>` (logged once per
+missing call), this model is almost always the reason. `jerboa build` also
+warns of the system calls it finds in your program that the kernel does not
+have (see [Preflight Checks](#preflight-checks)). `jerboa logs` recognizes a
+set of known failure messages (missing shared libraries, out of memory, a full
+disk and others) and prints an explanation automatically.
 
 ## What A Build Produces
 
@@ -113,7 +117,8 @@ build or test, so a Rust image's list can be longer than what it links.
 The program must be a **Linux ELF binary for x86_64** (or arm64). It can be:
 
 - **Statically linked** (a Go binary with `CGO_ENABLED=0`, a Rust binary
-  built for `x86_64-unknown-linux-musl`): nothing else is needed.
+  built for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`):
+  nothing else is needed.
 - **Dynamically linked**: then its *dynamic loader* (e.g.
   `/lib64/ld-linux-x86-64.so.2`) and *every shared library* it needs must
   also be inside the image. Packages ship these in their `sysroot/`.
@@ -130,9 +135,9 @@ force it with `--lang` / `[build] lang`:
 | Lang | Detected by | What it does |
 |---|---|---|
 | `go` | `go.mod` | `go build` with `CGO_ENABLED=0`, `GOOS=linux`, `-trimpath`, stripped symbols → static ELF |
-| `rust` | `Cargo.toml` | `cargo build --release --target x86_64-unknown-linux-musl` → static ELF (install the target once: `rustup target add x86_64-unknown-linux-musl`) |
+| `rust` | `Cargo.toml` | `cargo build --release --target <arch>-unknown-linux-musl` (`x86_64` or `aarch64`, the host's architecture) → static ELF (install the target once, e.g. `rustup target add x86_64-unknown-linux-musl`) |
 | `node` | `package.json` | Install production dependencies when manifests, lockfiles, runtime or platform change, or `node_modules/` is absent; ships your sources, `node_modules` (without its `.bin` launchers) and the Node runtime package (version from `engines.node`, default 20). Symlinks to files inside the project are packaged with their target's content |
-| `python` | `pyproject.toml` or `requirements.txt` | `pip install` into `packages/` as **Linux x86_64 wheels** (whatever your host OS is); ships sources plus the Python runtime package (version from `requires-python`, default 3.12); sets `PYTHONPATH=/packages` |
+| `python` | `pyproject.toml` or `requirements.txt` | `pip install` into `packages/` as **Linux wheels** (`manylinux` for x86_64 or aarch64, whatever your host OS is); ships sources plus the Python runtime package (version from `requires-python`, default 3.12); sets `PYTHONPATH=/packages` |
 | `raw` | never auto-detected | no compilation; the program comes from a package (see below) |
 
 For interpreted languages the *program* is the runtime binary (node, python)
@@ -236,16 +241,20 @@ Environment baked into the image comes from three layers; later layers win:
 
 ## Disk Space And Writable Paths
 
-By default the image is sized to its contents — **there is no free space**. If
-the program writes at runtime (logs, temp files, a database), reserve room:
+By default the image's file system has room for its contents plus a quarter
+more and 64 MiB for what the program writes (temporary files, logs). A Burrow
+file system does not grow with its disk, so if the program writes more than
+that at runtime (a database, large caches), reserve room:
 
 ```toml
 [build]
 disk_size = "1G"    # boot disk size; the rest is free space
 ```
 
-The image itself stays the size of its contents: `disk_size` is recorded in the
-image and each VM's private boot disk is extended to it when the VM starts.
+`burrow mkfs` then makes the file system at least that size, and `disk_size`
+is recorded in the image as the smallest boot disk a VM of it gets. `jerboa push`
+uploads only the 1 MiB chunks of the disk that hold data, so the free space
+costs nothing to push or pull (see [Registry]({% link registry.md %})).
 
 And every directory the program writes to must **exist in the image**:
 
@@ -271,10 +280,17 @@ would otherwise only fail at boot, inside the guest, with a cryptic message:
 Errors abort the build with an explanation and a fix hint. Skip with
 `--no-preflight` if you know better than the check.
 
+When the image is written, `burrow mkfs` also reads the program's code for the
+system calls it makes and `jerboa build` prints a warning for each one the
+kernel does not have. The image is made all the same: a program may never
+reach a call it links. A dynamically linked program's calls live in its C
+library, which is not read, so the list holds calls the program certainly
+makes, not every call it may make.
+
 ## Smoke Testing
 
 `jerboa build . --name app --smoke` boots the image once right after building,
-watches the serial output for a few seconds for known failure signatures
+watches the serial output for about eight seconds for known failure signatures
 (fork/exec attempts, missing libraries, OOM), then stops and removes the test
 VM. It turns "the build succeeded but does it boot?" into part of the build.
 
@@ -362,8 +378,8 @@ run = ["npm run build"]  # shell commands before packaging (Dockerfile RUN analo
                          # these run on the BUILD machine, which has a shell — the guest does not)
 pkgs = []                # packages to include (e.g. ["eyberg/postgresql:11.3.0"])
 pkg_source = "ops"       # "ops" (default) or "jerboa"
-disk_size = "1G"         # boot disk size each VM gets (free space for runtime writes);
-                         # the stored image holds only its contents
+disk_size = "1G"         # minimum file system and boot disk size (free space for
+                         # runtime writes); empty chunks are not pushed
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
                          # (node/python/raw); `jerboa build --size-report` shows what is left
 dirs = ["/data"]         # empty directories to create (mount points, scratch paths)
