@@ -376,28 +376,42 @@ func TestFaults_LogLimitFallsBackToTheDefault(t *testing.T) {
 // --- Volume mount watch ------------------------------------------------------
 
 func TestFaults_MountFailureInADamagedLog(t *testing.T) {
+	const fail = "[    0.020000] mount /data: no such disk"
 	cases := map[string]struct {
 		log    string
 		want   string
 		failed bool
 	}{
-		"clean boot":             {"en1: assigned 10.0.2.15\nstorage: mounted /data\n", "", false},
-		"mount point missing":    {"boot\nstorage: mount point /data not found\n", "/data", true},
-		"invalid mount point":    {"storage: invalid mount point data\n", "data", true},
-		"log cut after the path": {"storage: mount point /data", "/data", true},
-		// The log was cut inside the marker or right after it: no path yet.
-		"log cut inside the marker": {"storage: mount poi", "", false},
-		"log cut before the path":   {"storage: mount point ", "", false},
-		"binary noise":              {"\x00\xff\x00storage: mount point /d\x00ata\r\n", "/d\x00ata", true},
+		"clean boot":           {"en1: assigned 10.0.2.15\n[    0.020000] /data is disk 1: 8 MiB, 7 MiB free\n", "", false},
+		"mount failed":         {"boot\n" + fail + "\n", "/data", true},
+		"log cut after reason": {fail, "/data", true},
+		// The log was cut inside the line: no reason yet, or no path.
+		"log cut before the reason": {"[    0.020000] mount /data:", "", false},
+		"log cut inside the path":   {"[    0.020000] mount /da", "", false},
+		"log cut in the prefix":     {"[    0.0200", "", false},
+		"binary noise around":       {"\x00\xff\x00\n" + fail + "\r\n\x00", "/data", true},
+		"noise inside the path":     {"[    0.020000] mount /d\x00ata: no such disk\n", "", false},
+		"unclean path":              {"[    0.020000] mount /data/: no such disk\n", "/data/", true},
 		"empty":                     {"", "", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			mp, failed := detectMountFailure([]byte(tc.log))
+			mp, _, failed := detectMountFailure([]byte(tc.log), []string{"/data"})
 			assert.Equal(t, tc.failed, failed)
 			assert.Equal(t, tc.want, mp)
 		})
 	}
+}
+
+func TestVolumeGuestPaths_OnlyTheMountsTheGuestIsAskedFor(t *testing.T) {
+	got := volumeGuestPaths([]VolumeMount{
+		{Label: "a", GuestPath: "/a"},
+		{Label: "", GuestPath: "/unlabelled"},
+		{Label: "b", GuestPath: ""},
+		{Label: "c", GuestPath: "/c"},
+	})
+	assert.Equal(t, []string{"/a", "/c"}, got)
+	assert.Empty(t, volumeGuestPaths(nil))
 }
 
 func TestFaults_MountWatchEndsWithTheVM(t *testing.T) {
@@ -407,7 +421,7 @@ func TestFaults_MountWatchEndsWithTheVM(t *testing.T) {
 
 	watch := func(v *VM, ctx context.Context) chan struct{} {
 		finished := make(chan struct{})
-		go func() { watchVolumeMounts(ctx, v); close(finished) }()
+		go func() { watchVolumeMounts(ctx, v, []string{"/data"}); close(finished) }()
 		return finished
 	}
 	requireFinished := func(finished chan struct{}, why string) {
@@ -423,7 +437,7 @@ func TestFaults_MountWatchEndsWithTheVM(t *testing.T) {
 		v := &VM{ID: "late", done: make(chan struct{})}
 		finished := watch(v, context.Background())
 		_, _ = v.logBuf.Write([]byte("booting\n"))
-		_, _ = v.logBuf.Write([]byte("storage: mount point /data not found\n"))
+		_, _ = v.logBuf.Write([]byte("[    0.020000] mount /data: no such disk\n"))
 		requireFinished(finished, "the watch did not notice the mount failure")
 		require.Len(t, v.Warnings(), 1)
 		assert.Contains(t, v.Warnings()[0], `"/data"`)
