@@ -9,10 +9,16 @@
 // what that version answered about them (fixture.json). Nothing in a fixture
 // is written by hand. Record one for every release:
 //
-//	scripts/upgrade/make-fixture-docker.sh v0.60.0        # Linux, in a container
-//	python3 scripts/upgrade/make-fixture.py --version v0.60.0 \
-//	    --bin-dir ".../Jerboa Desktop.app/Contents/Resources/bin" \
-//	    --out internal/upgradetest/testdata                 # macOS
+//	scripts/upgrade/make-fixture-docker.sh v0.1.0         # Linux with KVM, in a container
+//	python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
+//	    --out internal/upgradetest/testdata                 # macOS, natively
+//
+// The fixtures of v0.55.1 to v0.63.0 are of the line before Jerboa restarted
+// at 0.1.0 (the C kernel on QEMU and Firecracker). That line is not an
+// upgrade source: their homes are kept to show that the current code refuses
+// their images by name and loses none of their data. Their version numbers
+// are higher than those of the 0.1 line, so a fixture is ordered by its line
+// first (CKernel), then by its version.
 //
 // The state names absolute paths, and a compose project is identified by a
 // hash of its path, so a fixture is restored where it was recorded: a fixed
@@ -23,6 +29,7 @@ package upgradetest
 
 import (
 	"archive/tar"
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -38,7 +45,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -114,9 +123,12 @@ type Expected struct {
 		Unused string `json:"unused"`
 	} `json:"replaced_images"`
 	Config struct {
+		// Hypervisor is the setting of the line before 0.1.0; empty since.
 		Hypervisor string `json:"hypervisor"`
 		Endpoint   string `json:"endpoint"`
 		Token      string `json:"token"`
+		// LogFormat is set with the released CLI from 0.1.0 on.
+		LogFormat string `json:"log_format"`
 	} `json:"config"`
 	Compose struct {
 		File      string           `json:"file"`
@@ -142,6 +154,10 @@ type Fixture struct {
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
 	Hypervisor string `json:"hypervisor"`
+	// Kernel is "rust" for a release of the 0.1 line and later, and empty for
+	// one of the line before it, whose fixtures were recorded with the C
+	// kernel before this field existed.
+	Kernel string `json:"kernel"`
 	// Root is where the state was recorded and is restored.
 	Root          string   `json:"root"`
 	ArchiveSHA256 string   `json:"archive_sha256"`
@@ -158,9 +174,16 @@ func (f *Fixture) Data() string { return filepath.Join(f.Home(), ".jerboa") }
 // SQLiteHome is the home directory whose daemon ran with --vm-store sqlite.
 func (f *Fixture) SQLiteHome() string { return filepath.Join(f.Root, "home-sqlite") }
 
-// Before reports whether the fixture is of a release older than version
-// ("v0.56.0"), for what a later release changed on purpose.
-func (f *Fixture) Before(version string) bool { return versionLess(f.Version, version) }
+// CKernel reports whether the fixture is of the line before the restart at
+// 0.1.0, whose images are of the C kernel that Jerboa no longer runs.
+func (f *Fixture) CKernel() bool { return f.Kernel == "" }
+
+// Before reports whether the fixture is of a release of the line before
+// 0.1.0 older than version ("v0.56.0"), for what a later release of that line
+// changed on purpose. A fixture of the 0.1 line is after all of them.
+func (f *Fixture) Before(version string) bool {
+	return f.CKernel() && versionLess(f.Version, version)
+}
 
 // VMNames returns the recorded VM names, sorted.
 func (f *Fixture) VMNames() []string {
@@ -172,7 +195,8 @@ func (f *Fixture) VMNames() []string {
 	return names
 }
 
-// All returns every committed fixture, oldest version first.
+// All returns every committed fixture, oldest first: those of the line
+// before 0.1.0, then those of the 0.1 line, each by version.
 func All(t testing.TB) []*Fixture {
 	t.Helper()
 	entries, err := testdata.ReadDir("testdata")
@@ -197,7 +221,12 @@ func All(t testing.TB) []*Fixture {
 		}
 		out = append(out, f)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return versionLess(out[i].Version, out[j].Version) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CKernel() != out[j].CKernel() {
+			return out[i].CKernel()
+		}
+		return versionLess(out[i].Version, out[j].Version)
+	})
 	return out
 }
 
@@ -290,6 +319,10 @@ func removeTree(root string) error {
 }
 
 func (f *Fixture) restore() error {
+	st, err := f.state()
+	if err != nil {
+		return err
+	}
 	// A run that was killed leaves the directory behind; anything else at
 	// this well-known path is not ours to remove.
 	if info, err := os.Lstat(f.Root); err == nil {
@@ -305,29 +338,116 @@ func (f *Fixture) restore() error {
 	if err := os.Mkdir(f.Root, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", f.Root, err)
 	}
+	var dirs []*entry
+	for _, e := range st.entries {
+		target := filepath.Join(f.Root, filepath.FromSlash(e.name))
+		if e.dir {
+			// Writable until its content is in place.
+			if err := os.Mkdir(target, 0o700); err != nil {
+				return fmt.Errorf("restore %s: %w", e.name, err)
+			}
+			dirs = append(dirs, e)
+			continue
+		}
+		if err := writeSparse(target, e); err != nil {
+			return fmt.Errorf("restore %s: %w", e.name, err)
+		}
+		if err := os.Chtimes(target, e.mtime, e.mtime); err != nil {
+			return fmt.Errorf("restore %s: %w", e.name, err)
+		}
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d := dirs[i]
+		target := filepath.Join(f.Root, filepath.FromSlash(d.name))
+		if err := os.Chmod(target, d.mode); err != nil {
+			return fmt.Errorf("restore %s: %w", d.name, err)
+		}
+		if err := os.Chtimes(target, d.mtime, d.mtime); err != nil {
+			return fmt.Errorf("restore %s: %w", d.name, err)
+		}
+	}
+	return nil
+}
+
+// blockSize is the unit in which a restored file is left sparse: a block of
+// zeros is a hole, as it was in the home the fixture was recorded from (VM
+// disks, volumes and snapshot memory are sparse files).
+const blockSize = 4096
+
+// entry is one archive entry, decompressed and checked against fixture.json.
+type entry struct {
+	name  string
+	dir   bool
+	mode  fs.FileMode
+	mtime time.Time
+	size  int64
+	// blocks are the blocks of the file that are not all zeros.
+	blocks []block
+}
+
+type block struct {
+	off  int64
+	data []byte
+}
+
+// state is a fixture's archive, decompressed and verified.
+type state struct {
+	entries []*entry
+}
+
+// states holds the state of every fixture this process restored. Restoring
+// is what upgrade tests spend their time on: the homes of the 0.1 line hold
+// 815 MB of disks and snapshot memory, of which 29 MB is not zeros and 6 MB
+// is not repeated, and the tests restore them hundreds of times. So each
+// archive is decompressed and verified once, kept as its distinct non-zero
+// blocks, and written back as sparse files. The archives are embedded and
+// cannot change while the process runs, so nothing invalidates an entry; the
+// map holds at most one per committed fixture.
+var states struct {
+	sync.Mutex
+	m map[string]*state
+}
+
+func (f *Fixture) state() (*state, error) {
+	states.Lock()
+	defer states.Unlock()
+	if st, ok := states.m[f.Name]; ok {
+		return st, nil
+	}
+	st, err := f.decode()
+	if err != nil {
+		return nil, err
+	}
+	if states.m == nil {
+		states.m = map[string]*state{}
+	}
+	states.m[f.Name] = st
+	return st, nil
+}
+
+// decode reads the fixture's archive and checks every entry against
+// fixture.json: its name, its type, its size and its digest.
+func (f *Fixture) decode() (*state, error) {
 	archive, err := testdata.ReadFile(path.Join("testdata", f.Name, "state.tar.zst"))
 	if err != nil {
-		return fmt.Errorf("read archive: %w", err)
+		return nil, fmt.Errorf("read archive: %w", err)
 	}
 	if sum := sha256.Sum256(archive); hex.EncodeToString(sum[:]) != f.ArchiveSHA256 {
-		return errors.New("state.tar.zst is not the archive fixture.json was recorded with")
+		return nil, errors.New("state.tar.zst is not the archive fixture.json was recorded with")
 	}
 	// The archive is compressed with a 128 MiB window, so that VM boot disks
 	// cost little beside the image they were cloned from.
-	dec, err := zstd.NewReader(strings.NewReader(string(archive)), zstd.WithDecoderMaxWindow(1<<27))
+	dec, err := zstd.NewReader(bytes.NewReader(archive), zstd.WithDecoderMaxWindow(1<<27))
 	if err != nil {
-		return fmt.Errorf("open archive: %w", err)
+		return nil, fmt.Errorf("open archive: %w", err)
 	}
 	defer dec.Close()
 	recorded := make(map[string]File, len(f.Files))
 	for _, file := range f.Files {
 		recorded[file.Path] = file
 	}
-	type dirTime struct {
-		path string
-		hdr  *tar.Header
-	}
-	var dirs []dirTime
+	st := &state{}
+	distinct := map[[sha256.Size]byte][]byte{}
 	tr := tar.NewReader(dec)
 	for {
 		hdr, err := tr.Next()
@@ -335,66 +455,92 @@ func (f *Fixture) restore() error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read archive: %w", err)
+			return nil, fmt.Errorf("read archive: %w", err)
 		}
 		name := strings.TrimSuffix(hdr.Name, "/")
 		want, ok := recorded[name]
 		if !ok || !filepath.IsLocal(filepath.FromSlash(name)) {
-			return fmt.Errorf("archive entry %q is not in fixture.json", hdr.Name)
+			return nil, fmt.Errorf("archive entry %q is not in fixture.json", hdr.Name)
 		}
 		delete(recorded, name)
-		target := filepath.Join(f.Root, filepath.FromSlash(name))
+		e := &entry{name: name, mtime: hdr.ModTime}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			// Writable until its content is in place.
-			if err := os.Mkdir(target, 0o700); err != nil {
-				return fmt.Errorf("restore %s: %w", hdr.Name, err)
-			}
-			dirs = append(dirs, dirTime{target, hdr})
+			e.dir = true
+			e.mode = fs.FileMode(hdr.Mode).Perm() //nolint:gosec // the recorded mode
 		case tar.TypeReg:
-			if err := restoreFile(target, tr, want); err != nil {
-				return fmt.Errorf("restore %s: %w", hdr.Name, err)
-			}
-			if err := os.Chtimes(target, hdr.ModTime, hdr.ModTime); err != nil {
-				return fmt.Errorf("restore %s: %w", hdr.Name, err)
+			// Exactly the recorded bits, whatever the umask.
+			e.mode = want.Perm()
+			if err := e.read(tr, want, distinct); err != nil {
+				return nil, fmt.Errorf("restore %s: %w", hdr.Name, err)
 			}
 		default:
 			// Jerboa's state is directories and regular files; the recorder
 			// refuses anything else, and so does this.
-			return fmt.Errorf("archive entry %q has an unexpected type", hdr.Name)
+			return nil, fmt.Errorf("archive entry %q has an unexpected type", hdr.Name)
 		}
+		st.entries = append(st.entries, e)
 	}
 	if len(recorded) != 0 {
-		return fmt.Errorf("the archive lacks %d entries of fixture.json", len(recorded))
+		return nil, fmt.Errorf("the archive lacks %d entries of fixture.json", len(recorded))
 	}
-	for i := len(dirs) - 1; i >= 0; i-- {
-		d := dirs[i]
-		if err := os.Chmod(d.path, fs.FileMode(d.hdr.Mode).Perm()); err != nil { //nolint:gosec // the recorded mode
-			return fmt.Errorf("restore %s: %w", d.hdr.Name, err)
+	return st, nil
+}
+
+// read takes the file's content from r, keeping its non-zero blocks, each
+// distinct one once.
+func (e *entry) read(r io.Reader, want File, distinct map[[sha256.Size]byte][]byte) error {
+	h := sha256.New()
+	buf := make([]byte, blockSize)
+	zero := make([]byte, blockSize)
+	for {
+		n, err := io.ReadFull(r, buf)
+		if n > 0 {
+			b := buf[:n]
+			h.Write(b)
+			if !bytes.Equal(b, zero[:n]) {
+				key := sha256.Sum256(b)
+				data, ok := distinct[key]
+				if !ok || !bytes.Equal(data, b) {
+					data = bytes.Clone(b)
+					distinct[key] = data
+				}
+				e.blocks = append(e.blocks, block{off: e.size, data: data})
+			}
+			e.size += int64(n)
 		}
-		if err := os.Chtimes(d.path, d.hdr.ModTime, d.hdr.ModTime); err != nil {
-			return fmt.Errorf("restore %s: %w", d.hdr.Name, err)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			break
 		}
+		if err != nil {
+			return err //nolint:wrapcheck // the caller names the entry
+		}
+	}
+	if e.size != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
+		return errors.New("content differs from what was recorded")
 	}
 	return nil
 }
 
-func restoreFile(target string, content io.Reader, want File) error {
+// writeSparse creates target with e's content, its zero blocks as holes.
+func writeSparse(target string, e *entry) error {
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err //nolint:wrapcheck // the caller names the entry
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, h), content) //nolint:gosec // bounded by the embedded archive
+	for _, b := range e.blocks {
+		if _, err = out.WriteAt(b.data, b.off); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = out.Truncate(e.size)
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return err //nolint:wrapcheck // the caller names the entry
 	}
-	if n != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
-		return errors.New("content differs from what was recorded")
-	}
-	// Exactly the recorded bits, whatever the umask.
-	return os.Chmod(target, want.Perm()) //nolint:wrapcheck // the caller names the entry
+	return os.Chmod(target, e.mode) //nolint:wrapcheck // the caller names the entry
 }

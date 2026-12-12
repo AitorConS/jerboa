@@ -1,0 +1,1123 @@
+{
+ "arch": "arm64",
+ "archive_sha256": "d738b90e3ba3dddbb1618394843a67e203f8c68594bb91c9976ef1f75c2a7e87",
+ "binaries_sha256": {
+  "burrow": "fdb94545b3f2a4845c027755d41fb4e6ce38a9b00e09275747a90c6db0226783",
+  "jerboa": "a4f9f410f6b1f0254e3e13a878bd8e43e78626c73078d33da9974b0761c95c82",
+  "jerboad": "d268d44043dc80a469310d9e79cd961b4c3fbabf5176862538c4a8168dd94e83",
+  "jkernel": "515af84c2af3ae8374d270f9e6177f8732d28ac664e463599d6ec9f45b2aac12",
+  "spark.tar.gz": "b12b72774f0a0851b2aaee589ff9e80e47cf4099fc019b75617be4c032b146fb"
+ },
+ "expected": {
+  "compose": {
+   "file": "/private/var/tmp/jerboa-upgrade-fixture/project/compose.yaml",
+   "ps": [
+    {
+     "id": "0a1302f80bd1",
+     "service": "api",
+     "state": "running"
+    }
+   ],
+   "state": {
+    "created_networks": [
+     "compose-b2684e0f41a2-backend"
+    ],
+    "created_volumes": [
+     "compose-b2684e0f41a2-state"
+    ],
+    "name": "/private/var/tmp/jerboa-upgrade-fixture/project/compose.yaml",
+    "project": "/private/var/tmp/jerboa-upgrade-fixture/project/.jerboa-compose-63e959e92dd8321b0a090b9925ca8e2b.json",
+    "service_ips": {
+     "api": ""
+    },
+    "service_networks": {
+     "api": "compose-b2684e0f41a2-backend"
+    },
+    "services": {
+     "api": "0a1302f80bd1"
+    },
+    "version": 1
+   },
+   "state_file": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/compose-projects/b2684e0f41a289b891612a4c95bc9e78.json"
+  },
+  "config": {
+   "endpoint": "",
+   "log_format": "json",
+   "token": ""
+  },
+  "credentials": {
+   "127.0.0.1:47893": "jrb_pat_upgrade_fixture_not_a_real_token"
+  },
+  "image_digest": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+  "image_dirs": [
+   "45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6",
+   "66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+   "b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd"
+  ],
+  "images": [
+   {
+    "architecture": "arm64",
+    "created": "2026-12-12T12:07:58Z",
+    "disk_digest": "sha256:b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd",
+    "disk_size": 69206016,
+    "kernel": "jerboa",
+    "name": "legacy",
+    "platform": "linux/arm64",
+    "recipe": "sha256:186a3e1394ac797f6c277636f59cddd757264a0e01f4e318ea44cbaedbdab3b6",
+    "tag": "latest"
+   },
+   {
+    "architecture": "arm64",
+    "created": "2026-12-12T12:07:58Z",
+    "disk_digest": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "disk_size": 69206016,
+    "kernel": "jerboa",
+    "name": "probe",
+    "platform": "linux/arm64",
+    "recipe": "sha256:b3cdb3aa6cf48238b2831af796065c18508e8fa69f9b943b040618ee824d3c37",
+    "tag": "latest"
+   },
+   {
+    "architecture": "arm64",
+    "created": "2026-12-12T12:07:58Z",
+    "disk_digest": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "disk_size": 69206016,
+    "kernel": "jerboa",
+    "name": "probe",
+    "platform": "linux/arm64",
+    "recipe": "sha256:b3cdb3aa6cf48238b2831af796065c18508e8fa69f9b943b040618ee824d3c37",
+    "tag": "v1"
+   }
+  ],
+  "networks": [
+   {
+    "created_at": "2026-12-12T12:07:58Z",
+    "gateway": "10.77.0.1",
+    "name": "appnet",
+    "subnet": "10.77.0.0/24"
+   },
+   {
+    "created_at": "2026-12-12T12:08:00Z",
+    "gateway": "10.100.0.1",
+    "name": "compose-b2684e0f41a2-backend",
+    "subnet": "10.100.0.0/24"
+   },
+   {
+    "created_at": "2026-12-12T12:07:58Z",
+    "gateway": "10.78.0.1",
+    "name": "idle",
+    "subnet": "10.78.0.0/24"
+   }
+  ],
+  "replaced_images": {
+   "in_use": "sha256:45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6",
+   "unused": "sha256:08ba1bbaac11a71ce9ad54ce214815e3454bc9374b38e669e9a71439dbf1276a"
+  },
+  "signed": true,
+  "snapshots": [
+   {
+    "backend": "spark",
+    "components": 7,
+    "cpus": 1,
+    "created_at": "2026-12-12T12:08:04Z",
+    "gateway": "10.77.0.1",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "image_digest": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "ip_address": "10.77.0.3",
+    "mac": "02:69:70:0d:8f:9b",
+    "manifest_sha256": "f027a9695322ec26dfd56ec7f24b379fc2771a2838303a316ccd9afe3319c463",
+    "memory": "128M",
+    "name": "before-upgrade",
+    "network": "appnet",
+    "size_bytes": 205028247,
+    "subnet": "10.77.0.0/24",
+    "vm_id": "d4473cbccc76",
+    "vm_name": "snapshotted"
+   }
+  ],
+  "sqlite": {
+   "removed_but_left_on_disk": "40acb74f6cd7",
+   "vms": {
+    "kept": {
+     "cpus": 1,
+     "created_at": "2026-12-12T13:08:06+01:00",
+     "env": [
+      "PROBE_EXIT=1",
+      "PROBE_MARK=kept"
+     ],
+     "id": "03b3616efd5f",
+     "image": "sha256:08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e",
+     "memory": "128M",
+     "name": "kept",
+     "started_at": "2026-12-12T13:08:06+01:00",
+     "state": "stopped",
+     "stopped_at": "2026-12-12T13:08:06+01:00"
+    },
+    "late": {
+     "cpus": 1,
+     "created_at": "2026-12-12T13:08:07+01:00",
+     "env": [
+      "PROBE_MARK=late",
+      "DB_PASSWORD=fixture-secret-value"
+     ],
+     "id": "87a000f64af0",
+     "image": "sha256:08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e",
+     "memory": "128M",
+     "name": "late",
+     "started_at": "2026-12-12T13:08:07+01:00",
+     "state": "running",
+     "warnings": [
+      "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+     ]
+    }
+   }
+  },
+  "vms": {
+   "api": {
+    "cpus": 1,
+    "created_at": "2026-12-12T13:08:00+01:00",
+    "env": [
+     "PROBE_MARK=compose"
+    ],
+    "gateway_ip": "10.100.0.1",
+    "id": "0a1302f80bd1",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "ip_address": "10.100.0.2",
+    "memory": "128M",
+    "name": "api",
+    "started_at": "2026-12-12T13:08:00+01:00",
+    "state": "running",
+    "volumes": [
+     {
+      "disk_path": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/volumes/compose-b2684e0f41a2-state/disk.img",
+      "guest_path": "/data",
+      "label": "compose-b2684e0f41a2-state"
+     }
+    ],
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   },
+   "finished": {
+    "cpus": 1,
+    "created_at": "2026-12-12T13:08:00+01:00",
+    "env": [
+     "PROBE_EXIT=1",
+     "PROBE_MARK=finished"
+    ],
+    "id": "5142072c9e20",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "memory": "128M",
+    "name": "finished",
+    "started_at": "2026-12-12T13:08:00+01:00",
+    "state": "stopped",
+    "stopped_at": "2026-12-12T13:08:00+01:00",
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   },
+   "halted": {
+    "cpus": 2,
+    "created_at": "2026-12-12T13:07:59+01:00",
+    "env": [
+     "PROBE_MARK=halted"
+    ],
+    "gateway_ip": "10.77.0.1",
+    "id": "50a8fd026856",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "ip_address": "10.77.0.2",
+    "memory": "128M",
+    "name": "halted",
+    "started_at": "2026-12-12T13:07:59+01:00",
+    "state": "stopped",
+    "stopped_at": "2026-12-12T13:08:00+01:00",
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   },
+   "snapshotted": {
+    "cpus": 1,
+    "created_at": "2026-12-12T13:08:04+01:00",
+    "env": [
+     "PROBE_MARK=snapshotted"
+    ],
+    "gateway_ip": "10.77.0.1",
+    "id": "d4473cbccc76",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "ip_address": "10.77.0.3",
+    "memory": "128M",
+    "name": "snapshotted",
+    "started_at": "2026-12-12T13:08:04+01:00",
+    "state": "running",
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   },
+   "veteran": {
+    "cpus": 1,
+    "created_at": "2026-12-12T13:07:57+01:00",
+    "env": [
+     "PROBE_EXIT=1",
+     "PROBE_MARK=veteran"
+    ],
+    "id": "630887cdc153",
+    "image": "sha256:45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6",
+    "memory": "128M",
+    "name": "veteran",
+    "started_at": "2026-12-12T13:07:57+01:00",
+    "state": "stopped",
+    "stopped_at": "2026-12-12T13:07:57+01:00",
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   },
+   "web": {
+    "cpus": 1,
+    "created_at": "2026-12-12T13:07:58+01:00",
+    "env": [
+     "PROBE_MARK=web",
+     "API_KEY=fixture-secret-value"
+    ],
+    "gateway_ip": "10.77.0.1",
+    "health": "starting",
+    "id": "3dfd32944be5",
+    "image": "sha256:66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+    "ip_address": "10.77.0.10",
+    "memory": "128M",
+    "name": "web",
+    "ports": [
+     {
+      "bind_addr": "127.0.0.1",
+      "guest_port": 8080,
+      "host_port": 47894,
+      "protocol": "tcp"
+     }
+    ],
+    "restart_policy": "on-failure",
+    "started_at": "2026-12-12T13:07:58+01:00",
+    "state": "running",
+    "volumes": [
+     {
+      "disk_path": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/volumes/data/disk.img",
+      "guest_path": "/data",
+      "label": "data"
+     }
+    ],
+    "warnings": [
+     "Spark stop requests guest shutdown; forced timeout or kill cannot guarantee guest filesystem flush"
+    ]
+   }
+  },
+  "volumes": [
+   {
+    "created_at": "2026-12-12T12:08:00.598848Z",
+    "disk_path": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/volumes/compose-b2684e0f41a2-state/disk.img",
+    "id": "compose-b2684e0f41a2-state",
+    "label": "compose-b2684e0f41a2-state",
+    "size_bytes": 16777216
+   },
+   {
+    "created_at": "2026-12-12T12:07:58.89355Z",
+    "disk_path": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/volumes/data/disk.img",
+    "id": "data",
+    "label": "data",
+    "size_bytes": 16777216
+   },
+   {
+    "created_at": "2026-12-12T12:07:58.913625Z",
+    "disk_path": "/private/var/tmp/jerboa-upgrade-fixture/home/.jerboa/volumes/spare/disk.img",
+    "id": "spare",
+    "label": "spare",
+    "size_bytes": 8388608
+   }
+  ]
+ },
+ "files": [
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/blobs"
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/008c31091d906abdd7044aeb071311b8250b73ca1f92bdc0dd2e51feb6b3ada1",
+   "sha256": "008c31091d906abdd7044aeb071311b8250b73ca1f92bdc0dd2e51feb6b3ada1",
+   "size": 1070
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/1274d9ffbe384541a2d12f9985bc4d1cec933c3c8bdbd2bc6ed1a16917ba09d2",
+   "sha256": "1274d9ffbe384541a2d12f9985bc4d1cec933c3c8bdbd2bc6ed1a16917ba09d2",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/1770d4cbf0bd74693e6f04c855dba954a94b662188209377d16a2ecaed2d54b7",
+   "sha256": "1770d4cbf0bd74693e6f04c855dba954a94b662188209377d16a2ecaed2d54b7",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/186a3e1394ac797f6c277636f59cddd757264a0e01f4e318ea44cbaedbdab3b6",
+   "sha256": "186a3e1394ac797f6c277636f59cddd757264a0e01f4e318ea44cbaedbdab3b6",
+   "size": 1070
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/2a5339c03f18848e70293041f6407e1defbdf95a049e6a1fe05adfaf00ed36fc",
+   "sha256": "2a5339c03f18848e70293041f6407e1defbdf95a049e6a1fe05adfaf00ed36fc",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/3c20c9e7ba66547c0f61ebf183944251d2f0f02da93c6e4c1b532f1f7e0966a6",
+   "sha256": "3c20c9e7ba66547c0f61ebf183944251d2f0f02da93c6e4c1b532f1f7e0966a6",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/599a7d9c867188f5b7c43ad3c174fc6b123ca3ddfe5366057ca347326d871a68",
+   "sha256": "599a7d9c867188f5b7c43ad3c174fc6b123ca3ddfe5366057ca347326d871a68",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/7bda817003e862d1788e53e52701ac8fdfa80eb935d24febd2770c1c478e813d",
+   "sha256": "7bda817003e862d1788e53e52701ac8fdfa80eb935d24febd2770c1c478e813d",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/874a4411097c8cc1d2a465466902beebbf6c08c14a78153cc12b1c3305f6f3f5",
+   "sha256": "874a4411097c8cc1d2a465466902beebbf6c08c14a78153cc12b1c3305f6f3f5",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/8a6069cdb5c5ef1bdb73dbd25fe3155dcf8486497a6fcf45ebd5d1a3b0c2c9e0",
+   "sha256": "8a6069cdb5c5ef1bdb73dbd25fe3155dcf8486497a6fcf45ebd5d1a3b0c2c9e0",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/9020f43cce31fc374485272f87c0793be4741e3cd2d2ddbdb5a54d7e2c12a5c6",
+   "sha256": "9020f43cce31fc374485272f87c0793be4741e3cd2d2ddbdb5a54d7e2c12a5c6",
+   "size": 1070
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/b3cdb3aa6cf48238b2831af796065c18508e8fa69f9b943b040618ee824d3c37",
+   "sha256": "b3cdb3aa6cf48238b2831af796065c18508e8fa69f9b943b040618ee824d3c37",
+   "size": 1070
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/ba135594cc29bac3cc95afc6fbaecb58a0fa6248708b2f5ae6c31fae94ceda01",
+   "sha256": "ba135594cc29bac3cc95afc6fbaecb58a0fa6248708b2f5ae6c31fae94ceda01",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/blobs/bdb7b9576d9795637330181d446cdcf87359e6df5dd3f110eb864d1f4e3ae12a",
+   "sha256": "bdb7b9576d9795637330181d446cdcf87359e6df5dd3f110eb864d1f4e3ae12a",
+   "size": 1048576
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/compose"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/compose/63e959e92dd8321b0a090b9925ca8e2b.json",
+   "sha256": "cdf78c7a42a72ae9694e183b2221e33251da35673546fddca11057063b3c78db",
+   "size": 389
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/compose-projects"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/compose-projects/b2684e0f41a289b891612a4c95bc9e78.json",
+   "sha256": "1d967334a3b551ed6097498100b900fbc6b3a0f67039fa8872387166b27dd1a5",
+   "size": 491
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/config.toml",
+   "sha256": "9d1ce644377bfb722521e4f9005e4ef985f8600290b00fbe75882fb60bfa0aad",
+   "size": 29
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/credentials.json",
+   "sha256": "dd389f2e1f8630653aa16ec730e87ccbe58818c28ec8dc9c628de7cb4e1bd169",
+   "size": 115
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6"
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6/disk.img",
+   "sha256": "45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6",
+   "size": 69206016
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6/manifest.json",
+   "sha256": "053aa2a08c257480393a91dcd5660e61d955090388c3b414ad61be7399d3ae44",
+   "size": 355
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6/sbom.cdx.json",
+   "sha256": "e909ecbde834ec99707feca43188d033f150d20aa29e6151a24f97b40a63a3a8",
+   "size": 671
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6/tags"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/45af517739c7cbea216fcb780384a6bfce9ed2c42c91701cdcf9762f2c0621c6/verified.json",
+   "sha256": "e0c571c2c2f42cd78b317734dc4781fe59f0d67cd4f11a4044a95c5597261de4",
+   "size": 200
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e"
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/disk.img",
+   "sha256": "66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+   "size": 69206016
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/manifest.json",
+   "sha256": "7fcdad033b0efc2777f6055dfc6cb054badfedab096bb75ecec154bc95c74c54",
+   "size": 354
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/sbom.cdx.json",
+   "sha256": "9a1ad0c03f433200674b77a111e4a4095c22803d4f5806193b7deaa82a48c253",
+   "size": 671
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/tags"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/tags/probe:latest.json",
+   "sha256": "f35b8a7a27936b96060a58743c372a0121fa8ff038cae60196bb8edd96ef5c25",
+   "size": 441
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/tags/probe:v1.json",
+   "sha256": "6ac48e7c0f6dd8ad760f6424bf840f7e9ee08aea13b1dbb91ca6f9801b83a753",
+   "size": 437
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e/verified.json",
+   "sha256": "fbc3b58f4077a6b9e2d7ea0ec008731f05234307d33483ed64b4a82b11d60939",
+   "size": 200
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd"
+  },
+  {
+   "mode": "0o444",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/disk.img",
+   "sha256": "b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd",
+   "size": 69206016
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/manifest.json",
+   "sha256": "4665328dfebc03714523fe99340f78036d7a95dfb7fb9010209db8bb23a9c8b1",
+   "size": 355
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/sbom.cdx.json",
+   "sha256": "44564accf4eb368bbf77af7946fcd75b686b60177b7f1d1d51eb892376ebf91a",
+   "size": 671
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/tags"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/tags/legacy:latest.json",
+   "sha256": "e0c4d1c54712b2bd056d0b94955aac1c06eef0f3264c8c1f19e3ac739d474dd9",
+   "size": 442
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/b6af19bcab3404b7add0581f142a8504a69b84b70bcce7d90bf339eee6212fcd/verified.json",
+   "sha256": "0308d1e9ef4c62ee3e257da7f3b610cb8d9ce78195775294a94c315776b37fe5",
+   "size": 200
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/images/refs.json",
+   "sha256": "301e195923aa9e68bf63d0fa57f409348f0586413bee273ff6ba7d821ecc7211",
+   "size": 257
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/keys"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/keys/signing.key",
+   "sha256": "801f5a976a5e4ef447889108bd229f3bb24ebc38147fa3a9f0390e3d41e2f069",
+   "size": 160
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/keys/signing.pub",
+   "sha256": "2bef00de0f55feb06243f5e1d8d7824ab55c7e9d90b3935a81411c34274756e4",
+   "size": 113
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/networks"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/networks/appnet"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/appnet/meta.json",
+   "sha256": "3abb8cf4f5bfbb491956653776f7c441d09cb4980994c1115c460a28b177963b",
+   "size": 141
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/appnet/state.json",
+   "sha256": "a7abdbd59ffdcd5ec4a9a56b339ec893d793be1d115425c32d55da89f05c7bf4",
+   "size": 115
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/networks/compose-b2684e0f41a2-backend"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/compose-b2684e0f41a2-backend/meta.json",
+   "sha256": "c1570c6ca40b5222c4277116eea2baf42d743ebce6d918e2fda8780a74934f26",
+   "size": 187
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/compose-b2684e0f41a2-backend/state.json",
+   "sha256": "f8c3aa8704c6538a56841ecf3ecad3d8f0edaf23cc701c48494fdb9906337772",
+   "size": 82
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/networks/idle"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/idle/meta.json",
+   "sha256": "607c8f9d31cc0db8ac6daea66e29e089d66730d8e1dbd554c2b0e6313c33f883",
+   "size": 137
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/networks/idle/state.json",
+   "sha256": "edf8812a7b98771be9bba3ab11c1c385fd3eeb2ffc494c804acae363dda87ff6",
+   "size": 63
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/packages-ops"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home/.jerboa/packages-ops/arm64"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/packages-ops/arm64/manifest.json",
+   "sha256": "15b033578ab76f226475f1851ee77a10df678743e35b0df6ab16ccdb4736889b",
+   "size": 789119
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/release-state.json",
+   "sha256": "5d61d747b5b9e87769e17247db7067398681ead3e3c5128f9db8322e5fc5afef",
+   "size": 67
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/signatures"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/signatures/sha256-66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e.sig",
+   "sha256": "d4fd4947be90e4296d21134c434bab546d0c52e2a88170b9da7c7056e40339d5",
+   "size": 298
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/snapshots"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/snapshots/.operations"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/snapshots/.staging"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/snapshots/before-upgrade"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/jerboa-snapshot.json",
+   "sha256": "e7d47048906d9dc882a43b451ccbe40a32d5bfd9195e8ddebeb657e318c2951f",
+   "size": 1894
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/disk-0.bin",
+   "sha256": "27181931b76287c1c577d9130d2a4a263b88372baf7045b16f29a8edc06bb346",
+   "size": 69206016
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/firmware-0",
+   "sha256": "db863cff9b8ab6212bb7a7c0cefabda87bc3b4b880403aea9ff82d2743ecc93a",
+   "size": 22
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/firmware-1",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/firmware-2",
+   "sha256": "aacbf03cb64ec62ee545dadaade0577f3e41014776d914337550aa235dc998f8",
+   "size": 27
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/kernel",
+   "sha256": "515af84c2af3ae8374d270f9e6177f8732d28ac664e463599d6ec9f45b2aac12",
+   "size": 1470968
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/manifest.json",
+   "sha256": "f027a9695322ec26dfd56ec7f24b379fc2771a2838303a316ccd9afe3319c463",
+   "size": 2129
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/ram.bin",
+   "sha256": "478b64bf689e2944595ab894ed28a27b799d0ec8ce09c62f7e38830a4cc8d92e",
+   "size": 134217728
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/snapshots/before-upgrade/vm.snapshot/state.bin",
+   "sha256": "f689cc69bd9ed09c0e6039f265e79e181d5302f9adcfc38df1f7ca4c2b28b4ab",
+   "size": 131357
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vm-disks"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vm-disks/fc-0a1302f80bd1-rootfs.img",
+   "sha256": "66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+   "size": 69206016
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vm-disks/fc-3dfd32944be5-rootfs.img",
+   "sha256": "66be597bf69bbf063e8d551941ca01bba177d47007b3465009b76f66e648712e",
+   "size": 69206016
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vm-disks/fc-d4473cbccc76-rootfs.img",
+   "sha256": "27181931b76287c1c577d9130d2a4a263b88372baf7045b16f29a8edc06bb346",
+   "size": 69206016
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/0a1302f80bd1"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/0a1302f80bd1/state.json",
+   "sha256": "8478b2c90e17ef6513fc1be111f7e2a4b96cda44ac5401fc0fcc1b1c42f2b2a8",
+   "size": 1513
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/3dfd32944be5"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/3dfd32944be5/state.json",
+   "sha256": "9ad7433668c4ef5354fd3f29a94048c93902f3de1a957753b97f83ad545b8efe",
+   "size": 1577
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/50a8fd026856"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/50a8fd026856/state.json",
+   "sha256": "b282cef0a51cad89f1eb858f826236715c20e25fe59e4d1b7b83fab4e5183074",
+   "size": 1131
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/5142072c9e20"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/5142072c9e20/state.json",
+   "sha256": "6e87078136913022ca0fcc480034992f107bfcc05edfc8a617b1c27941e18a2a",
+   "size": 1132
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/630887cdc153"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/630887cdc153/state.json",
+   "sha256": "ef3cde3743410eb86ce89932b1b61332bfdb891aa377e590f107ca90193af871",
+   "size": 1130
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/vms/d4473cbccc76"
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/vms/d4473cbccc76/state.json",
+   "sha256": "abf458b6a3b3d02e62bcf3dd744f7d165f4997e4be341108b8978fd58bc160c0",
+   "size": 1089
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/volumes"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/volumes/compose-b2684e0f41a2-state"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/volumes/compose-b2684e0f41a2-state/disk.img",
+   "sha256": "96ea3f0ac050e9a219734cc7ba8f62d0391a866ceae94a376769cb5d44c836ef",
+   "size": 16777216
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/volumes/compose-b2684e0f41a2-state/meta.json",
+   "sha256": "6d3743329b8eb8c85a2d8658e182bb8dcefecca6b3dc8bcfca2004e9f5a43491",
+   "size": 269
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/volumes/data"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/volumes/data/disk.img",
+   "sha256": "844b1a3a52685ad4c6185dc727475b8dae3ec882aea5d93c5e343dd2f015c462",
+   "size": 16777216
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/volumes/data/meta.json",
+   "sha256": "c74d958a298e72dc0ff9cf79e978338dd2ba15142ca7124b996ccd5ddeb2e161",
+   "size": 202
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home/.jerboa/volumes/spare"
+  },
+  {
+   "mode": "0o644",
+   "path": "home/.jerboa/volumes/spare/disk.img",
+   "sha256": "2daeb1f36095b44b318410b3f4e8b5d989dcc7bb023d1426c492dab0a3053e74",
+   "size": 8388608
+  },
+  {
+   "mode": "0o600",
+   "path": "home/.jerboa/volumes/spare/meta.json",
+   "sha256": "63622a999be24cf439aaceeffc9fd6fc12fbe1368de5117fcf6c5a7c614711b0",
+   "size": 205
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite/.jerboa"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite/.jerboa/blobs"
+  },
+  {
+   "mode": "0o444",
+   "path": "home-sqlite/.jerboa/blobs/130ceeee1b9bd623f76b37733501b9c34c5297b92cee33e55cfcf6d91c76a923",
+   "sha256": "130ceeee1b9bd623f76b37733501b9c34c5297b92cee33e55cfcf6d91c76a923",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home-sqlite/.jerboa/blobs/25bd1439af9eddb951641e23eaa12176452d93c8b013f6a65444c3f288a9c982",
+   "sha256": "25bd1439af9eddb951641e23eaa12176452d93c8b013f6a65444c3f288a9c982",
+   "size": 1070
+  },
+  {
+   "mode": "0o444",
+   "path": "home-sqlite/.jerboa/blobs/2bb2bbe76ed64303961b6a30fa9801f28009fc922bfee1816710b6ef6b5f2612",
+   "sha256": "2bb2bbe76ed64303961b6a30fa9801f28009fc922bfee1816710b6ef6b5f2612",
+   "size": 1048576
+  },
+  {
+   "mode": "0o444",
+   "path": "home-sqlite/.jerboa/blobs/7bda817003e862d1788e53e52701ac8fdfa80eb935d24febd2770c1c478e813d",
+   "sha256": "7bda817003e862d1788e53e52701ac8fdfa80eb935d24febd2770c1c478e813d",
+   "size": 1048576
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/compose-projects"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite/.jerboa/images"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e"
+  },
+  {
+   "mode": "0o444",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/disk.img",
+   "sha256": "08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e",
+   "size": 69206016
+  },
+  {
+   "mode": "0o644",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/manifest.json",
+   "sha256": "6934872d64d54bd3ecece8af8021ffd0d6ad8f9b35ae319fd881595626a0daa9",
+   "size": 354
+  },
+  {
+   "mode": "0o644",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/sbom.cdx.json",
+   "sha256": "9a1ad0c03f433200674b77a111e4a4095c22803d4f5806193b7deaa82a48c253",
+   "size": 671
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/tags"
+  },
+  {
+   "mode": "0o644",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/tags/probe:latest.json",
+   "sha256": "2fd816298a1f42017ce6e1aed3551d2c672e56123b633b92665983bf4f835028",
+   "size": 441
+  },
+  {
+   "mode": "0o644",
+   "path": "home-sqlite/.jerboa/images/08df5a503f690642550eef97933209c6612073558a2d28c31b0765ee7074435e/verified.json",
+   "sha256": "4e97ce211ff7857c52a2e89b38d5738c82f3e9a5f5a5fd65b60785c225b51a40",
+   "size": 200
+  },
+  {
+   "mode": "0o644",
+   "path": "home-sqlite/.jerboa/images/refs.json",
+   "sha256": "414067569636fc9738c571ea5790f1f2a3bc1fc022436b65a17bb8f26fe5abed",
+   "size": 88
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/networks"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/snapshots"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/snapshots/.operations"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/snapshots/.staging"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/vm-disks"
+  },
+  {
+   "mode": "0o600",
+   "path": "home-sqlite/.jerboa/vm-disks/fc-87a000f64af0-rootfs.img",
+   "sha256": "fa2c3448de480010815de52651f66a3f6c963890d794348da47f698296b32001",
+   "size": 69206016
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/vms"
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/vms/03b3616efd5f"
+  },
+  {
+   "mode": "0o600",
+   "path": "home-sqlite/.jerboa/vms/03b3616efd5f/state.json",
+   "sha256": "3b70e3f17e3c917024ad95f8086459bd4dc74b94dfe8d2ff26e0ad0bc5cd555d",
+   "size": 1131
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/vms/40acb74f6cd7"
+  },
+  {
+   "mode": "0o600",
+   "path": "home-sqlite/.jerboa/vms/40acb74f6cd7/state.json",
+   "sha256": "0525f725cc7e1972b779569abd4f599601407a576c0746e6579fbb7a9be1889f",
+   "size": 1137
+  },
+  {
+   "mode": "0o600",
+   "path": "home-sqlite/.jerboa/vms/vms.db",
+   "sha256": "bd972ec6a895f139aec30290b8d0b0e3557c93d307cf7903d659cb9851d82962",
+   "size": 20480
+  },
+  {
+   "dir": true,
+   "mode": "0o700",
+   "path": "home-sqlite/.jerboa/volumes"
+  },
+  {
+   "dir": true,
+   "mode": "0o755",
+   "path": "project"
+  },
+  {
+   "mode": "0o644",
+   "path": "project/compose.yaml",
+   "sha256": "98e7a619d3ea9dc0ec2497ec77c2233ad3ff9b9165ba784d07bb446c31a4226a",
+   "size": 236
+  }
+ ],
+ "hypervisor": "spark",
+ "kernel": "rust",
+ "kvm": false,
+ "os": "darwin",
+ "recorded": "2026-12-12T12:08:08Z",
+ "root": "/private/var/tmp/jerboa-upgrade-fixture",
+ "runtime": {
+  "burrow": "v0.2.0",
+  "kernel": "v0.2.0",
+  "spark": "v0.2.1"
+ },
+ "version": "v0.1.0"
+}

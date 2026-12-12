@@ -226,12 +226,22 @@ func (u *upgraded) assertRecordedState(client *api.Client) {
 	}
 
 	var images, volumes, networks []map[string]any
-	// The released images are of the C kernel, which this version does not
-	// run: they are not listed as images to run (rebuilding them is the way
-	// out), and the rest of the home is served as it was.
 	require.NotEmpty(t, want.Images)
 	u.cliJSON("", &images, "images", "--output", "json")
-	assert.Empty(t, images)
+	if f.CKernel() {
+		// The images of the line before 0.1.0 are of the C kernel, which
+		// this version does not run: they are not listed as images to run
+		// (rebuilding them is the way out), and the rest of the home is
+		// served as it was.
+		assert.Empty(t, images)
+	} else {
+		require.Len(t, images, len(want.Images))
+		got := byKey(images, "name", "tag")
+		for key, img := range byKey(want.Images, "name", "tag") {
+			require.Contains(t, got, key)
+			assertStillPrints(t, img, got[key], "image "+key)
+		}
+	}
 	u.cliJSON("", &volumes, "volume", "ls", "--output", "json")
 	require.Len(t, volumes, len(want.Volumes))
 	got := byKey(volumes, "id")
@@ -289,15 +299,21 @@ func TestUpgrade_DaemonServesAReleasedHome(t *testing.T) {
 		kept := strings.TrimPrefix(f.Expected.ReplacedImages.InUse, "sha256:")
 		assert.FileExists(t, filepath.Join(f.Data(), "images", kept, "disk.img"))
 
-		// An image of the released home is of the C kernel: using it says to
-		// rebuild it rather than failing on something else.
 		require.True(t, f.Expected.Signed)
 		out, err := u.cli("", "verify", "probe:latest")
-		require.Error(t, err, out)
-		assert.Contains(t, out, "rebuild it")
+		if f.CKernel() {
+			// An image of the C kernel: using it says to rebuild it rather
+			// than failing on something else.
+			require.Error(t, err, out)
+			assert.Contains(t, out, "rebuild it")
+		} else {
+			// The signature the released version made still verifies.
+			require.NoError(t, err, out)
+			assert.Contains(t, out, f.Expected.ImageDigest)
+		}
 
 		// The daemon's own consistency check finds nothing wrong with what
-		// it inherited, except the images of the C kernel, each of which it
+		// it inherited, except any images of the C kernel, each of which it
 		// names with the way out.
 		check, err := client.SystemCheck(context.Background(), api.SystemCheckParams{Deep: true})
 		require.NoError(t, err)
@@ -319,7 +335,11 @@ func TestUpgrade_DaemonServesAReleasedHome(t *testing.T) {
 				t.Logf("doctor: [%s] %s: %s", finding.Severity, finding.Check, finding.Message)
 			}
 		}
-		assert.Equal(t, len(f.Expected.Images), refused, "every C-kernel image is named")
+		if f.CKernel() {
+			assert.Equal(t, len(f.Expected.Images), refused, "every C-kernel image is named")
+		} else {
+			assert.Zero(t, refused, "no image of the 0.1 line is refused")
+		}
 
 		// A second start finds the same, and no volume was written to.
 		stop()
@@ -438,7 +458,7 @@ func assertDaemonHoldsCompose(t *testing.T, f *upgradetest.Fixture) {
 	want := f.Expected.Compose
 	copies := newComposeStateFiles(t, f)
 	require.Len(t, copies, 1)
-	if want.StateFile != copies[0] {
+	if f.Before(composeStateInHomeSince) {
 		// The released version kept it next to the compose file.
 		assert.NoFileExists(t, want.StateFile)
 	}
@@ -519,9 +539,10 @@ func TestUpgrade_ComposeProjectIsTakenOver(t *testing.T) {
 }
 
 // TestUpgrade_ComposeProjectInHome opens a project whose released version
-// kept its state in ~/.jerboa/compose: the daemon takes it over, it is still
-// managed, as it was, and `down` removes what `up` created and the state
-// with it.
+// kept its state in ~/.jerboa/compose (0.60 to 0.63; the daemon takes it
+// over), or whose daemon kept it already (the 0.1 line, with a copy in
+// ~/.jerboa/compose): it is still managed, as it was, and `down` removes
+// what `up` created and the state with it.
 func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		if f.Before(composeStateInHomeSince) {
@@ -531,7 +552,11 @@ func TestUpgrade_ComposeProjectInHome(t *testing.T) {
 		client, _ := u.start()
 		want := f.Expected.Compose
 		project := filepath.Dir(want.File)
-		require.Equal(t, []string{want.StateFile}, newComposeStateFiles(t, f), "the released version keeps the state in ~/.jerboa/compose")
+		if f.CKernel() {
+			require.Equal(t, []string{want.StateFile}, newComposeStateFiles(t, f), "the released version keeps the state in ~/.jerboa/compose")
+		} else {
+			require.Equal(t, []string{want.StateFile}, daemonComposeFiles(t, f), "the released daemon keeps the project")
+		}
 		assert.Equal(t, want.State, readComposeState(t, want.StateFile))
 
 		var ps []map[string]any

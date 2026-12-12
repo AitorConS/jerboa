@@ -88,26 +88,33 @@ also after a first start interrupted at every write, a half-finished migration
 and damaged files. A fixture is restored where it was recorded
 (`/var/tmp/jerboa-upgrade-fixture`), because the state names absolute paths.
 
-Record a fixture for every release, once it is published:
+Record a fixture for every release, once it is published, on both
+platforms. The recorder downloads the release's `jerboa`, `jerboad`, Spark,
+Rust kernel and `burrow` and checks them against its signed manifest; it runs
+as an ordinary user and needs `go`, `zstd`, `curl`, and `minisign` or the Go
+toolchain:
 
 ```sh
-scripts/upgrade/make-fixture-docker.sh v0.1.0      # Linux, in a container
+scripts/upgrade/make-fixture-docker.sh v0.1.0      # Linux x86_64 with /dev/kvm, in a container
 python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
-    --bin-dir ".../Jerboa Desktop.app/Contents/Resources/bin" \
-    --out internal/upgradetest/testdata             # macOS 26, natively
+    --out internal/upgradetest/testdata             # Linux x86_64 with /dev/kvm, or macOS 26 on Apple Silicon
 ```
 
-The fixtures committed today are of the line before the restart (v0.55.1 to
-v0.63.0). `TestFixturesCoverTheLatestRelease` fails once `VERSION.md` is more
-than one minor version ahead of the newest Linux fixture, so the version bump
-of the release after a forgotten one does not pass CI; it accepts 0.1.0, which
-has no release of its line before it, and asks for the 0.1.0 fixture from
-0.1.1 on.
+The Linux fixture needs KVM, because Spark runs the guests: record it on the
+KVM runner's host or another Linux x86_64 machine with `/dev/kvm`, not in
+Docker Desktop on a Mac.
 
-`make-fixture.py` has not yet recorded a release of the 0.1 line, and its
-help still names the old line's needs (`qemu-system-x86_64` on Linux;
-`firecracker` and `tools/` in the app's `bin`): check the fixture it writes
-for 0.1.0 before committing it.
+The fixtures of v0.55.1 to v0.63.0 are of the line before the restart (the C
+kernel on QEMU and Firecracker). That line is not an upgrade source, but its
+homes stay: given one, the current code refuses its images by name, with the
+way out (rebuild them), opens the rest (VMs, volumes, networks, compose
+project, settings) and deletes nothing. A fixture records which line it is of (`kernel` in its
+`fixture.json`), and the tests order and select by line before version.
+`TestFixturesCoverTheLatestRelease` fails once `VERSION.md` is more than one
+minor version ahead of the newest Linux fixture, so the version bump of the
+release after a forgotten one does not pass CI. Until a Linux fixture of the
+0.1 line is committed it accepts only 0.1.0, so the bump to 0.1.1 needs the
+Linux fixture of 0.1.0.
 
 There is no end-to-end upgrade test of an installed machine: Jerboa
 restarted at 0.1.0 with Spark as its only hypervisor, and nothing installed

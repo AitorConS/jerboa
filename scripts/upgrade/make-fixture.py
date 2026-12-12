@@ -1,32 +1,35 @@
 #!/usr/bin/env python3
 """Record the on-disk state a released Jerboa leaves behind, as a test fixture.
 
-Downloads the jerboa and jerboad of one released version, checks them against
-that release's signed manifest, drives them through a fixed scenario (images,
-tags, a signature, volumes, networks, VMs in every resting state, a compose
-project, a registry login, and on macOS a snapshot), stops the daemon the way
-an upgrade does and packs what is left of ~/.jerboa and the compose project.
-internal/upgradetest restores that state and checks that the current code
-still opens all of it (see its package documentation).
+Downloads the jerboa, jerboad, Spark, Rust kernel and burrow of one released
+version of the 0.1 line, checks them against that release's signed manifest,
+drives them through a fixed scenario (images, tags, a signature, volumes,
+networks, VMs in every resting state, a compose project, a registry login and
+a snapshot), stops the daemon the way an upgrade does and packs what is left
+of ~/.jerboa and the compose project. internal/upgradetest restores that
+state and checks that the current code still opens all of it (see its
+package documentation).
 
 The state holds absolute paths, and a compose project is identified by a hash
 of its path, so the scenario always runs under one fixed directory (ROOT
 below) and the tests restore it there. Nothing outside that directory is
-written, and the daemon it starts is the only process it stops.
+written, and the daemon and VMs it starts are the only processes it stops.
 
-Usage (as root on Linux x86_64, or as yourself on macOS 26+ Apple Silicon):
+Usage (as an ordinary user, on Linux x86_64 with /dev/kvm or on macOS 26+
+Apple Silicon):
 
-    python3 scripts/upgrade/make-fixture.py --version v0.59.0 \
+    python3 scripts/upgrade/make-fixture.py --version v0.1.0 \
         --out internal/upgradetest/testdata
 
-Linux needs qemu-system-x86_64, go, zstd, curl, and minisign or the Go
-toolchain of this checkout; scripts/upgrade/make-fixture-docker.sh provides
-all of it in a container. macOS has no published kernel toolset, so --bin-dir
-names the bin directory of that release's Jerboa Desktop app
-(Contents/Resources/bin: jerboa, jerboad, firecracker, tools/), whose binaries
-are then used instead of the downloads.
+It needs go (the scenario builds a Go guest), zstd, curl, and minisign or the
+Go toolchain of this checkout to check the manifest's signature.
+scripts/upgrade/make-fixture-docker.sh provides all of it in a container on a
+Linux host with KVM. Releases before 0.1.0 (the C kernel on QEMU and
+Firecracker) are not recorded any more: their fixtures are committed and
+their line has ended.
 """
 import argparse
+import fcntl
 import hashlib
 import http.server
 import json
@@ -47,6 +50,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BASE = 'https://releases.jerboa.dev'
 LINUX = sys.platform.startswith('linux')
+# The platform of the manifest's components, and the architecture of the
+# kernel this host boots.
+ARCH = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(platform.machine().lower(), '')
+PLATFORM = f'{"linux" if LINUX else "darwin"}-{ARCH}'
+KERNEL_ARCH = {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(ARCH, '')
 # Not below os.TempDir(): the CLI treats files there as shared with other
 # users. /var/tmp is /private/var/tmp on macOS, and compose hashes the
 # resolved path.
@@ -129,31 +137,54 @@ def verify_signature(manifest):
 
 
 def download_release(version, dest):
-    """Download jerboa and jerboad of a release and check them against its signed manifest."""
+    """Download what a release runs on this host and check it against its signed manifest.
+
+    jerboa and jerboad are of the release; Spark, the Rust kernel and burrow
+    are the ones it pinned (spark.lock and rust-kernel.lock of its commit),
+    which its manifest names with their digests.
+    """
     dest.mkdir(parents=True)
     manifest = dest / 'manifest.json'
     fetch(f'{BASE}/releases/{version}/manifest.json', manifest)
     fetch(f'{BASE}/releases/{version}/manifest.json.minisig', f'{manifest}.minisig')
     verify_signature(manifest)
     components = json.loads(manifest.read_text())['components']
-    target = 'linux-amd64' if LINUX else 'darwin-arm64'
+    if 'spark' not in components:
+        raise SystemExit(f'{version} is not of the 0.1 line (its manifest names no Spark): its fixture is not recorded any more')
     digests = {}
+
+    def take(asset, name, mode):
+        fetch(asset['url'], dest / name)
+        digests[name] = sha256(dest / name)
+        if digests[name] != asset['sha256']:
+            raise SystemExit(f'{name} of {version} does not match its signed checksum')
+        (dest / name).chmod(mode)
+
     for component, binary in (('cli', 'jerboa'), ('daemon', 'jerboad')):
         if components[component]['version'] != version:
             raise SystemExit(f'the signed manifest does not list {component} {version}')
-        asset = components[component]['platforms'][target]
-        fetch(asset['url'], dest / binary)
-        digests[binary] = sha256(dest / binary)
-        if digests[binary] != asset['sha256']:
-            raise SystemExit(f'{binary} {version} does not match its signed checksum')
-        (dest / binary).chmod(0o755)
+        take(components[component]['platforms'][PLATFORM], binary, 0o755)
         if version not in subprocess.run([str(dest / binary), '--version'], capture_output=True, text=True).stdout.split():
             raise SystemExit(f'{binary} {version} does not run on this host')
-    return digests
+    take(components['burrow']['platforms'][PLATFORM], 'burrow', 0o755)
+    take(components['kernel']['files'][KERNEL_ARCH], 'jkernel', 0o644)
+    take(components['spark']['platforms'][PLATFORM], 'spark.tar.gz', 0o644)
+    # The archive is checked; take the one executable it must hold, by name,
+    # and nothing else.
+    with tarfile.open(dest / 'spark.tar.gz') as archive:
+        member = next((m for m in archive.getmembers() if m.name in ('spark', './spark')), None)
+        if member is None or not member.isreg():
+            raise SystemExit('the Spark archive does not hold the spark executable')
+        with archive.extractfile(member) as src, open(dest / 'spark', 'wb') as out:
+            shutil.copyfileobj(src, out)
+    (dest / 'spark').chmod(0o755)
+    (dest / 'spark.tar.gz').unlink()
+    runtime = {name: components[name]['version'] for name in ('spark', 'kernel', 'burrow')}
+    return digests, runtime
 
 
 class Registry(http.server.BaseHTTPRequestHandler):
-    """The least a registry must answer for `jerboa login --token`."""
+    """The least a registry must answer for `jerboa login --token-stdin`."""
 
     def do_GET(self):  # noqa: N802 - http.server's naming
         body = json.dumps({'api': 1, 'cdn': f'http://{REGISTRY}'}).encode()
@@ -194,31 +225,37 @@ class Old:
         raise SystemExit('jerboad did not answer')
 
     def stop(self):
-        """Stop the daemon as a service manager does before an upgrade: SIGTERM, then wait."""
+        """Stop the daemon as a service manager does before an upgrade.
+
+        SIGTERM, then, once it has exited, SIGKILL to whatever VM processes
+        of this home are left, as systemd does to the rest of the unit's
+        control group: the next version finds VMs recorded as running whose
+        processes are gone.
+        """
         self.daemon.send_signal(signal.SIGTERM)
         self.daemon.wait(timeout=60)
         self.daemon = None
-        # The daemon stops its VMs on the way out; nothing of this run may stay.
+        left = self.vmm_processes()
+        if left:
+            log(f'killing {len(left)} VM processes the daemon left running')
+            for pid in left:
+                os.kill(pid, signal.SIGKILL)
         for _ in range(50):
             if not self.vmm_processes():
                 return
             time.sleep(0.2)
-        raise SystemExit(f'VM processes survived the daemon: {self.vmm_processes()}')
+        raise SystemExit(f'VM processes survived SIGKILL: {self.vmm_processes()}')
 
     def vmm_processes(self):
         out = subprocess.run(['pgrep', '-f', str(self.home / '.jerboa')], capture_output=True, text=True).stdout
         return [int(pid) for pid in out.split() if int(pid) != os.getpid()]
 
-    def run(self, *args, check=True, cwd=None):
-        result = subprocess.run([str(self.bindir / 'jerboa'), *args], env=self.env, capture_output=True, text=True, cwd=cwd)
+    def run(self, *args, check=True, cwd=None, stdin=None):
+        result = subprocess.run([str(self.bindir / 'jerboa'), *args], env=self.env, capture_output=True, text=True,
+                                cwd=cwd, input=stdin)
         if check and result.returncode != 0:
             raise SystemExit(f'jerboa {" ".join(args)} failed:\n{result.stdout}{result.stderr}')
         return result.stdout
-
-    def has(self, *command, flag=None):
-        """Whether this release has the command (and the flag): older ones lack some."""
-        result = subprocess.run([str(self.bindir / 'jerboa'), *command, '--help'], env=self.env, capture_output=True, text=True)
-        return result.returncode == 0 and 'unknown command' not in result.stderr and (flag is None or flag in result.stdout)
 
     def json(self, *args):
         return json.loads(self.run(*args, '--output', 'json'))
@@ -254,9 +291,8 @@ def write_probe(directory):
     (directory / 'unikernel.toml').write_text('[build]\nlang = "go"\ndirs = ["/data"]\n')
 
 
-def main_scenario(old, work, snapshot):
+def main_scenario(old, work):
     """Everything a user of the default (file) VM store can leave behind."""
-    layout = ['--layout', 'standard'] if LINUX and not os.path.exists('/dev/kvm') and old.has('build', flag='--layout') else []
     probe = work / 'probe'
     write_probe(probe)
     expected = {}
@@ -267,36 +303,32 @@ def main_scenario(old, work, snapshot):
         old.token = secrets.token_hex(32)
         config.parent.mkdir(mode=0o755)
         # scripts/install.sh writes exactly this file for the invoking user.
-        config.write_text(f'hypervisor = "{old.hypervisor}"\n\n[daemon]\nendpoint = "{old.endpoint}"\ntoken = "{old.token}"\n')
+        config.write_text(f'[daemon]\nendpoint = "{old.endpoint}"\ntoken = "{old.token}"\n')
         config.chmod(0o600)
         del old.env['JERBOA_HOST']  # the CLI finds the daemon through the config, as after an install
     old.start()
-    if not LINUX:
-        old.run('config', 'set', 'hypervisor', old.hypervisor)
-    expected['config'] = {'hypervisor': old.run('config', 'get', 'hypervisor').strip(),
-                          'endpoint': old.endpoint if LINUX else '', 'token': old.token}
+    # A setting changed with the released CLI, beside what the installer
+    # wrote (on macOS, the only one).
+    old.run('config', 'set', 'log_format', 'json')
+    expected['config'] = {'endpoint': old.endpoint if LINUX else '', 'token': old.token,
+                          'log_format': old.run('config', 'get', 'log_format').strip()}
 
     # Images: a tagged one, a second name for it, a signature, an image a
     # rebuild replaced that a VM still boots from, and one nothing refers to.
     (probe / 'main.go').write_text(PROBE.replace('probe: mark', 'probe1: mark'))
-    first = old.build(probe, 'legacy', *layout)
+    first = old.build(probe, 'legacy')
     old.run('run', 'legacy:latest', '--name', 'veteran', '-e', 'PROBE_EXIT=1', '-e', 'PROBE_MARK=veteran')
     old.wait_state('veteran', 'stopped')
     (probe / 'main.go').write_text(PROBE.replace('probe: mark', 'probe2: mark'))
-    orphan = old.build(probe, 'legacy', *layout)
+    orphan = old.build(probe, 'legacy')
     (probe / 'main.go').write_text(PROBE.replace('probe: mark', 'probe3: mark'))
-    old.build(probe, 'legacy', *layout)
+    old.build(probe, 'legacy')
     (probe / 'main.go').write_text(PROBE)
-    digest = old.build(probe, 'probe', *layout)
-    # (Releases before the registry have no `tag`: the second name is a build.)
-    if old.has('tag'):
-        old.run('tag', 'probe:latest', 'probe:v1')
-    else:
-        old.build(probe, 'probe', '--tag', 'v1', *layout)
-    expected['signed'] = old.has('sign')
-    if expected['signed']:
-        old.run('sign', 'probe:latest')
-        old.run('verify', 'probe:latest')
+    digest = old.build(probe, 'probe')
+    old.run('tag', 'probe:latest', 'probe:v1')
+    old.run('sign', 'probe:latest')
+    old.run('verify', 'probe:latest')
+    expected['signed'] = True
     expected['replaced_images'] = {'in_use': first, 'unused': orphan}
     expected['image_dirs'] = sorted(p.name for p in (old.home / '.jerboa' / 'images').iterdir() if p.is_dir())
 
@@ -327,29 +359,27 @@ def main_scenario(old, work, snapshot):
     old.wait_log('api', 'probe: mark=compose volume="boot compose\\n"')
     expected['compose'] = {'file': str(project / 'compose.yaml'),
                            'ps': json.loads(old.run('compose', 'ps', 'compose.yaml', '--output', 'json', cwd=project))}
-    # Up to 0.59 the state sits next to the compose file; from 0.60 in
-    # ~/.jerboa/compose.
-    state_files = sorted(project.glob('.jerboa-compose-*.json')) or sorted((old.home / '.jerboa' / 'compose').glob('*.json'))
+    # The daemon keeps the project; the CLI keeps a copy in ~/.jerboa/compose.
+    state_files = sorted((old.home / '.jerboa' / 'compose-projects').glob('*.json'))
+    if len(state_files) != 1:
+        raise SystemExit(f'expected the daemon to keep one compose project, found {state_files}')
     expected['compose']['state_file'] = str(state_files[0])
     expected['compose']['state'] = json.loads(state_files[0].read_text())
 
     # A registry login and the package index cache.
-    expected['credentials'] = {}
-    if old.has('login', flag='--token'):
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', REGISTRY_PORT), Registry)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        old.run('login', REGISTRY, '--token', REGISTRY_TOKEN)
-        server.shutdown()
-        expected['credentials'] = {REGISTRY: REGISTRY_TOKEN}
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', REGISTRY_PORT), Registry)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    old.run('login', REGISTRY, '--token-stdin', stdin=REGISTRY_TOKEN + '\n')
+    server.shutdown()
+    expected['credentials'] = {REGISTRY: REGISTRY_TOKEN}
     old.run('pkg', 'search', 'redis', check=False)
     old.run('version', check=False)
 
-    if snapshot:
-        # Snapshots are of a running VM on a named network, without volumes.
-        old.run('run', 'probe:latest', '--name', 'snapshotted', '--network', 'appnet', '-e', 'PROBE_MARK=snapshotted')
-        old.wait_log('snapshotted', 'probe: mark=snapshotted')
-        old.run('snapshot', 'create', 'snapshotted', 'before-upgrade')
-        expected['snapshots'] = old.json('snapshot', 'ls')
+    # A snapshot of a running VM on a named network.
+    old.run('run', 'probe:latest', '--name', 'snapshotted', '--network', 'appnet', '-e', 'PROBE_MARK=snapshotted')
+    old.wait_log('snapshotted', 'probe: mark=snapshotted')
+    old.run('snapshot', 'create', 'snapshotted', 'before-upgrade')
+    expected['snapshots'] = old.json('snapshot', 'ls')
 
     expected['images'] = old.json('images')
     expected['volumes'] = old.json('volume', 'ls')
@@ -362,7 +392,6 @@ def main_scenario(old, work, snapshot):
 
 def sqlite_scenario(old, work):
     """A daemon that was moved to --vm-store sqlite and used there."""
-    layout = ['--layout', 'standard'] if LINUX and not os.path.exists('/dev/kvm') and old.has('build', flag='--layout') else []
     probe = work / 'probe-sqlite'
     write_probe(probe)
     if LINUX:
@@ -370,7 +399,7 @@ def sqlite_scenario(old, work):
         # file, so the CLI takes both from its environment.
         old.token = old.env['JERBOA_AUTH_TOKEN'] = secrets.token_hex(32)
     old.start()
-    old.build(probe, 'probe', *layout)
+    old.build(probe, 'probe')
     for name in ('kept', 'removed'):
         old.run('run', 'probe:latest', '--name', name, '-e', 'PROBE_EXIT=1', '-e', f'PROBE_MARK={name}')
         old.wait_state(name, 'stopped')
@@ -392,7 +421,7 @@ def sqlite_scenario(old, work):
 
 def pack(out, version, meta):
     """Write state.tar.zst (the state, bytes and modes as left) and fixture.json."""
-    name = f'{version}-{"linux-amd64" if LINUX else "darwin-arm64"}'
+    name = f'{version}-{PLATFORM}'
     target = out / name
     target.mkdir(parents=True, exist_ok=True)
     files = []
@@ -407,13 +436,7 @@ def pack(out, version, meta):
             return True
         # Of a home only Jerboa's own directory: not the build caches of the
         # language toolchains beside it.
-        if rel.parts[0] not in ('home', 'home-sqlite') or rel.parts[1] != '.jerboa':
-            return False
-        # The kernel toolset cache is downloaded again when it is missing;
-        # what version it held is still state.
-        if rel.parts[2:3] == ('tools',) and path.is_file() and path.name != 'kernel-version.txt':
-            return False
-        return True
+        return rel.parts[0] in ('home', 'home-sqlite') and rel.parts[1] == '.jerboa'
 
     with tarfile.open(tar_path, 'w', format=tarfile.PAX_FORMAT) as tar:
         for path in sorted(ROOT.rglob('*')):
@@ -447,62 +470,53 @@ def pack(out, version, meta):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--version', required=True, help='released version to record, e.g. v0.59.0')
+    parser.add_argument('--version', required=True, help='released version to record, e.g. v0.1.0')
     parser.add_argument('--out', required=True, type=Path, help='fixture directory (internal/upgradetest/testdata)')
-    parser.add_argument('--bin-dir', type=Path, help='use the jerboa and jerboad of this directory (macOS: the app bundle)')
-    parser.add_argument('--hypervisor', help='qemu or firecracker (default: qemu on Linux, firecracker on macOS)')
     args = parser.parse_args()
     if not re.fullmatch(r'v\d+\.\d+\.\d+', args.version):
         raise SystemExit('--version must be vMAJOR.MINOR.PATCH')
-    # A Linux host of another architecture can still run the x86_64 release
-    # through binfmt emulation (Docker Desktop does); the binaries decide.
-    if not LINUX and (sys.platform != 'darwin' or platform.machine() != 'arm64'):
-        raise SystemExit('fixtures are recorded on Linux or macOS Apple Silicon')
-    if LINUX and os.geteuid() != 0:
-        raise SystemExit('run as root: the daemon creates bridges and TAP devices')
-    if not LINUX and not args.bin_dir:
-        raise SystemExit('macOS needs --bin-dir: the bin directory of that release\'s Jerboa Desktop app')
+    # The platforms a release publishes jerboad for (Windows aside).
+    if PLATFORM not in ('linux-amd64', 'darwin-arm64'):
+        raise SystemExit('fixtures are recorded on Linux x86_64 or macOS Apple Silicon')
+    # Spark runs guests on KVM and nothing else; the daemon needs no other
+    # privilege (its networks are a switch in user space).
+    if LINUX and not os.access('/dev/kvm', os.R_OK | os.W_OK):
+        raise SystemExit('/dev/kvm is missing or not usable by this user: Spark needs KVM')
+    # The tests restore fixtures at ROOT under this lock (upgradetest.lock):
+    # hold it for the whole recording, so that none of them restores over it.
+    lock = open(f'{ROOT}.lock', 'a')  # noqa: SIM115 - held until exit
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log(f'waiting for the tests that are using {ROOT}')
+        fcntl.flock(lock, fcntl.LOCK_EX)
     if ROOT.exists():
-        raise SystemExit(f'{ROOT} exists: remove it (another run may be using it)')
-    hypervisor = args.hypervisor or ('qemu' if LINUX else 'firecracker')
+        raise SystemExit(f'{ROOT} exists: remove it (a run that was killed left it)')
     out = args.out.resolve()
     ROOT.mkdir(mode=0o700)
     daemons = []
     try:
         work = ROOT / 'work'
         work.mkdir()
-        digests = download_release(args.version, work / 'release')
         bindir = work / 'release'
-        daemon_args = ['--hypervisor', hypervisor]
-        if args.bin_dir:
-            bindir = args.bin_dir.resolve()
-            for binary in ('jerboa', 'jerboad'):
-                if args.version not in subprocess.run([str(bindir / binary), '--version'], capture_output=True, text=True).stdout.split():
-                    raise SystemExit(f'{bindir / binary} is not {args.version}')
-                # The app's binaries are built with the app; record which.
-                digests[binary] = sha256(bindir / binary)
-            # The app's VMM is bin/spark; releases before the rename ship bin/firecracker.
-            # Their daemons only know --fc-bin and the firecracker value, which later
-            # daemons still accept.
-            if (bindir / 'jkernel').exists():
-                # 0.1.0 and later: Spark and the Rust kernel, beside jerboad.
-                daemon_args = ['--spark-bin', str(bindir / 'spark'), '--jerboa-kernel', str(bindir / 'jkernel'),
-                               '--burrow', str(bindir / 'burrow')]
-            else:
-                vmm = bindir / 'spark' if (bindir / 'spark').exists() else bindir / 'firecracker'
-                daemon_args += ['--tools-dir', str(bindir / 'tools'), '--fc-bin', str(vmm)]
+        digests, runtime = download_release(args.version, bindir)
+        daemon_args = ['--spark-bin', str(bindir / 'spark'), '--jerboa-kernel', str(bindir / 'jkernel'),
+                       '--burrow', str(bindir / 'burrow')]
         for home in ('home', 'home-sqlite'):
             (ROOT / home).mkdir()
         main_daemon = Old(bindir, ROOT / 'home', PORT, daemon_args)
         sqlite_daemon = Old(bindir, ROOT / 'home-sqlite', SQLITE_PORT, daemon_args)
-        main_daemon.hypervisor = sqlite_daemon.hypervisor = hypervisor
         daemons = [main_daemon, sqlite_daemon]
-        log(f'recording {args.version} with {hypervisor} under {ROOT}')
-        expected = main_scenario(main_daemon, work, snapshot=not LINUX and hypervisor == 'firecracker')
+        log(f'recording {args.version} (Spark {runtime["spark"]}, kernel {runtime["kernel"]}) under {ROOT}')
+        expected = main_scenario(main_daemon, work)
         expected['sqlite'] = sqlite_scenario(sqlite_daemon, work)
+        os_name, arch = PLATFORM.split('-')
         pack(out, args.version, {
-            'version': args.version, 'os': 'linux' if LINUX else 'darwin', 'arch': 'amd64' if LINUX else 'arm64',
-            'root': str(ROOT), 'hypervisor': hypervisor, 'kvm': os.path.exists('/dev/kvm'),
+            'version': args.version, 'os': os_name, 'arch': arch,
+            # What the tests tell the line by: every fixture of the 0.1 line
+            # runs the Rust kernel on Spark; those before it say neither.
+            'root': str(ROOT), 'hypervisor': 'spark', 'kernel': 'rust', 'runtime': runtime,
+            'kvm': os.path.exists('/dev/kvm'),
             'recorded': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'binaries_sha256': digests, 'expected': expected})
     finally:
