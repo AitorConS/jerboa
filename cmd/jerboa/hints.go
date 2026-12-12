@@ -7,8 +7,8 @@ import (
 )
 
 // nanosHint maps a known guest failure message to an explanation of what it
-// means in a unikernel and how to fix it. The Nanos kernel is single-process
-// and its error strings are terse; matching them here turns "google the panic"
+// means in a unikernel and how to fix it. The Jerboa kernel runs a single
+// process and its error strings are terse; matching them here turns "google the panic"
 // into an inline explanation.
 type nanosHint struct {
 	// pattern is matched as a case-insensitive substring of the serial output.
@@ -24,14 +24,14 @@ var nanosHintTable = []nanosHint{
 	{
 		pattern: "popen failure",
 		hint: "The program tried to launch a child process (fork/exec). Unikernels are single-process:\n" +
-			"Nanos has no fork or exec, so anything that shells out (initdb, entrypoint scripts,\n" +
-			"process managers) cannot run. Use a package that ships the pre-computed result\n" +
-			"(e.g. eyberg/postgresql includes an initialized data directory) or a program that\n" +
+			"the Jerboa kernel has no exec and fork is off, so anything that shells out (initdb,\n" +
+			"entrypoint scripts, process managers) cannot run. Use a package that ships the\n" +
+			"pre-computed result (e.g. an initialized data directory) or a program that\n" +
 			"does the work in-process.",
 	},
 	{
-		pattern: "unimplemented syscall",
-		hint: "The program used a Linux syscall Nanos does not implement — most often process\n" +
+		pattern: "unimplemented system call",
+		hint: "The program used a Linux system call the Jerboa kernel does not implement — most often process\n" +
 			"management (fork/exec/clone) or an exotic ioctl. Unikernels run exactly one process;\n" +
 			"check whether the program can be configured not to spawn helpers or daemonize.",
 	},

@@ -40,7 +40,7 @@ func newLogsCmd(socketPath *string) *cobra.Command {
 				return fmt.Errorf("logs: %w", err)
 			}
 			fmt.Fprint(guestOutput(cmd.OutOrStdout(), raw), resp.Logs)
-			// Explain known Nanos failure signatures (fork/exec attempts, missing
+			// Explain known guest failure signatures (fork/exec attempts, missing
 			// shared libraries...) so the user does not have to decode them.
 			printNanosHints(cmd.ErrOrStderr(), resp.Logs)
 			return nil
