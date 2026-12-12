@@ -4,8 +4,8 @@
 # token, checks the build provenance of the release workflow at the tag.
 # To move to a new release, copy its SHA256SUMS after checking the
 # attestation, and run the CI. commit= is the commit the tag points at (not
-# an annotated tag object): macOS builds Spark from it, and a release
-# candidate refuses a lock whose commit is not the tag's.
+# an annotated tag object): a release candidate records it as the Spark
+# source of the release and refuses a lock whose commit is not the tag's.
 repo=JerboaVM/Spark
 version=0.2.1
 commit=888ad52ea72ad8ac12f0fc9b7994148f51f6ec37
