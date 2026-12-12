@@ -93,11 +93,34 @@ func parseVersion(t *testing.T, v string) (major, minor, patch int) {
 func TestRestoreGivesBackTheRecordedState(t *testing.T) {
 	upgradetest.Each(t, func(t *testing.T, f *upgradetest.Fixture) {
 		require.NotEmpty(t, f.Files)
+		// Reset discards what a test did, from the archive this process
+		// already decoded: a rewritten file, a removed one, a new one.
+		var changed, removed string
+		for _, file := range f.Files {
+			if !file.Dir && file.Perm()&0o200 != 0 && file.Size > 0 {
+				if changed == "" {
+					changed = file.Path
+				} else if removed == "" {
+					removed = file.Path
+				}
+			}
+		}
+		require.NotEmpty(t, removed)
+		require.NoError(t, os.WriteFile(filepath.Join(f.Root, filepath.FromSlash(changed)), []byte("changed"), 0o600))
+		require.NoError(t, os.Remove(filepath.Join(f.Root, filepath.FromSlash(removed))))
+		require.NoError(t, os.WriteFile(filepath.Join(f.Data(), "added"), nil, 0o600))
+		f.Reset(t)
+		assert.NoFileExists(t, filepath.Join(f.Data(), "added"))
 		for _, want := range f.Files {
-			info, err := os.Lstat(filepath.Join(f.Root, filepath.FromSlash(want.Path)))
+			p := filepath.Join(f.Root, filepath.FromSlash(want.Path))
+			info, err := os.Lstat(p)
 			require.NoError(t, err, want.Path)
 			assert.Equal(t, want.Perm(), info.Mode().Perm(), "permissions of %s", want.Path)
 			assert.Equal(t, want.Dir, info.IsDir(), want.Path)
+			if !want.Dir {
+				assert.Equal(t, want.Size, info.Size(), "size of %s", want.Path)
+				assert.Equal(t, want.SHA256, fileSHA256(t, p), "content of %s", want.Path)
+			}
 		}
 		// The scenario left something of every kind.
 		e := f.Expected
