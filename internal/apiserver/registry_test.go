@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 
 	"github.com/AitorConS/jerboa/internal/api"
 	"github.com/AitorConS/jerboa/internal/apiserver"
 	"github.com/AitorConS/jerboa/internal/image"
+	"github.com/AitorConS/jerboa/internal/metrics"
 	"github.com/AitorConS/jerboa/internal/network"
 	"github.com/AitorConS/jerboa/internal/registry/cas"
 	"github.com/AitorConS/jerboa/internal/registry/registrytest"
@@ -39,6 +41,8 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 	srv.EnableBurrow(fakeBurrow)
 	srv.EnableRecipes(blobs)
 	srv.EnableRegistry()
+	collectors := metrics.NewCollectors("test")
+	srv.SetCollectors(collectors)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = srv.Serve(ctx) }()
@@ -105,6 +109,12 @@ func TestImagePushAndPullThroughTheDaemon(t *testing.T) {
 
 	_, err = c.ImagePush(ctx, api.ImagePushParams{Reference: reg.Host() + "/alice/missing:v1", Token: "t"})
 	require.ErrorContains(t, err, "jerboa tag")
+
+	// Two pushes, one refused; four pulls, one refused.
+	require.InDelta(t, 2, testutil.ToFloat64(collectors.PushTotal), 0)
+	require.InDelta(t, 1, testutil.ToFloat64(collectors.PushErrorsTotal), 0)
+	require.InDelta(t, 4, testutil.ToFloat64(collectors.PullTotal), 0)
+	require.InDelta(t, 1, testutil.ToFloat64(collectors.PullErrorsTotal), 0)
 }
 
 // Registry names contain a slash; run must resolve them in the store rather

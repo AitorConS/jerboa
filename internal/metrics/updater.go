@@ -12,7 +12,8 @@ import (
 )
 
 // VMStateUpdater periodically polls a vm.Manager and an image.Store and
-// updates Prometheus gauges with the current VM state counts and image count.
+// updates Prometheus gauges with the current VM state counts, the published
+// ports being forwarded and the image count.
 type VMStateUpdater struct {
 	collectors *Collectors
 	mgr        vm.Manager
@@ -48,7 +49,7 @@ func (u *VMStateUpdater) Run(ctx context.Context) {
 
 func (u *VMStateUpdater) update() {
 	vms := u.mgr.List()
-	var created, starting, running, stopping, stopped int
+	var created, starting, running, stopping, stopped, forwards int
 	for _, v := range vms {
 		switch v.State {
 		case vm.StateCreated:
@@ -57,6 +58,10 @@ func (u *VMStateUpdater) update() {
 			starting++
 		case vm.StateRunning:
 			running++
+			// A running VM's published ports are forwarded by Spark
+			// (slirp) or by the daemon's switch (a Jerboa network), on
+			// every platform; neither runs the VM without them.
+			forwards += len(v.Cfg.PortMaps)
 		case vm.StateStopping:
 			stopping++
 		case vm.StateStopped:
@@ -70,6 +75,7 @@ func (u *VMStateUpdater) update() {
 	u.collectors.VMRunning.Set(float64(running))
 	u.collectors.VMStopping.Set(float64(stopping))
 	u.collectors.VMStopped.Set(float64(stopped))
+	u.collectors.PortForwardsActive.Set(float64(forwards))
 
 	if u.imgStore != nil {
 		manifests, err := u.imgStore.List()
