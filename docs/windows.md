@@ -15,10 +15,14 @@ nav_order: 9
 
 On Windows, `jerboad.exe` runs as a process of the user who starts it, and
 each VM is a [Spark](https://github.com/JerboaVM/Spark) process on the
-**Windows Hypervisor Platform** (WHP). There is no Linux virtual machine and
-no service in between. Nothing runs as an
-administrator; turning on the Windows feature once is the only step that
-needs one.
+**Windows Hypervisor Platform** (WHP) that boots Jerboa's Rust kernel. There
+is no Linux virtual machine, no WSL and no service in between. Nothing runs
+as an administrator; turning on the Windows feature once (which Jerboa
+Desktop's installer does) is the only step that needs one.
+
+Jerboa 0.64.0 and earlier ran the daemon inside a WSL2 distro. There is no
+upgrade from them: uninstall the old Jerboa Desktop, install 0.1.0 and
+rebuild your images.
 
 ## What runs natively
 
@@ -29,13 +33,14 @@ needs one.
 | `build`, `run -d`, `-e`, `-p`, `--name` | yes |
 | `logs`, `stop` (SIGTERM to the program), `rm` | yes |
 | Volumes (`-v name:/path`) | yes: a sparse disk file, formatted by `burrow`, kept across runs |
-| Published ports | yes: served by Spark's user-mode network, on `0.0.0.0` unless a bind address is given |
+| Published ports | yes: on `0.0.0.0` unless a bind address is given, served by Spark's user-mode network (a VM without `--network`) or the daemon's switch (a VM on a Jerboa network); a port already taken fails `jerboa run` |
 | Outbound traffic | public addresses, through Spark's user-mode network and the daemon's resolver |
-| The program's exit code | in `jerboa logs` (`jk: exit N`), and followed by `--restart on-failure` with a Spark that reports it (`program_exit_code` in its capabilities) |
+| The program's exit code | in `jerboa logs` (`jk: exit N`), and followed by `--restart on-failure` |
 | `network create`, `--network`, VM-to-VM traffic | yes: through Spark's relay to the daemon's switch (`spark netrelay`); VMs reach each other by address and by name, and reach public addresses |
-| Snapshots | yes, as on macOS and Linux: see [snapshots](snapshots.md) |
+| Snapshots | yes, of a VM on a named network, volumes included, as on macOS and Linux: see [snapshots]({% link snapshots.md %}) |
+| Memory the guest frees | returned to Windows (virtio-balloon) when Spark announces memory reclaim, unless `jerboad --memory-reclaim=false` |
 | `--emulate-x86` | no |
-| Host CPU and memory limits | no |
+| Host CPU and memory limits (`--cpu-shares`, `--memory-max`) | no: refused |
 
 ## Requirements
 
@@ -59,19 +64,30 @@ needs one.
 
 ## Install
 
-Jerboa Desktop's Windows installer carries the whole engine (the files
-below, in `C:\Program Files\Jerboa Desktop\resources\bin`, which it puts on
-the `PATH`) and turns on the Windows Hypervisor Platform itself, asking to
-restart Windows when that needs it. The app starts and stops the daemon
-with `jerboa daemon start|stop|restart` like the CLI, and reaches its socket
+Jerboa Desktop's Windows installer
+(`https://releases.jerboa.dev/desktop/jerboa-desktop-setup-VERSION.exe`, the
+`desktop` component's `windows-amd64` asset in the signed release manifest)
+carries the whole engine (the files below, in
+`C:\Program Files\Jerboa Desktop\resources\bin`, which it puts on the
+machine's `PATH`) and turns on the Windows Hypervisor Platform itself, asking
+to restart Windows when that needs it. It installs for all users and so asks
+for elevation once; it is not Authenticode-signed yet, so SmartScreen may
+warn: check its SHA-256 against the signed manifest
+([SECURITY.md](https://github.com/JerboaVM/jerboa/blob/main/SECURITY.md#verifying-a-download)).
+The app starts and stops the daemon with `jerboa daemon start|stop|restart`
+like the CLI, and reaches its socket
 through `jerboa daemon dial-stdio`, since its Node runtime cannot open a Unix
-socket on Windows. Updating or uninstalling the app stops the daemon and its
-VMs first.
+socket on Windows. The app updates itself only to a version the signed
+stable manifest names, after checking the downloaded installer's SHA-256.
+Updating or uninstalling the app stops the daemon and its VMs first;
+uninstalling also deletes `%USERPROFILE%\.jerboa` (images, VMs, volumes,
+credentials, settings) of the user who runs the uninstaller.
 
-Without Desktop:
+### Without Desktop
 
-The distribution is one zip holding `jerboa.exe`, `jerboad.exe`, `spark.exe`,
-`burrow.exe` (makes images and volumes for the Rust kernel), `jkernel` (the
+The zip distribution, made with `scripts/windows/package.sh` (see
+[Building the distribution](#building-the-distribution)), is one zip holding
+`jerboa.exe`, `jerboad.exe`, `spark.exe`, `burrow.exe` (makes images and volumes for the Rust kernel), `jkernel` (the
 Rust kernel) and `install.ps1`. Unpack it and run, as yourself:
 
 ```powershell
@@ -82,9 +98,9 @@ It checks the files against `SHA256SUMS`, copies them to
 `%LOCALAPPDATA%\Programs\Jerboa` and adds that directory to your `PATH`.
 The daemon finds Spark, burrow and the kernel beside itself.
 
-The zip is a preview and is not signed: it is not part of the signed
-release. `SHA256SUMS` travels inside it, so on its own it only catches a
-damaged copy. `package.sh` prints the SHA-256 of `SHA256SUMS`; whoever
+The zip is a preview and is not signed: releases do not publish it.
+`SHA256SUMS` travels inside it, so on its own it only catches a damaged
+copy. `package.sh` prints the SHA-256 of `SHA256SUMS`; whoever
 built the zip gives you that digest through a channel you trust, and you
 pass it to the installer, which then refuses files that do not match:
 
@@ -147,6 +163,10 @@ keep running, and the next daemon adopts them.
   you, SYSTEM and Administrators, as a readable mode is on Unix. A file in
   your profile passes; one in a shared directory does not, and the error
   gives the `icacls` command that closes it.
+- Each VM boots a copy of the kernel in its own temporary directory, not the
+  installed file: Spark gives a VM access to its kernel by changing the
+  file's access list, which a standard user cannot do to a kernel installed
+  under Program Files.
 - A stored image is hashed once and then trusted while its disk file keeps
   the same NTFS update sequence number, which no process can set back (Linux
   and macOS use the file's change time). On a volume without a USN journal
@@ -154,15 +174,23 @@ keep running, and the next daemon adopts them.
 
 ## Building the distribution
 
-From any host with Go, Rust and [`cargo-xwin`](https://github.com/rust-cross/cargo-xwin):
+The zip takes the Spark, `burrow` and kernel this version pins: Spark from
+`spark.lock` (`spark-x86_64-pc-windows-msvc.tar.gz`), `burrow` and the kernel
+from `rust-kernel.lock` (`burrow-VERSION-windows-x86_64.exe`,
+`jerboa-kernel-VERSION-x86_64.boot`). On Windows, from Git Bash in a checkout
+with Go, the fetch scripts download them and refuse any other bytes:
 
 ```bash
-# Spark (its repository)
-cargo xwin build --release -p spark --target x86_64-pc-windows-msvc
-# burrow and the kernel (the kernel repository)
-cargo xwin build --release -p burrow --target x86_64-pc-windows-msvc
-cargo xtask build --release --arch x86_64
-# the zip (this repository)
+scripts/spark.sh rt              # rt/spark.exe
+scripts/rust-kernel.sh rt        # rt/burrow.exe, rt/jkernel-x86_64.boot
 scripts/windows/package.sh jerboa-windows-amd64.zip \
-  path/to/spark.exe path/to/burrow.exe path/to/x86_64-unknown-none/release/jkernel
+  rt/spark.exe rt/burrow.exe rt/jkernel-x86_64.boot
 ```
+
+On another host, download those three assets from the releases of
+[JerboaVM/Spark](https://github.com/JerboaVM/Spark/releases) and
+[JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel/releases),
+check each against the SHA-256 in the lock file (extract `spark.exe` from
+the Spark archive), and pass them to `package.sh` the same way.
+`package.sh` builds `jerboa.exe` and `jerboad.exe` itself, and refuses a
+kernel that is not an x86_64 ELF.

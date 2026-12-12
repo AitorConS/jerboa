@@ -1,19 +1,20 @@
 ---
 layout: default
 title: macOS Spark distribution
-description: "The macOS distribution of jerboa: one relocatable ARM64 bundle with the CLI, daemon, native tools and Spark for Apple Silicon."
+description: "The macOS distribution of jerboa: one relocatable ARM64 bundle with the CLI, the daemon, Spark, the Rust kernel and burrow for Apple Silicon."
 parent: macOS Apple Silicon
 nav_order: 11
 ---
 
 # macOS Spark distribution
 
-The distribution is one relocatable ARM64 bundle containing Jerboa, its native
-tools and Spark, Jerboa's virtual machine monitor, which runs on
-Hypervisor.framework on macOS. It targets Apple Silicon and
-macOS 26 or newer. Build it only after the release-candidate binaries from all
-workstreams are final; the example input paths below are review artifacts, not
-immutable release inputs.
+The distribution is one relocatable ARM64 bundle containing `jerboa`,
+`jerboad`, Spark (Jerboa's virtual machine monitor, which runs on
+Hypervisor.framework on macOS), the Rust kernel and `burrow`. It targets Apple
+Silicon and macOS 26 or newer. Jerboa builds only `jerboa` and `jerboad`: Spark
+is the release `spark.lock` pins (0.2.1) and the kernel and `burrow` the
+release `rust-kernel.lock` pins (0.2.0), each checked against the SHA-256 its
+lock records.
 
 ## CI and the public R2 release channel
 
@@ -27,20 +28,23 @@ its build provenance from Spark's release workflow at the tag. That archive
 holds one self-contained executable, ad-hoc signed with the Hypervisor
 entitlement, and its `LICENSE`: the same bytes every platform's release ships.
 
-The job builds Jerboa, fetches Spark, runs the Go tests and
-installer/package regressions, then packages the relocatable bundle and verifies
-it in ad-hoc mode. It stages the same native build and Spark into
-JerboaDesktop (checked out with the `DESKTOP_REPO_TOKEN` secret), builds the
-self-contained DMG and checks the packaged app: a valid seal, Spark's
-intact Hypervisor entitlement, the bundled engine version, and `--version` of
-the CLI, daemon and Spark run from inside `Contents/Resources`.
+The job fetches Spark, the Rust kernel and `burrow` (`scripts/rust-kernel.sh`,
+with the same digest and provenance checks), builds Jerboa, runs the Go tests
+and installer/package regressions, then packages the relocatable bundle and
+verifies it in ad-hoc mode. It stages the same native build, Spark, kernel and
+`burrow` into JerboaDesktop (checked out with the `DESKTOP_REPO_TOKEN` secret),
+builds the self-contained DMG and checks the packaged app: a valid seal,
+Spark's intact Hypervisor entitlement, the bundled engine version, and
+`--version` of the CLI, daemon and Spark run from inside
+`Contents/Resources/bin`.
 
 GitHub-hosted macOS runners expose no Hypervisor.framework, so CI boots no VMs.
-Before promoting a candidate, run the Spark functional suites
-(`test-spark-macos.py`, `test-spark-network.py`,
-`test-spark-stats.py` and `test-jerboa-snapshots.py`) locally on macOS 26
-against the actual candidate app, as described under [Verification](#verification).
-`scripts/release/native-macos.sh` records the candidate run and app archive hash.
+Before promoting a candidate, run `scripts/release/native-macos.sh APP_ZIP
+CANDIDATE_RUN OUTPUT_JSON` on an Apple Silicon Mac with macOS 26 or newer,
+against the candidate's app ZIP. It runs the Spark functional suites
+(`test-spark-macos.py`, `test-spark-network.py`, `test-spark-stats.py` and
+`test-jerboa-snapshots.py`) with the binaries inside the app and records the
+candidate run and the app archive's hash.
 The separate `promote.yml` workflow requires that evidence and a release review,
 verifies all platforms and only then updates stable and the website. See
 [release operations]({% link release-process.md %}).
@@ -53,25 +57,29 @@ rejects these releases. R2 receives:
 
 | Object | Purpose |
 | --- | --- |
-| `cli/vVERSION/jerboa-darwin-arm64` | Native CLI (ad-hoc signed) |
-| `daemon/vVERSION/jerboad-darwin-arm64` | Native daemon (ad-hoc signed) |
+| `cli/vVERSION/jerboa-darwin-arm64` (and `.zst`) | Native CLI (ad-hoc signed) |
+| `daemon/vVERSION/jerboad-darwin-arm64` (and `.zst`) | Native daemon (ad-hoc signed) |
 | `desktop/vVERSION/jerboa-desktop-VERSION-macos-arm64.dmg` | Self-contained Desktop app with the complete runtime |
+| `spark/vSPARK/spark-aarch64-apple-darwin.tar.gz` | The pinned Spark release archive |
+| `kernel/vKERNEL/jerboa-kernel-KERNEL-aarch64.boot` | The pinned ARM64 Rust kernel |
+| `burrow/vKERNEL/burrow-KERNEL-darwin-aarch64` | The pinned `burrow` for macOS |
 | `releases/vVERSION/manifest.json` and `.minisig` | Signed metadata for pinned installations |
 | `channels/stable.json` and `.minisig` | Signed current release metadata |
 
-The standalone CLI and daemon assets do not include Spark,
-the Rust kernel or burrow; the DMG's app does, and the release manifest names
-the pinned `spark`, `kernel` and `burrow` as components of their own. The Windows installer is mirrored
-into the `desktop` component only when its channel already points at the
-release version. All versioned artifacts are uploaded before the stable channel
-is updated, and the post-publication check downloads and hashes every published
-artifact. A successful PR check alone does not publish to R2.
+`SPARK` and `KERNEL` are the versions `spark.lock` and `rust-kernel.lock` pin.
+The standalone CLI and daemon assets do not include Spark, the Rust kernel or
+`burrow`; the DMG's app does, and the release manifest names the pinned
+`spark`, `kernel` and `burrow` as components of their own. The `desktop`
+component names the macOS DMG and the Windows installer. Promotion uploads every
+versioned artifact and downloads and hashes each public download before it
+updates the stable channel. A successful PR check alone does not publish to R2.
 
 ## Development bundle
 
 The packaging command stages bytes but never builds, signs, installs, submits or
-publishes them. It writes a complete bundle checksum inventory and creates a
-deterministic `tar.gz`. Spark comes from `scripts/spark.sh` and the Rust
+publishes them. It writes a complete bundle checksum inventory
+(`SHA256SUMS`), a `distribution-manifest.json` with the digest of every input,
+and a deterministic `tar.gz` with its `.sha256`. Spark comes from `scripts/spark.sh` and the Rust
 kernel and burrow from `scripts/rust-kernel.sh`; each fetches the files its
 lock pins and checks their digests:
 
@@ -92,97 +100,35 @@ python3 scripts/verify-macos-distribution.py \
   --mode adhoc
 ```
 
-The layout puts `jerboad`, Spark, the Rust kernel and burrow together under
-`bin/`, which matches Jerboa's relative lookup. Every executable links only
-system libraries, so the bundle has no `lib/`. Spark's license is
-`share/spark/LICENSE`.
+The layout puts `jerboa`, `jerboad`, `spark`, the Rust kernel (`jkernel`) and
+`burrow` together under `bin/`, which matches Jerboa's relative lookup. Every
+executable links only system libraries, so the bundle has no `lib/`. Spark's
+license is `share/spark/LICENSE`; Jerboa's `LICENSE`, `NOTICE` and
+`THIRD_PARTY_LICENSES-go.txt` are at the top of the bundle.
 
 Given identical input bytes, version, Git commit, script and
 `SOURCE_DATE_EPOCH`, staging and archive bytes are deterministic. This claim is
-limited to packaging: the example reuses prebuilt Jerboa/Spark
-inputs. To claim that the compiled bytes are reproducible, use the source build
-below and keep its comparison output with the release report.
+limited to packaging: the example reuses prebuilt Jerboa inputs and the
+released Spark, kernel and `burrow`.
 
 ## Reproducible source build
 
-`scripts/build-macos-reproducible.py` compiles every ARM64 component from
-source instead of staging prebuilt bytes: `jerboa`/`jerboad` (Go), glib/libintl (Meson), and
-Spark (Cargo). It never signs with an identity, notarizes, installs or
-publishes.
-
-1. Freeze the sources once, before other work changes them. The snapshot
-   contains tracked, modified and untracked non-ignored files of `jerboa` and
-   `Spark`, the vendored kernel sources, the SHA-256-locked native
-   source archives and the few ignored generated headers the build needs. Dirty
-   changes are included on purpose; `content-manifest.txt` and `tree-digest.txt`
-   identify the exact content, not just `HEAD`:
-
-   ```sh
-   python3 scripts/build-macos-reproducible.py snapshot --output /path/to/snapshot
-   ```
-
-   Extraction validates the complete symlink graph before writing, rejects
-   duplicate paths and files below symlink parents, and requires an empty
-   destination. Relative links confined to the extracted tree remain supported.
-
-2. Build twice, in two new directories outside any Git checkout. Each build
-   extracts the snapshot, refuses an existing root and uses fresh Go, Cargo and
-   Meson caches and target directories. Only authenticated dependency archives
-   are read from shared locations: Go module zips (checked against `go.sum`),
-   crate archives and the Git database pinned by `Cargo.lock`, and the native
-   archives pinned by `sources.json`. No network is used:
-
-   ```sh
-   python3 scripts/build-macos-reproducible.py build --snapshot /path/to/snapshot \
-     --work /private/tmp/jerboa-repro/a --version 0.0.0-dev
-   python3 scripts/build-macos-reproducible.py build --snapshot /path/to/snapshot \
-     --work /private/tmp/jerboa-repro/second-b --version 0.0.0-dev
-   python3 scripts/build-macos-reproducible.py compare \
-     /private/tmp/jerboa-repro/a /private/tmp/jerboa-repro/second-b --output comparison.json
-   ```
-
-`scripts/macos-reproducible-lock.json` pins the environment: Go 1.26.0, Rust
-1.97.0, Apple clang/ld/strip/codesign from Command Line Tools, macOS SDK 26.5,
-`aarch64-elf` binutils 2.47, make/xxd/awk, the macOS build and SHA-256 hashes of
-those executables. `build` refuses a mismatch unless you pass
-`--allow-toolchain-drift`; `compare` never reports such a build as reproducible.
-Regenerate the lock only as a reviewed maintainer change (`lock --output`).
-
-The recipe removes build-root and time dependence in these ways:
-
-- C: `-ffile-prefix-map=<root>=/build`; `ZERO_AR_DATE=1`; `SOURCE_DATE_EPOCH`
-  is the frozen Jerboa commit time; `TZ=UTC`, `LC_ALL=C` and a private `HOME`.
-- Mach-O `LC_UUID`: Apple ld hashes the output including the debug map's object
-  paths, and a later `strip` does not recompute it. Host tools and Spark
-  are therefore linked with `-Wl,-S`, then stripped with `strip -S`.
-- Go: `-trimpath -buildvcs=false`, `GOTOOLCHAIN=local`, `GOENV=off` and no
-  root-specific `CGO_*` flags, because their values feed the Go build ID and
-  `LC_UUID`.
-- Rust: `--remap-path-prefix` for the build root, the private `CARGO_HOME` and
-  the source tree, one codegen unit and `--locked --offline`.
-- glib: installed with `DESTDIR` under the logical prefix
-  `/opt/jerboa-hvf-native`. Only that constant appears in the libraries; the
-  packager rewrites install names to `@loader_path`.
-
-`compare` checks every file of the Jerboa and Spark outputs and of
-the final bundle twice: the ad-hoc signed bytes (`sha256`) and, for Mach-O files,
-the bytes with the signature removed (`unsigned_sha256`). It also compares the
-archive hash. Pre-signature equality is what a later Developer ID signature
-would be applied to. Signed equality is only true of ad-hoc signatures made
-without a timestamp. A Developer ID signature with a secure timestamp will
-differ between runs by design.
-
-The claim is bit-for-bit reproducibility on this pinned macOS ARM64 environment
-only. Other Macs, other Command Line Tools or SDK versions, and full Xcode are
-unverified until the comparison is repeated there.
+`scripts/build-macos-reproducible.py` (`snapshot`, `lock`, `build`, `compare`)
+predates the switch to the released Spark binary: it still compiles Spark and
+glib from a sibling `Spark` checkout, its toolchain lock
+(`scripts/macos-reproducible-lock.json`) pins Go 1.26.0, older than the Go
+1.27 that `go.mod` requires, and its `build` step calls the packaging command
+with `--spark-package`, which the packager no longer takes. It does not
+produce a bundle as it stands, and no release uses it.
 
 ## Verification
 
-The ad-hoc verifier checks every checksum, Mach-O ARM64 architecture, strict code
-signature validity, exact Spark Hypervisor entitlement, absence of
-unexpected Jerboa entitlements, and all dynamic-library paths. It extracts to a
-new temporary directory and runs only `--version` for Jerboa, the daemon and
-Spark. It does not start or replace the managed daemon, boot a VM, install
+The ad-hoc verifier checks every checksum, the Mach-O ARM64 architecture and
+strict code signature of `jerboa`, `jerboad`, `spark` and `burrow`, that Spark
+carries exactly the Hypervisor entitlement and the others none, that every
+dynamic library is a system one, and that `bin/jkernel` is an ARM64 ELF. It
+extracts an archive to a new temporary directory and runs only `--version` for
+Jerboa, the daemon and Spark. It does not start or replace the managed daemon, boot a VM, install
 under `/usr/local`, or contact Apple.
 
 Run the functional smoke against the relocated bundle as a separate acceptance
@@ -190,7 +136,7 @@ step. The test creates its own short-lived HOME, daemon socket, image store,
 ports and VMs, then builds an ARM64 fixture and proves HTTP from the guest:
 
 ```sh
-export PATH="$PWD/../Spark/experiments/hvf/build/guest-tools/go/bin:$PATH"
+# Go must be on PATH: the test builds its guest with it.
 bundle="$PWD/dist/macos-distribution/v0.0.0-dev/jerboa-0.0.0-dev-macos-arm64"
 JERBOA_TEST_BIN="$bundle/bin" \
 JERBOA_SPARK_BIN="$bundle/bin/spark" \

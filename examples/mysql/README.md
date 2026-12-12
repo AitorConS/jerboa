@@ -49,11 +49,11 @@ the baked default.
 
 `/var/lib/mysql` baked into the image is **ephemeral** — removing the VM
 (`jerboa rm`) discards the data. To make the database durable, put the data
-directory on a TFS volume. A freshly created volume is empty, and mounting an
+directory on a volume (a Burrow file system). A freshly created volume is empty, and mounting an
 empty volume over `/var/lib/mysql` would just shadow the seeded data — so the
 volume has to be **seeded once** with the initialized data directory before
 it is mounted. `jerboa volume seed` does this: it writes a package subtree
-into the volume's filesystem with `mkfs`.
+into the volume's file system with `burrow mkfs`.
 
 ```sh
 # 1. Create the volume and seed it with the package's pre-initialized data
@@ -83,6 +83,5 @@ Wipe the data with `jerboa volume rm mysqldata` (and re-seed to start fresh).
 
 - `mysqld` is configured with `--bind-address=0.0.0.0` so it accepts
   connections on the managed-network interface, not just localhost.
-- See `../postgresql/README.md` for the general volume-seeding model (TFS
-  label matching, QEMU `opt/uni/mounts` fw_cfg vs. Firecracker boot args) and
+- See `../postgresql/README.md` for the same seeding model with PostgreSQL and
   `../mongodb/README.md` for a database that needs no seeding at all.

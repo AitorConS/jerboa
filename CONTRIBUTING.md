@@ -6,7 +6,14 @@ This project spans:
 
 - Go CLI and daemon code
 - Linux, macOS and Windows host integration
-- VM lifecycle and networking
+- VM lifecycle and networking on Spark
+- the release protocol that signs and publishes what users install
+
+The hypervisor and the kernel live in their own repositories:
+[JerboaVM/Spark](https://github.com/JerboaVM/Spark) and
+[JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel) (the Rust
+kernel and `burrow`). This repository pins their releases in `spark.lock` and
+`rust-kernel.lock`.
 
 Keep changes narrow and technically defensible.
 
@@ -15,8 +22,8 @@ Keep changes narrow and technically defensible.
 Read first:
 
 - [README.md](README.md)
-- [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md)
-- docs under `docs/`
+- [CLAUDE.md](CLAUDE.md), which describes the layout and what a review looks for
+- docs under `docs/`, in particular [Architecture](docs/architecture.md)
 
 Make sure your change matches the current project posture. Small, concrete improvements are much easier to review than speculative expansion.
 
@@ -28,19 +35,25 @@ Typical commands:
 make build
 make test
 make lint
+make tidy-check
 ```
+
+Requires Go 1.27+ (`go.mod` pins the toolchain).
 
 Additional suites:
 
 ```bash
-make e2e
+make e2e                                                          # end-to-end, against dist/
+python3 -m unittest discover -s scripts/release -p 'test_*.py'    # release protocol
+python3 scripts/release/changelog.py check                        # CHANGELOG.md structure
 ```
 
-Some test paths require:
-
-- Linux
-- `/dev/kvm`
-- runner access to virtualization features
+The end-to-end suite needs Spark, the Rust kernel and `burrow` at the versions
+the lock files pin (`scripts/spark.sh DIR` and `scripts/rust-kernel.sh DIR`
+fetch them; `JERBOA_E2E_SPARK`, `JERBOA_E2E_KERNEL` and `JERBOA_E2E_BURROW`
+name them, see `scripts/run-e2e.sh`) and a hypervisor: `/dev/kvm` on Linux
+(as your user, in the `kvm` group; nothing needs root), Hypervisor.framework
+on macOS 26+ on Apple Silicon, the Windows Hypervisor Platform on Windows.
 
 ## Change Scope
 
@@ -55,9 +68,11 @@ Preferred contributions:
 Use more caution with:
 
 - networking semantics
-- Windows daemon lifecycle changes
-- Firecracker behavior
-- changes of the pinned Rust kernel (`rust-kernel.lock`)
+- daemon lifecycle changes on macOS (launchd) and Windows
+- how the daemon drives Spark (`internal/vm`)
+- changes of the pinned Spark (`spark.lock`) or Rust kernel and `burrow`
+  (`rust-kernel.lock`)
+- on-disk formats and state files (`internal/durable`, `internal/upgradetest`)
 - broad CLI behavior changes
 
 ## Coding Expectations

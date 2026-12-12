@@ -16,7 +16,12 @@ nav_order: 7
 
 ---
 
-Jerboa exposes observability from the daemon, not the CLI.
+Jerboa exposes observability from the daemon, not the CLI. The flags below are
+`jerboad`'s; on macOS and Windows, where `jerboa daemon start` runs the daemon,
+`jerboa daemon start --metrics-addr ... --ui-addr ... --trace-addr ...
+--log-format ...` passes them and keeps them for later starts (see the
+[CLI reference]({% link cli-reference.md %}#daemon-commands)). On Linux add
+them to the `jerboad` service.
 
 ## Metrics
 
@@ -40,20 +45,25 @@ stores it as `observability_token` in `~/.jerboa/config.toml`.
 
 Endpoints:
 
-- `/metrics`
-- `/health`
+- `/metrics`: Prometheus metrics, with the token when one is set
+- `/health`: answers `ok`, without a token, for liveness probes
 
-The repo currently exports daemon/VM/image/network counters and gauges, including:
+The daemon exports these metrics:
 
 | Metric | What it counts |
 |---|---|
 | `jerboa_vms_created_total`, `jerboa_vms_starting_total`, `jerboa_vms_running_total`, `jerboa_vms_stopping_total`, `jerboa_vms_stopped_total` | VMs currently in each state (gauges, despite the suffix) |
-| `jerboa_vm_starts_total`, `jerboa_vm_stops_total`, `jerboa_vm_restarts_total`, `jerboa_vm_errors_total` | VM lifecycle events |
+| `jerboa_vm_starts_total`, `jerboa_vm_stops_total`, `jerboa_vm_errors_total` | VM lifecycle events |
 | `jerboa_images_total` | Images in the store |
-| `jerboa_push_total`, `jerboa_pull_total`, `jerboa_push_errors_total`, `jerboa_pull_errors_total` | Registry pushes and pulls, and the ones that failed |
-| `jerboa_port_forwards_active` | Published ports being forwarded |
-| `jerboa_build_info` | The daemon's version, as labels |
-| `jerboa_start_time_seconds` | When the daemon started |
+| `jerboa_build_info` | The daemon's version, as the `version` label |
+| `jerboa_start_time_seconds` | When the daemon started (Unix time) |
+
+The VM state gauges and `jerboa_images_total` are refreshed every 5 seconds.
+`jerboa_vm_restarts_total`, `jerboa_push_total`, `jerboa_pull_total`,
+`jerboa_push_errors_total`, `jerboa_pull_errors_total` and
+`jerboa_port_forwards_active` are also registered, but nothing updates them
+yet, so they stay at 0. Networks are the daemon's own switch, so there is no
+`jerboa_bridge_count`.
 
 ## Tracing
 
@@ -75,7 +85,11 @@ Enable JSON logs with:
 jerboad --log-format json
 ```
 
-The daemon defaults to text logs.
+The daemon defaults to text logs. Where they go:
+
+- Linux (the service `install.sh` writes): the journal, `journalctl -u jerboad`
+- macOS and Windows: `~/.jerboa/jerboad.log` (`%USERPROFILE%\.jerboa\jerboad.log`
+  on Windows), which `jerboa daemon logs [-f]` prints
 
 ## Dashboard
 
@@ -122,7 +136,14 @@ jerboa stats <id>
 jerboa stats <id> --watch
 ```
 
-Linux collects live process-backed stats. Non-Linux paths fall back to a zeroed `fallback` source.
+The figures are the host's view of the VM's Spark process: on Linux its CPU
+and resident memory, read from `/proc` (source `procfs`); on macOS
+(`darwin-libproc`) and Windows (`windows`) also its disk I/O, with a `-tree`
+suffix when the Spark supervisor and the VMM and network processes below it
+are counted together, and `fallback` with zero figures when they cannot be
+read. Network bytes are counted where the guest's traffic leaves the VM. With memory reclaim (on by default; `jerboad
+--memory-reclaim=false` turns it off) the memory figure goes down a few
+seconds after the guest frees memory.
 
 ## Serial Log Retention
 

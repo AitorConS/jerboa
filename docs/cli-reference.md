@@ -1,7 +1,7 @@
 ---
 layout: default
 title: CLI Reference
-description: "Every jerboa command and flag: VMs, images, packages, networks and DNS, volumes, compose, kernel tools, configuration and jerboad's own flags."
+description: "Every jerboa command and flag: VMs, images, packages, networks and DNS, volumes, compose, configuration and jerboad's own flags."
 nav_order: 4
 ---
 
@@ -61,9 +61,8 @@ origin. Manifests from it must still carry the release signature.
 
 ### `jerboa snapshot`
 
-In-place snapshots of VMs on named networks. Spark does not snapshot VMs of
-the Rust kernel, the only kernel Jerboa runs, so they are refused
-(`UNSUPPORTED_CAPABILITY: a VM of the jerboa kernel`):
+In-place snapshots of VMs on named networks, on Apple Silicon, on Linux with
+KVM and on Windows with the Windows Hypervisor Platform:
 
 ```sh
 jerboa snapshot create <vm> <name>
@@ -79,7 +78,11 @@ with its volumes opened in place. A volume that changed since the snapshot
 (a plain `jerboa stop` writes to it as the guest unmounts it) is refused;
 `--discard-volume-changes` puts the snapshot's copy back in each writable
 volume first, discarding everything written to it since the snapshot.
-VMs without a named network are rejected. Existing TCP
+VMs without a named network are rejected (`UNSUPPORTED_CAPABILITY: v1
+snapshots require a VM attached to a named Jerboa network`), and so is every
+VM on an ARM64 host whose VMs get a GICv2, such as a Raspberry Pi 4 or 5
+(`... this host gives VMs a GICv2 interrupt controller, and Spark snapshots
+only a GICv3`). Existing TCP
 connections do not survive; snapshots are not portable backups and restore
 only on the host, VMM version and CPU they were taken on. See
 [VM snapshots]({% link snapshots.md %}) for quotas, compatibility and recovery.
@@ -96,7 +99,7 @@ Create and start a VM from:
   client connected through the daemon's Unix socket; the path must be
   absolute, name a regular file, and the file must belong to the calling user
   (root and the daemon's own user may name any). Over TCP, which is how the
-  Linux installer and Windows connect, it is refused with `image paths are
+  Linux installer sets the CLI up, and on Windows, it is refused with `image paths are
   accepted only from local clients; build or pull the image instead`.
 
 Key flags:
@@ -157,7 +160,7 @@ Notes:
 
 ### `jerboa ps`
 
-List VMs known to the daemon. The command help still says "running", but the implementation prints the daemon registry, including stopped entries when present.
+List the VMs the daemon knows, running and stopped.
 
 ### `jerboa status`
 
@@ -174,7 +177,7 @@ Flags:
   (colors, cursor movement, window titles) are removed from guest output, as
   with `jerboa run --attach`, which also takes `--raw`
 
-When the output contains a known Nanos failure signature (`popen failure`,
+When the output contains a known guest failure signature (`popen failure`,
 `error loading shared library`, `no space left on device`, …), an explanation
 of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
@@ -193,8 +196,8 @@ memory. Without it, it stays at the most the VM has used.
 
 Flags:
 
-- `-w, --watch`
-- `-i, --interval`
+- `-w, --watch`: refresh continuously
+- `-i, --interval`: refresh interval with `--watch` (default `2s`)
 
 ### `jerboa stop <id>`
 
@@ -240,17 +243,17 @@ Key flags:
 
 | Flag | Description |
 |---|---|
-| `--name` | Image name |
+| `--name` | Image name (default: the binary's file name) |
 | `--tag` | Image tag, default `latest` |
-| `--memory` | Default memory baked into the image |
-| `--cpus` | Default CPU count baked into the image |
+| `--memory` | Default memory baked into the image, default `256M` |
+| `--cpus` | Default CPU count baked into the image, default `1` |
 | `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
 | `--pkg-source` | `ops` (default) or `jerboa`; an explicit flag overrides `[build] pkg_source` |
 | `--lang` | `go`, `node`, `python`, `rust`, `raw` |
 | `--platform` | Cross-build target |
 | `--port` | Declared service port; emits the guest network section in the build manifest |
 | `-f, --file` | Path to the `unikernel.toml` to use (default: `<path>/unikernel.toml`) |
-| `--no-preflight` | Skip the pre-build binary checks (ELF class/arch, shared-library closure, entrypoint presence) |
+| `--no-preflight` | Skip the optional pre-build diagnostics of the CLI. The ELF/platform check and the final validation of the guest still run |
 | `--size-report[=text\|json]` | Before assembling, print what the image will contain grouped by program, runtime package, npm module, Python distribution and top-level project path. `json` prints every group to stdout (the build summary then goes to stderr) |
 | `--sbom <file>` | Also write the image's CycloneDX SBOM to `<file>`. Every build stores one with the image; `jerboa images sbom <ref>` prints it |
 | `--smoke` | Boot the image once after building, scan serial output for known failure signatures, then stop and remove the test VM |
@@ -410,10 +413,11 @@ Build driver behavior to know:
   directory, then replace the old set only after installation succeeds. Removed
   requirements therefore disappear from the rebuilt image.
 
-Newly built images reserve a 4 MiB embedded boot filesystem partition instead
-of the previous 12 MiB layout, so they are about 8 MiB smaller (for example,
-`hello` drops from about 16.6 MiB to about 8.1 MiB). Older images are unchanged;
-rebuild an image to get the smaller layout.
+The daemon makes the image's disk with `burrow mkfs`, a Burrow file system
+that the Rust kernel boots (manifest `schemaVersion` 2, `"kernel": "jerboa"`),
+and the build warns of the system calls the program makes that the kernel
+does not have. An image built for the C kernel by a release before 0.1.0
+(manifest schema 1) is refused with a message to rebuild it.
 
 ### `jerboa init [path]`
 
@@ -475,12 +479,12 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 | `login [registry]` | Log in with GitHub (device flow: approve the code shown in a browser). `--token-stdin` stores the personal access token read from the first line of standard input instead (`printf '%s\n' "$TOKEN" \| jerboa login --token-stdin`); a CI job can set `JERBOA_REGISTRY_TOKEN` and skip the login. `--token <pat>` still works but is deprecated and prints a warning: a token on the command line is visible in the process list and stays in the shell history |
 | `logout [registry]` | Forget the stored credential |
 | `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as |
-| `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it (v0.57.0 and later) |
-| `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against `--identity <owner/repo[/workflow[@ref]]>`, the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded; the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images (v0.57.0 and later) |
-| `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry` selects the host; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
-| `registry verify <ref>` | Check an image's signatures as a pull does, without pulling or remembering anything, and show its attestations (`--identity`, `--platform` for a tag of several platforms; v0.57.0 and later) |
-| `registry signers` | List the signers pulls remember per repository (`~/.jerboa/signers.json`); `registry signers forget <repo>` forgets one, for a publisher that changed on purpose (v0.57.0 and later) |
-| `registry repo edit\|rm` | Set a repository's description, README or categories (`edit --description`, `--readme`, `--categories`); delete a tag (`rm ns/repo:tag`) or a repository with all its tags (`rm ns/repo`, which asks unless `--yes`; v0.57.0 and later) |
+| `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
+| `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against `--identity <owner/repo[/workflow[@ref]]>`, the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded; the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
+| `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
+| `registry verify <ref>` | Check an image's signatures as a pull does, without pulling or remembering anything, and show its attestations (`--identity`, `--platform` for a tag of several platforms) |
+| `registry signers` | List the signers pulls remember per repository (`~/.jerboa/signers.json`); `registry signers forget <repo>` forgets one, for a publisher that changed on purpose |
+| `registry repo edit\|rm` | Set a repository's description, README or categories (`edit --description`, `--readme`, `--categories`); delete a tag (`rm ns/repo:tag`) or a repository with all its tags (`rm ns/repo`, which asks unless `--yes`) |
 
 ```sh
 jerboa build . --name web
@@ -518,7 +522,8 @@ Supported package sources (`--source`, default `ops`):
 - `jerboa` — the first-party index; also where `pkg create` and
   `pkg from-docker` store their local packages
 
-`pkg list` and `pkg search` print JSON with `--output-json`.
+`pkg list` and `pkg search` print JSON with `--output-json`. Every `pkg`
+subcommand takes `--platform linux/arm64|linux/amd64` to select a variant.
 
 `pkg from-docker` flags:
 
@@ -530,6 +535,9 @@ Supported package sources (`--source`, default `ops`):
   absolute in-image path. Images whose entrypoint is a shell script
   (`docker-entrypoint.sh` and friends) cannot be derived — there is no shell in a
   unikernel — so pass `--file` with the real binary the script eventually launches.
+- `--libs <path>` — additional library paths inside the container (repeatable).
+- `--platform` — the Docker platform to export (default: this host's, `linux/arm64` or `linux/amd64`).
+- `--description`, `--runtime` — metadata.
 
 ```sh
 # redis is a shell-launcher image, so name the real binary with --file.
@@ -784,16 +792,16 @@ Current behavior to know:
 Checks that this machine, the daemon and everything the daemon stores are in order, and says what to do about each problem. It changes nothing and exits non-zero when it finds a problem (warnings and information do not fail it), so it can run in scripts.
 
 ```text
-[ ok ] cli             jerboa v0.60.0 on linux/amd64
+[ ok ] cli             jerboa v0.1.0 on linux/amd64
 [ ok ] virtualization  /dev/kvm is present
-[ ok ] daemon          running v0.60.0
+[ ok ] daemon          running v0.1.0
 [warn] disk space      only 3.1GB free of 250.0GB in /var/lib/jerboa
                        -> jerboa system df shows what takes the space; jerboa system prune frees it
 [FAIL] images          image web:latest is corrupt: its disk no longer matches its digest
                        -> jerboa rmi web:latest, then build or pull it again
 ```
 
-What it looks at: the CLI's config and credentials files, hardware virtualization, whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations). An image built for the C kernel by a release before 0.1.0 is reported as an error with the `jerboa rmi` that removes it: such images are no longer listed or run, but their disks stay until removed.
+What it looks at: the CLI's config and credentials files, hardware virtualization (`/dev/kvm` on Linux, Apple Silicon on macOS, the Windows Hypervisor Platform on Windows, with how to turn it on when it is off), whether the daemon answers and runs the same version as the CLI, free disk space, the consistency of images, VMs, volumes, networks and snapshots (names that point at nothing, VMs whose image or volume is gone, records that cannot be read, leftovers of interrupted operations). An image built for the C kernel by a release before 0.1.0 is reported as an error with the `jerboa rmi` that removes it: such images are no longer listed or run, but their disks stay until removed.
 
 | Flag | Meaning |
 |---|---|
@@ -812,10 +820,9 @@ Images        12     3       4.1GB    2.6GB (63%)
 VMs           4      2       310.0MB  0B
 Volumes       3      2       1.2GB    80.0MB (6%)
 Build cache   418    260     900.0MB  310.0MB (34%)
-Kernel tools  6      6       96.0MB   0B
 ```
 
-Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it.
+Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it.
 
 ### `jerboa system prune`
 
@@ -841,7 +848,7 @@ The command prints the exact list and asks before removing anything. `--dry-run`
 
 Read-only readout of the installed CLI and the running daemon, alongside the latest published version of every component (CLI, daemon, desktop, and the Spark, kernel and burrow the release ships) taken from the signed release manifest. It never installs anything: on Windows Jerboa is updated through the Jerboa Desktop app; on Linux you reinstall the CLI/daemon yourself. (`jerboa --version` still prints just the CLI version.)
 
-A daemon from before the Rust kernel also names the C kernel it boots. When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
+When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
 Add `--channel beta` to query the beta channel instead of stable.
 
@@ -929,6 +936,10 @@ version.
 
 - `-f, --follow`
 
+`jerboa daemon dial-stdio` (hidden) relays its standard input and output to
+the daemon's socket, for clients that cannot open a Unix socket on Windows,
+such as Jerboa Desktop. It never starts the daemon.
+
 The daemon runs as your user. The client persists rendezvous state (the daemon's endpoint and the token it gave it) in `~/.jerboa/daemon.json`.
 
 ---
@@ -945,10 +956,10 @@ Spark, saying why.
 | `-H, --host` | Listen endpoint |
 | `--auth-token-file` | File (mode `0600`) holding the client auth token; alternatively set `JERBOA_AUTH_TOKEN`. Clients prove they hold it with an HMAC challenge, so the token is never sent, and the daemon proves it holds it before a client sends any request. On a TCP endpoint it must be at least 32 characters (`openssl rand -hex 32`) |
 | `--auth-token` | Deprecated: a token on the command line is visible to other local users in `ps`. Use `--auth-token-file` or `JERBOA_AUTH_TOKEN` |
-| `--insecure` | Allow serving a TCP endpoint without an auth token (unsafe). A TCP endpoint with no token is rejected at startup otherwise; a Unix socket needs no token (it is restricted to the owning user with `0600` permissions) |
+| `--insecure` | Allow serving a TCP endpoint, or metrics and the dashboard off loopback, without a token (unsafe). A TCP endpoint with no token is rejected at startup otherwise; a Unix socket needs no token (it is restricted to the owning user with `0600` permissions) |
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
-| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it |
-| `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` on PATH). Without it `build` and `volume seed` are refused with that reason |
+| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`) |
+| `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` beside `jerboad`, else on PATH). Without it `build` and `volume seed` are refused with that reason |
 | `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS]({% link macos-guide.md %}#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
@@ -962,8 +973,16 @@ Spark, saying why.
 | `--log-format` | Log format: `text` (default) or `json` |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
+| `--observability-token` | Deprecated, like `--auth-token`: use `--observability-token-file` or `JERBOA_OBSERVABILITY_TOKEN` |
+| `--socket` | Deprecated: use `--host` |
 | `--observability-token-file` | File (mode `0600`) with the read-only token for metrics and the dashboard (env: `JERBOA_OBSERVABILITY_TOKEN`). When metrics or the dashboard listen off loopback it must be at least 32 characters (`openssl rand -hex 32`), unless `--insecure` is passed |
 | `--trace-addr` | OTLP gRPC address for trace export (e.g. `localhost:4317`); empty disables tracing |
+
+The flags of the C kernel and the hypervisors before 0.1.0 are gone:
+`--tools-dir` and `--spark-kernel` fail with `jerboad: unknown flag
+--tools-dir: it served the C kernel, which Jerboa no longer runs`, and
+`--hypervisor`, `--qemu`, `--fc-bin`, `--fc-kernel`, `--fc-metrics-dir` and
+`--port-publish` are unknown flags.
 
 Environment the daemon reads:
 
@@ -1003,6 +1022,7 @@ Observability and store flags (`--metrics-addr`, `--ui-addr`, `--trace-addr`,
 Root commands currently exposed by the built CLI:
 
 - `build`
+- `completion` (shell completion scripts)
 - `compose`
 - `config`
 - `daemon` (manages the daemon on Windows and macOS)

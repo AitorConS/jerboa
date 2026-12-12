@@ -62,12 +62,11 @@ jerboa push --index aitorcons/web:v1 aitorcons/web:v1-amd64 aitorcons/web:v1-arm
 ```
 
 `jerboa pull aitorcons/web:v1` then pulls the image for the machine it runs on
-(`linux/arm64` on Apple silicon), and `--platform` picks another. Clients up to
-v0.56.0 pull the `linux/amd64` image. In CI, a matrix job per platform pushes
+(`linux/arm64` on Apple silicon), and `--platform` picks another. In CI, a matrix job per platform pushes
 `v1-<arch>`, and a last job composes the index; the images it lists can live in
 other repositories of the same registry, named by tag or digest.
 
-Images built before Jerboa recorded recipes have none and must be rebuilt before they can be pushed. `jerboa images inspect <image>` shows the recipe digest, and `jerboa images recipe <image>` prints the recipe itself.
+`jerboa build` records each image's recipe as it stores the image; an image without one (if recording it failed, the build logs a warning) is refused by `jerboa push` with `has no recipe; rebuild it with this daemon`. `jerboa images inspect <image>` shows the recipe digest, and `jerboa images recipe <image>` prints the recipe itself.
 
 ## Pull and run
 
@@ -154,8 +153,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: JerboaVM/jerboa/.github/actions/setup-jerboa@main
         with:
-          version: 0.64.0
-      - run: jerboa build -t aitorcons/web:${{ github.sha }} .
+          version: 0.1.0
+      - run: jerboa build . --name web && jerboa tag web:latest aitorcons/web:${{ github.sha }}
       - run: jerboa push aitorcons/web:${{ github.sha }}
 ```
 
@@ -163,7 +162,7 @@ When `JERBOA_REGISTRY_TOKEN` is not set and the job may request OIDC tokens, `je
 
 On the hub, the tag's page then shows the repository, commit, workflow and run it was pushed from, and the push is [signed](#signed-images). `jerboa registry pat` commands need a login: OIDC only pushes.
 
-`setup-jerboa` installs the given release with [`install.sh`](../scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. The runner needs `/dev/kvm`, because the daemon runs VMs on Spark over KVM; the action fails at once without it.
+`setup-jerboa` installs the given release with [`install.sh`](https://github.com/JerboaVM/jerboa/blob/main/scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. The runner needs `/dev/kvm`, because the daemon runs VMs on Spark over KVM; the action fails at once without it.
 
 ### Personal access tokens
 
@@ -233,7 +232,7 @@ jerboa registry repo rm aitorcons/web:v1
 jerboa registry repo rm aitorcons/web
 ```
 
-Deleting a whole repository asks first; `--yes` skips the question, for scripts. Deleting needs the namespace's owner, an organization admin, or a token created with `--delete`. The hub's repository settings can delete too. `repo rm` needs v0.57.0 or later; with earlier versions, delete on the hub.
+Deleting a whole repository asks first; `--yes` skips the question, for scripts. Deleting needs the namespace's owner, an organization admin, or a token created with `--delete`. The hub's repository settings can delete too.
 
 ## Limits
 

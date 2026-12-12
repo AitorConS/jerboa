@@ -25,7 +25,7 @@ upgraded in place: their history is in the git history of this file.
   the daemon restarted no longer fails with "TerminateProcess: Access is
   denied"; the VM is stopped as on Linux and macOS.
 
-## [0.1.0] - 2026-12-10
+## [0.1.0] - 2026-12-11
 
 ### Changed
 
@@ -89,8 +89,7 @@ upgraded in place: their history is in the git history of this file.
   carries `jerboad.exe`, Spark, `burrow.exe` and the x86_64 Rust kernel
   beside `jerboa.exe`, turns on the Windows Hypervisor Platform, and the app
   starts and stops the daemon with `jerboa daemon start|stop|restart`, as the
-  CLI does. No WSL is involved. The macOS app now carries the arm64 Rust
-  kernel and burrow beside `jerboad` too.
+  CLI does. No WSL is involved.
 - `jerboa daemon dial-stdio` (hidden) relays its standard input and output to
   the daemon's socket, for clients that cannot open a Unix socket on Windows,
   such as Jerboa Desktop. It never starts the daemon.
@@ -100,7 +99,6 @@ upgraded in place: their history is in the git history of this file.
   kernel installed under Program Files, so the VMs of a standard user failed
   to boot with `jkernel: access list: Access is denied`. The installed
   kernel is no longer changed.
-
 - **Images of the Rust kernel.** `jerboa build` makes them with `burrow
   mkfs` (manifest `schemaVersion` 2, `"kernel": "jerboa"`) and warns of the
   system calls the program makes that the kernel does not have. `jerboa run`
@@ -146,11 +144,6 @@ upgraded in place: their history is in the git history of this file.
   message to rebuild it, and `jerboa pull` refuses a C-kernel recipe. The
   kernel source moved to
   [JerboaVM/jerboa-kernel](https://github.com/JerboaVM/jerboa-kernel).
-- **Snapshots,** for now: a snapshot of a VM of the Rust kernel has not been
-  qualified on Spark, so `jerboa snapshot` refuses one with a reason, on
-  every platform. A VM of the C kernel is refused as such, and so is any VM
-  on an ARM64 host whose VMs get a GICv2 (a Raspberry Pi 4 or 5), which
-  Spark cannot snapshot: the daemon reads it from `spark --capabilities`.
 - **Network bridges and drivers.** Every network is the daemon's own switch,
   so `jerboa network ls` no longer prints the `DRIVER` and `BRIDGE` columns,
   its JSON and that of `network create` and `network inspect` drop the
@@ -174,7 +167,6 @@ upgraded in place: their history is in the git history of this file.
   (`jkernel-x86_64.boot`, `burrow.exe`) instead of linking them.
   `scripts/spark.sh` takes `spark.exe` from the Windows archive, and Spark's
   `LICENSE` on every host.
-
 - **A VM on a Jerboa network on macOS can resolve names.** Spark tells the
   kernel to ask the network's gateway for names, and the daemon answered
   only at its own resolver address, so lookups of other VMs and of public
